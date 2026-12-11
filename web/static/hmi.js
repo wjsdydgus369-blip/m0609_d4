@@ -56,8 +56,10 @@ function drawBoard(h, v) {
   if (!state.board) return;
   const W = state.board.board_width_mm;
   const H = state.board.board_height_mm;
-  const pad = Math.max(W, H) * 0.08;
-  svg.setAttribute("viewBox", `${-pad} ${-pad} ${W + pad * 2} ${H + pad * 2}`);
+  // 보드가 화면을 최대한 채우도록 여백은 치수 글자가 들어갈 만큼만 둔다.
+  const fontSize = Math.max(W, H) * 0.028;
+  const top = fontSize * 1.7, left = fontSize * 1.7, edge = fontSize * 0.5;
+  svg.setAttribute("viewBox", `${-left} ${-top} ${W + left + edge} ${H + top + edge}`);
   const el = (name, attrs, text) => {
     const node = document.createElementNS(SVG, name);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -65,15 +67,15 @@ function drawBoard(h, v) {
     svg.append(node);
     return node;
   };
-  const fontSize = Math.max(W, H) * 0.03;
   el("rect", { class: "board", x: 0, y: 0, width: W, height: H });
   for (const y of h.lines) el("line", { class: "cut", x1: 0, y1: y, x2: W, y2: y });
   for (const x of v.lines) el("line", { class: "cut", x1: x, y1: 0, x2: x, y2: H });
-  el("text", { x: W / 2, y: -pad * 0.35, "text-anchor": "middle", "font-size": fontSize }, `${fmt(W)} mm`);
-  el("text", { x: -pad * 0.35, y: H / 2, "text-anchor": "middle", "font-size": fontSize,
-    transform: `rotate(-90 ${-pad * 0.35} ${H / 2})` }, `${fmt(H)} mm`);
+  const labelGap = fontSize * 0.55;
+  el("text", { x: W / 2, y: -labelGap, "text-anchor": "middle", "font-size": fontSize }, `${fmt(W)} mm`);
+  el("text", { x: -labelGap, y: H / 2, "text-anchor": "middle", "font-size": fontSize,
+    transform: `rotate(-90 ${-labelGap} ${H / 2})` }, `${fmt(H)} mm`);
   el("circle", { class: "origin", cx: 0, cy: 0, r: fontSize * 0.35 });
-  el("text", { class: "origin-label", x: fontSize * 0.5, y: H + pad * 0.6, "font-size": fontSize }, "● 시작점: 왼쪽 위");
+  el("text", { class: "origin-label", x: fontSize * 0.6, y: -labelGap, "font-size": fontSize }, "시작점");
 }
 
 function render() {
@@ -133,9 +135,8 @@ async function pollStatus() {
 async function loadConfig() {
   try {
     state.board = await api("/api/hmi/config");
-    byId("board-size").textContent = `작업 공간 ${fmt(state.board.board_width_mm)} × ${fmt(state.board.board_height_mm)} mm`;
   } catch {
-    byId("board-size").textContent = "보드 크기를 불러오지 못했어요";
+    byId("cut-summary").textContent = "보드 크기를 불러오지 못했어요. 다시 시도하는 중…";
     setTimeout(loadConfig, 3000);
   }
   render();
