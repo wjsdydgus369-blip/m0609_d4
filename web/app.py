@@ -33,6 +33,7 @@ JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
 BOARD_WIDTH_MM = 300.0
 BOARD_HEIGHT_MM = 200.0
 ROBOT_NOT_CONNECTED = "로봇이 아직 연결되지 않아 작업을 보내지 못했어요. 입력값은 기록했어요."
+DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
 
 
 def text_value(value, field, *, required=False):
@@ -226,10 +227,30 @@ def create_app():
     def hmi_config():
         return {"board_width_mm": BOARD_WIDTH_MM, "board_height_mm": BOARD_HEIGHT_MM}
 
+    # 로봇 연결 상태. ROS 2 연결 기능을 붙이기 전이라 항상 미연결이다.
+    robot = {"connected": False}
+
     @app.get("/api/status")
     def robot_status():
-        # ROS 2 연결 전이므로 로봇은 항상 미연결, 진행 단계는 준비다.
-        return {"robot_connected": False, "stage": "ready"}
+        # ROS 2 연결 전이므로 진행 단계는 항상 준비다.
+        return {"robot_connected": robot["connected"], "stage": "ready"}
+
+    @app.post("/api/robot/connect")
+    def robot_connect():
+        # TODO(ROS): 이 노트북의 ROS 2 노드로 discovery server에 붙고 로봇 응답을 확인한 뒤 connected = True.
+        abort(503, description="로봇 연결 기능은 아직 준비 전이에요. ROS 토픽이 정해지면 연결할 수 있어요.")
+
+    @app.post("/api/robot/disconnect")
+    def robot_disconnect():
+        """연결 해제. 진행 중인 작업이 있으면 중단시키고 그 작업을 실패로 기록한다."""
+        # TODO(ROS): 진행 중인 작업이 있으면 로봇에 정지 신호를 보낸 뒤 ROS 노드를 내린다.
+        with database() as connection:
+            failed = connection.execute(
+                "UPDATE cut_jobs SET status = 'failed', message = ? WHERE status = 'running'",
+                (DISCONNECTED_DURING_JOB,),
+            ).rowcount
+        robot["connected"] = False
+        return {"robot_connected": False, "failed_jobs": failed}
 
     @app.post("/api/jobs")
     def create_job():

@@ -35,7 +35,8 @@ python3 -m venv .venv
 - 항상 가로를 먼저 자르고 세로를 자른다. 횟수는 0이어도 된다(그 방향은 건너뜀).
 - `횟수 × 간격`이 작업 공간 길이(가로 컷은 보드 세로, 세로 컷은 보드 가로)를 넘으면 경고를 띄우고 신호를 보내지 않는다. 마지막 선이 보드 끝에 딱 맞는 것은 허용한다(모서리 다듬기).
 - 보드 크기는 `app.py`의 `BOARD_WIDTH_MM`, `BOARD_HEIGHT_MM`이며 **현재 300 × 200 mm는 임시 값**이다.
-- **ROS 2 연결 전**이라 작업 시작은 입력값만 `cut_jobs` 테이블에 기록(`status = not_sent`)하고, 비상정지는 503을 돌려준다. 태블릿 비상정지는 보조용이며 물리 비상정지가 따로 있다.
+- 왼쪽 위 "로그 페이지" 버튼 아래에 **로봇 연결 / 로봇 연결 해제** 버튼이 있다. 연결돼 있으면 "로봇 연결 해제", 아니면 "로봇 연결"이 보인다. 작업 중(가로·세로 단계)에 해제하면 확인창 후 작업을 중단하고 해당 작업을 실패(`failed`)로 기록한다.
+- **ROS 2 연결 전**이라 로봇 연결은 503("준비 전")을 돌려주고, 작업 시작은 입력값만 `cut_jobs` 테이블에 기록(`status = not_sent`)하고, 비상정지는 503을 돌려준다. 태블릿 비상정지는 보조용이며 물리 비상정지가 따로 있다.
 
 ### 사용 이력 페이지 (`/hmi/logs`)
 
@@ -52,6 +53,8 @@ HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 �
 | `POST /api/jobs` | 작업 지시 검사·기록. 간격 기준 `{mode: "spacing", h_count, h_spacing_mm, v_count, v_spacing_mm}`, 등분 기준 `{mode: "equal", h_divisions, v_divisions}`. 등분도 DB에는 실제 선 개수(`*_count`)와 계산된 간격(`*_spacing_mm`)으로 저장 |
 | `GET /api/jobs?limit=50&offset=0&status=&job_id=` | 작업 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
 | `POST /api/jobs/reset` | `{confirm: true}` — 백업 후 작업 기록 전체 삭제 |
+| `POST /api/robot/connect` | 로봇 연결 (ROS 연결 전이라 503) |
+| `POST /api/robot/disconnect` | 로봇 연결 해제. 진행 중(`running`) 작업은 실패로 기록 (로봇 정지 신호는 ROS 연결 후 추가) |
 | `POST /api/estop` | 비상정지 (로봇 미연결 시 503) |
 
 ## 절단 측정 데이터 API

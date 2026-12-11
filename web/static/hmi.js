@@ -7,7 +7,7 @@ const AXES = {
   h: { count: byId("h-count"), spacing: byId("h-spacing"), divisions: byId("h-div"), total: byId("h-total"), box: document.querySelector('[data-axis="h"]') },
   v: { count: byId("v-count"), spacing: byId("v-spacing"), divisions: byId("v-div"), total: byId("v-total"), box: document.querySelector('[data-axis="v"]') },
 };
-const state = { board: null, busy: false, robotConnected: false, mode: "spacing" };
+const state = { board: null, busy: false, robotConnected: false, robotBusy: false, stage: "ready", mode: "spacing" };
 const fmt = (n) => Number(n.toFixed(2)).toString();
 
 async function api(path, options = {}) {
@@ -140,12 +140,45 @@ async function pollStatus() {
   try {
     const status = await api("/api/status");
     state.robotConnected = status.robot_connected;
+    state.stage = status.stage;
     setLink("server-link", true, "서버 연결됨", "");
     setLink("robot-link", status.robot_connected, "로봇 연결됨", "로봇 미연결");
     setStage(status.stage);
+    renderRobotButton(true);
   } catch {
     setLink("server-link", false, "", "서버 연결 끊김");
     setLink("robot-link", false, "", "로봇 상태 모름");
+    renderRobotButton(false);
+  }
+}
+
+// 연결돼 있으면 "로봇 연결 해제", 아니면 "로봇 연결"
+function renderRobotButton(serverOk) {
+  const button = byId("robot-toggle");
+  button.textContent = state.robotConnected ? "로봇 연결 해제" : "로봇 연결";
+  button.classList.toggle("connected", state.robotConnected);
+  button.disabled = !serverOk || state.robotBusy;
+}
+
+async function toggleRobot() {
+  const working = state.stage === "horizontal" || state.stage === "vertical";
+  if (state.robotConnected && working
+    && !confirm("작업 중이에요. 연결을 해제하면 작업을 중단하고 실패로 기록해요.\n정말 해제할까요?")) return;
+  state.robotBusy = true;
+  renderRobotButton(true);
+  try {
+    if (state.robotConnected) {
+      const result = await api("/api/robot/disconnect", { method: "POST" });
+      showMessage(result.failed_jobs ? "작업을 중단하고 실패로 기록한 뒤 연결을 해제했어요." : "로봇 연결을 해제했어요.", result.failed_jobs ? "warn" : "");
+    } else {
+      await api("/api/robot/connect", { method: "POST" });
+      showMessage("로봇에 연결했어요.");
+    }
+  } catch (error) {
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
+  } finally {
+    state.robotBusy = false;
+    await pollStatus();
   }
 }
 
@@ -237,6 +270,7 @@ for (const button of document.querySelectorAll(".mode-btn")) {
   });
 }
 byId("start").addEventListener("click", startJob);
+byId("robot-toggle").addEventListener("click", toggleRobot);
 byId("estop").addEventListener("click", emergencyStop);
 
 setStage("ready");
