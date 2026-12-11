@@ -131,11 +131,7 @@ button:disabled { cursor: not-allowed; }
 .start { min-height: 60px; border: 0; border-radius: 12px; background: var(--green); color: #04150b; font-size: 22px; font-weight: 800; margin-top: auto; }
 .start:active:not(:disabled) { background: var(--green-dark); }
 .start:disabled { background: var(--panel-2); color: var(--muted); }
-.message { margin: 8px 0 0; padding: 10px 12px; border-radius: 10px; font-size: 14px; background: var(--panel-2); border-left: 4px solid var(--blue); }
-.message.warn { border-left-color: var(--amber); }
-.message.bad { border-left-color: var(--red); }
-
-/* 안내 팝업 (HMI) */
+/* 안내 팝업 (HMI·로그 공용, static/popup.js) */
 .popup { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; pointer-events: none; }
 .popup[hidden] { display: none; }
 .popup-card {
@@ -269,4 +265,3 @@ button:disabled { cursor: not-allowed; }
 .rail.idle .thumb { display: none; }
 
 .logs-status { display: flex; align-items: center; gap: 14px; min-height: 30px; padding-top: 8px; color: var(--muted); font-size: 14px; }
-.logs-status .message { margin: 0; flex: 1; }

@@ -23,12 +23,7 @@ async function api(path, options = {}) {
   return body;
 }
 
-function showMessage(text, tone = "") {
-  const box = byId("message");
-  box.textContent = text;
-  box.className = "message" + (tone ? " " + tone : "");
-  box.hidden = !text;
-}
+// showMessage(text, tone)는 static/popup.js (가운데 안내 팝업)
 
 // 한국 시간 "12/11 14:05"
 function formatTime(iso) {

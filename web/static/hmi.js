@@ -17,22 +17,7 @@ async function api(path, options = {}) {
   return body;
 }
 
-// 안내 팝업: 화면 가운데에 띄우고 10초 뒤 자동으로 닫는다. 닫기 버튼으로 바로 끌 수 있다.
-const POPUP_MS = 10000;
-let popupTimer;
-function showMessage(text, tone = "") {
-  const popup = byId("popup");
-  clearTimeout(popupTimer);
-  if (!text) { popup.hidden = true; return; }
-  byId("popup-text").textContent = text;
-  popup.className = "popup" + (tone ? " " + tone : "");
-  popup.hidden = false;
-  const bar = byId("popup-bar");
-  bar.classList.remove("run");
-  void bar.offsetWidth; // 카운트다운 막대를 처음부터 다시 시작
-  bar.classList.add("run");
-  popupTimer = setTimeout(() => { popup.hidden = true; }, POPUP_MS);
-}
+// showMessage(text, tone)는 static/popup.js (가운데 안내 팝업)
 
 // 보드 길이: 가로 컷(═)은 위→아래로 쌓이므로 보드 세로 길이, 세로 컷(║)은 보드 가로 길이 기준이다.
 function axisLength(axis) {
@@ -281,7 +266,6 @@ for (const button of document.querySelectorAll(".mode-btn")) {
 }
 byId("start").addEventListener("click", startJob);
 byId("robot-toggle").addEventListener("click", toggleRobot);
-byId("popup-close").addEventListener("click", () => showMessage(""));
 byId("estop").addEventListener("click", emergencyStop);
 
 setStage("ready");

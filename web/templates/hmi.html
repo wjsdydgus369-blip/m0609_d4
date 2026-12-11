@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0e1318">
   <title>작업 HMI · m0609_d4</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
+  <script src="{{ url_for('static', filename='popup.js') }}" defer></script>
   <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
 </head>
 <body>
@@ -95,7 +96,7 @@
     <button id="estop" class="estop" type="button" aria-label="비상 정지">비상<br>정지</button>
   </div>
 
-  <!-- 안내 팝업: 화면 가운데, 10초 뒤 자동으로 닫히고 닫기 버튼으로 바로 끌 수 있다. 뒤 화면(비상정지 등)은 가리지 않는다. -->
+  <!-- 안내 팝업 (static/popup.js): 화면 가운데, 10초 뒤 자동으로 닫히고 닫기 버튼으로 바로 끌 수 있다. 뒤 화면(비상정지 등)은 가리지 않는다. -->
   <div id="popup" class="popup" role="status" aria-live="polite" hidden>
     <div class="popup-card">
       <p id="popup-text" class="popup-text"></p>

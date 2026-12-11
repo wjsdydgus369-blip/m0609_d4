@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#0e1318">
   <title>사용 이력 · m0609_d4</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
+  <script src="{{ url_for('static', filename='popup.js') }}" defer></script>
   <script src="{{ url_for('static', filename='hmi_logs.js') }}" defer></script>
 </head>
 <body>
@@ -44,9 +45,16 @@
 
       <footer class="logs-status">
         <span id="total"></span>
-        <p id="message" class="message" role="status" hidden></p>
       </footer>
     </section>
+  </div>
+  <!-- 안내 팝업: 화면 가운데, 10초 뒤 자동으로 닫히고 닫기 버튼으로 바로 끌 수 있다. 뒤 화면은 가리지 않는다. -->
+  <div id="popup" class="popup" role="status" aria-live="polite" hidden>
+    <div class="popup-card">
+      <p id="popup-text" class="popup-text"></p>
+      <button id="popup-close" class="popup-close" type="button">닫기</button>
+      <div class="popup-timer" aria-hidden="true"><span id="popup-bar"></span></div>
+    </div>
   </div>
 </body>
 </html>
