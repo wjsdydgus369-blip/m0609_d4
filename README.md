@@ -37,3 +37,41 @@ cd m0609_d4
 - [시스템 설계 요약](#시스템-구조)
 - [실물 검증과 기록 항목](#실물-검증-항목)
 - [D-4 팀 프로젝트 노션](https://app.notion.com/p/D-4-430f32f8c6b480949638ff2e06a65865)
+
+
+## 팀 작업과 Pull Request
+
+### 1. 본인 브랜치에서 작업하기
+
+저장소 폴더에서 실행합니다. 아래는 `younghyun` 예시입니다. 다른 팀원은 `juhwan`, `taekyum`, `minseok` 중 본인 브랜치 이름을 사용합니다.
+
+```bash
+git fetch origin
+git switch younghyun
+git pull --ff-only
+```
+
+### 2. 수정한 파일을 커밋하고 푸시하기
+
+아래는 `src/basic/younghyun/`에서 작업한 예시입니다. `git status`로 수정한 파일을 확인하고, 공동 파일을 수정했다면 해당 파일 경로도 지정합니다.
+
+```bash
+git status
+git add src/basic/younghyun/
+git diff --cached
+git commit -m "변경 내용 요약"
+git push -u origin younghyun
+```
+
+### 3. `main`으로 PR 보내기
+
+1. GitHub 저장소에서 **Pull requests → New pull request**를 누릅니다.
+2. **base**는 `main`, **compare**는 본인 브랜치(예: `younghyun`)로 선택합니다.
+3. **Files changed**에서 변경 사항을 확인하고, 변경 이유와 테스트 결과를 적은 뒤 **Create pull request**를 누릅니다.
+4. 팀 리뷰와 빌드 확인을 마친 PR부터 `main`으로 병합합니다.
+
+GitHub CLI(`gh`)로 로그인한 환경에서는 브라우저 대신 아래 명령으로 PR을 열 수 있습니다.
+
+```bash
+gh pr create --base main --head younghyun
+```
