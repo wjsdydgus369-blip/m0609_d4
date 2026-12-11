@@ -10,32 +10,43 @@
 </head>
 <body>
   <div class="hmi logs">
-    <section class="logs-panel" aria-labelledby="logs-title">
+    <section class="logs-panel" aria-label="사용 이력">
       <a class="nav-btn" href="{{ url_for('operator_monitor') }}">작업 페이지</a>
       <header class="logs-head">
-        <h1 id="logs-title">사용 이력</h1>
-        <p id="total" class="logs-total"></p>
+        <div class="logs-search" role="search" aria-label="로그 조회">
+          <label class="logs-number">
+            <span>번호</span>
+            <input id="search-id" type="number" inputmode="numeric" min="1" step="1" placeholder="전체">
+          </label>
+          <div class="chips" role="group" aria-label="결과로 거르기">
+            <button type="button" class="chip" data-status="" aria-pressed="true">전체</button>
+            <button type="button" class="chip ok" data-status="completed" aria-pressed="false">성공</button>
+            <button type="button" class="chip fail" data-status="failed" aria-pressed="false">실패</button>
+            <button type="button" class="chip abort" data-status="aborted" aria-pressed="false">중단</button>
+            <button type="button" class="chip idle" data-status="not_sent" aria-pressed="false">미전송</button>
+          </div>
+        </div>
+        <button id="reset" class="reset-btn" type="button">로그 초기화</button>
       </header>
-      <div class="logs-table-wrap">
-        <table class="logs-table">
-          <thead>
-            <tr><th scope="col">번호</th><th scope="col">기준</th><th scope="col">작업 내용</th><th scope="col">결과</th><th scope="col">시각</th></tr>
-          </thead>
-          <tbody id="rows"><tr><td colspan="5" class="logs-empty">불러오는 중…</td></tr></tbody>
-        </table>
+
+      <div class="logs-body">
+        <div id="scroller" class="logs-scroll">
+          <table class="logs-table">
+            <colgroup><col class="c-num"><col class="c-result"><col class="c-mode"><col><col class="c-time"></colgroup>
+            <thead>
+              <tr><th scope="col">번호</th><th scope="col">결과</th><th scope="col">기준</th><th scope="col">작업 내용</th><th scope="col">작업 시간</th></tr>
+            </thead>
+            <tbody id="rows"><tr><td colspan="5" class="logs-empty">불러오는 중…</td></tr></tbody>
+          </table>
+        </div>
+        <div id="rail" class="rail" aria-hidden="true"><div id="thumb" class="thumb"></div></div>
       </div>
-      <p id="message" class="message" role="status" hidden></p>
+
+      <footer class="logs-status">
+        <span id="total"></span>
+        <p id="message" class="message" role="status" hidden></p>
+      </footer>
     </section>
-
-    <footer class="bottom logs-foot">
-      <div class="pager" aria-label="페이지 이동">
-        <button id="prev" type="button" disabled>◀ 이전</button>
-        <span id="page" aria-live="polite">1 / 1</span>
-        <button id="next" type="button" disabled>다음 ▶</button>
-      </div>
-    </footer>
-
-    <button id="estop" class="estop" type="button" aria-label="비상 정지">비상<br>정지</button>
   </div>
 </body>
 </html>

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+from datetime import datetime
 
 from flask import Flask, abort, g, jsonify, render_template, request, url_for
 from werkzeug.exceptions import HTTPException
@@ -26,6 +27,7 @@ SUMMARY_COLUMNS = (
     "inspection_result"
 )
 RUN_ID_PATTERN = re.compile(r"[a-zA-Z0-9_-]{1,80}")
+JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
 
 # 작업 공간(보드) 크기. 임시 값이며 확정되면 바꾼다. 시작점은 왼쪽 위 모서리다.
 BOARD_WIDTH_MM = 300.0
@@ -250,21 +252,54 @@ def create_app():
 
     @app.get("/api/jobs")
     def list_jobs():
+        """작업 기록 최신순 목록. status(결과)와 job_id(번호, 정확히 일치)로 거를 수 있다."""
         try:
-            limit = int(request.args.get("limit", 8))
+            limit = int(request.args.get("limit", 50))
             offset = int(request.args.get("offset", 0))
+            job_id = request.args.get("job_id")
+            job_id = None if job_id in (None, "") else int(job_id)
         except ValueError:
-            abort(400, description="limit과 offset은 정수여야 해요.")
-        if not 1 <= limit <= 100 or not 0 <= offset <= 2**63 - 1:
-            abort(400, description="limit은 1~100, offset은 0 이상이어야 해요.")
+            abort(400, description="limit, offset, job_id는 정수여야 해요.")
+        if not 1 <= limit <= 200 or not 0 <= offset <= 2**63 - 1:
+            abort(400, description="limit은 1~200, offset은 0 이상이어야 해요.")
+        status = request.args.get("status") or None
+        if status is not None and status not in JOB_STATUSES:
+            abort(400, description="status가 올바르지 않아요.")
+        where, params = [], []
+        if status:
+            where.append("status = ?")
+            params.append(status)
+        if job_id is not None:
+            if not 0 <= job_id <= 2**63 - 1:
+                abort(400, description="번호가 올바르지 않아요.")
+            where.append("job_id = ?")
+            params.append(job_id)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
         connection = database()
         rows = connection.execute(
             "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status "
-            "FROM cut_jobs ORDER BY job_id DESC LIMIT ? OFFSET ?",
-            (limit, offset),
+            f"FROM cut_jobs{clause} ORDER BY job_id DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
         ).fetchall()
-        total = connection.execute("SELECT count(*) FROM cut_jobs").fetchone()[0]
+        total = connection.execute(f"SELECT count(*) FROM cut_jobs{clause}", params).fetchone()[0]
         return {"jobs": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+
+    @app.post("/api/jobs/reset")
+    def reset_jobs():
+        """작업 기록 전체 삭제. 지우기 전에 DB 전체를 instance/backups/에 날짜·시각 이름으로 백업한다."""
+        if request.get_json(silent=True) != {"confirm": True}:
+            abort(400, description="초기화하려면 confirm: true를 보내야 해요.")
+        backup_dir = Path(app.instance_path) / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_path = backup_dir / f"cutting-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"
+        connection = database()
+        with sqlite3.connect(backup_path) as backup:
+            connection.backup(backup)
+        backup.close()
+        with connection:
+            deleted = connection.execute("DELETE FROM cut_jobs").rowcount
+            connection.execute("DELETE FROM sqlite_sequence WHERE name = 'cut_jobs'")
+        return {"deleted": deleted, "backup": backup_path.name}
 
     @app.post("/api/estop")
     def emergency_stop():

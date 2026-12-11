@@ -39,14 +39,19 @@ python3 -m venv .venv
 
 ### 사용 이력 페이지 (`/hmi/logs`)
 
-HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 자리의 "작업 페이지" 버튼으로 돌아온다. 최신순 8건씩 페이지로 넘기며 번호·기준·작업 내용(입력한 그대로)·결과·시각(한국 시간 `12/11 14:05`)을 보여준다. 결과는 성공(`completed`), 실패(`failed`, 로봇 에러), 중단(`aborted`, 비상정지·사람이 멈춤), 진행 중(`running`), 미전송(`not_sent`, 로봇 미연결). HMI 입력값은 탭의 sessionStorage에 기억해 로그 페이지에 다녀와도 남는다.
+HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 자리의 "작업 페이지" 버튼으로 돌아온다. 번호·결과·기준·작업 내용(입력한 그대로)·작업 시간(한국 시간 `12/11 14:05`)을 최신순으로 보여주며, 스크롤하면 50건씩 이어서 불러온다. 오른쪽에 터치로 끄는 스크롤바가 있다(안드로이드 크롬은 기본 스크롤바를 숨기므로 직접 구현).
+
+- **로그 조회**: 번호 입력(정확히 일치) + [전체/성공/실패/중단/미전송] 버튼. 둘 다 쓰면 두 조건을 모두 만족하는 기록만 나온다.
+- **로그 초기화**: 확인창 → DB 전체를 `instance/backups/cutting-<날짜-시각>.db`로 백업 → 작업 기록(`cut_jobs`) 전체 삭제, 번호는 1번부터 다시 시작.
+ 결과는 성공(`completed`), 실패(`failed`, 로봇 에러), 중단(`aborted`, 비상정지·사람이 멈춤), 진행 중(`running`), 미전송(`not_sent`, 로봇 미연결). HMI 입력값은 탭의 sessionStorage에 기억해 로그 페이지에 다녀와도 남는다.
 
 | API | 역할 |
 |---|---|
 | `GET /api/hmi/config` | 보드 크기 |
 | `GET /api/status` | 로봇 연결 여부, 진행 단계(`ready`, `horizontal`, `vertical`, `done`, `aborted`) |
 | `POST /api/jobs` | 작업 지시 검사·기록. 간격 기준 `{mode: "spacing", h_count, h_spacing_mm, v_count, v_spacing_mm}`, 등분 기준 `{mode: "equal", h_divisions, v_divisions}`. 등분도 DB에는 실제 선 개수(`*_count`)와 계산된 간격(`*_spacing_mm`)으로 저장 |
-| `GET /api/jobs?limit=8&offset=0` | 작업 기록 최신순 목록과 전체 개수 |
+| `GET /api/jobs?limit=50&offset=0&status=&job_id=` | 작업 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
+| `POST /api/jobs/reset` | `{confirm: true}` — 백업 후 작업 기록 전체 삭제 |
 | `POST /api/estop` | 비상정지 (로봇 미연결 시 503) |
 
 ## 절단 측정 데이터 API
