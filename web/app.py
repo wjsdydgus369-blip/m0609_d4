@@ -19,6 +19,10 @@ BOARD_HEIGHT_MM = 200.0
 ROBOT_NOT_CONNECTED = "로봇이 아직 연결되지 않아 작업을 보내지 못했어요. 입력값은 기록했어요."
 DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
 KST = ZoneInfo("Asia/Seoul")
+# 사람이 절단 결과를 잴 수 있는 작업 = 로봇이 실제로 움직이고 끝난 작업
+MEASURABLE_STATUSES = ("completed", "failed", "aborted")
+CUT_RESULTS = ("full", "partial", "none")
+MEMO_MAX = 500
 ANALYSIS_PERIODS = {"today": 1, "7d": 7, "30d": 30, "all": None}
 
 
@@ -102,6 +106,25 @@ def migrate_cut_jobs(connection):
         connection.execute(schema[schema.index("CREATE TABLE IF NOT EXISTS cut_jobs"):].strip().rstrip(";"))
         connection.execute("INSERT INTO cut_jobs SELECT * FROM cut_jobs_old")
         connection.execute("DROP TABLE cut_jobs_old")
+
+
+def validate_measurement(data):
+    if not isinstance(data, dict) or set(data) - {"cut_result", "depth_mm", "memo"}:
+        abort(400, description="cut_result, depth_mm, memo만 보낼 수 있어요.")
+    if data.get("cut_result") not in CUT_RESULTS:
+        abort(400, description="잘린 정도는 완전 분리, 일부 잘림, 안 잘림 중 하나를 골라야 해요.")
+    if "depth_mm" not in data:
+        abort(400, description="깊이(mm)를 입력해야 해요.")
+    depth = number_value(data["depth_mm"], "깊이")
+    if depth < 0:
+        abort(400, description="깊이는 0 이상이어야 해요.")
+    memo = data.get("memo")
+    if memo is not None and not isinstance(memo, str):
+        abort(400, description="메모는 글자여야 해요.")
+    memo = (memo or "").strip() or None
+    if memo and len(memo) > MEMO_MAX:
+        abort(400, description=f"메모는 {MEMO_MAX}자까지 쓸 수 있어요.")
+    return data["cut_result"], depth, memo
 
 
 def utc_iso(moment):
@@ -191,6 +214,17 @@ def create_app():
         while day <= max(today, max(by_day, default=today)):
             daily.append({"date": day.isoformat(), **by_day.get(day, {status: 0 for status in JOB_STATUSES})})
             day += timedelta(days=1)
+        unmeasured = connection.execute(
+            "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status, message "
+            f"FROM cut_jobs {clause}{' AND' if clause else 'WHERE'} status IN ('completed', 'failed', 'aborted') "
+            "AND job_id NOT IN (SELECT job_id FROM cut_measurements) ORDER BY job_id DESC LIMIT 200",
+            params,
+        ).fetchall()
+        measured = connection.execute(
+            "SELECT m.cut_result, count(*) AS n FROM cut_measurements m JOIN cut_jobs j USING (job_id) "
+            f"{clause.replace('created_at', 'j.created_at')} GROUP BY m.cut_result",
+            params,
+        ).fetchall()
         problems = connection.execute(
             "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status, message "
             f"FROM cut_jobs {clause}{' AND' if clause else 'WHERE'} status IN ('failed', 'aborted') "
@@ -203,14 +237,42 @@ def create_app():
             "summary": summary,
             "daily": daily,
             "problems": [dict(row) for row in problems],
+            "unmeasured": [dict(row) for row in unmeasured],
+            "cut_results": {result: 0 for result in CUT_RESULTS} | {row["cut_result"]: row["n"] for row in measured},
         }
 
     @app.get("/api/jobs/<int:job_id>")
     def job_detail(job_id):
-        row = database().execute("SELECT * FROM cut_jobs WHERE job_id = ?", (job_id,)).fetchone()
+        connection = database()
+        row = connection.execute("SELECT * FROM cut_jobs WHERE job_id = ?", (job_id,)).fetchone()
         if row is None:
             abort(404, description=f"#{job_id} 작업 기록이 없어요.")
-        return dict(row)
+        measurement = connection.execute(
+            "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE job_id = ?", (job_id,)
+        ).fetchone()
+        return {**dict(row), "measurable": row["status"] in MEASURABLE_STATUSES,
+                "measurement": dict(measurement) if measurement else None}
+
+    @app.put("/api/jobs/<int:job_id>/measurement")
+    def save_measurement(job_id):
+        """사람이 잰 절단 결과 저장. 처음이면 새로 넣고, 있으면 고치고 updated_at을 바꾼다."""
+        cut_result, depth, memo = validate_measurement(request.get_json(silent=True))
+        with database() as connection:
+            row = connection.execute("SELECT status FROM cut_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            if row is None:
+                abort(404, description=f"#{job_id} 작업 기록이 없어요.")
+            if row["status"] not in MEASURABLE_STATUSES:
+                abort(409, description="로봇이 실제로 움직인 작업(성공·실패·중단)만 측정값을 넣을 수 있어요.")
+            connection.execute(
+                "INSERT INTO cut_measurements (job_id, cut_result, depth_mm, memo) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(job_id) DO UPDATE SET cut_result = excluded.cut_result, depth_mm = excluded.depth_mm, "
+                "memo = excluded.memo, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
+                (job_id, cut_result, depth, memo),
+            )
+            saved = connection.execute(
+                "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE job_id = ?", (job_id,)
+            ).fetchone()
+        return dict(saved)
 
     @app.get("/api/hmi/config")
     def hmi_config():
@@ -307,6 +369,7 @@ def create_app():
             connection.backup(backup)
         backup.close()
         with connection:
+            connection.execute("DELETE FROM cut_measurements")
             deleted = connection.execute("DELETE FROM cut_jobs").rowcount
             connection.execute("DELETE FROM sqlite_sequence WHERE name = 'cut_jobs'")
         return {"deleted": deleted, "backup": backup_path.name}

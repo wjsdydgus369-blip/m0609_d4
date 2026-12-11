@@ -32,6 +32,8 @@ python3 -m venv .venv
 - 요약: 전체·성공·실패·중단·미전송 개수, 성공률 = 성공 ÷ (성공 + 실패 + 중단). 끝난 작업이 없으면 "—".
 - 날짜별 작업 결과: 결과별로 쌓은 막대그래프 (아래부터 성공 → 실패 → 중단 → 미전송). 막대에 마우스를 올리면 개수가 나오고, "표로 보기"로 같은 값을 표로 볼 수 있다.
 - 실패·중단 작업 목록(최근 200건): 입력 내용과 원인 메시지. 누르면 오른쪽 작업 상세에 작업 시간, 입력값, 실제 선 개수·간격, 작업 당시 보드 크기, 원인, 선 위치 그림이 나온다. "번호로 찾기"로 아무 작업이나 볼 수 있다.
+- **절단 결과 측정** (사람이 재서 입력): 작업 상세에서 잘린 정도(완전 분리 / 일부 잘림 / 안 잘림), 깊이(mm, 0 이상), 메모(선택, 500자)를 저장한다. 작업 한 건에 측정값 하나이며 그 작업 전체 결과로 본다. 로봇이 실제로 움직인 작업(성공·실패·중단)만 입력할 수 있고, 나중에 고칠 수 있다(처음 측정 시각·마지막 수정 시각 기록). 측정 안 한 작업은 왼쪽 "측정 안 한 작업" 목록에 모인다. 저장 위치는 `cut_measurements` 테이블.
+- 분석 목표: 칼 각도·가하는 힘·소재에 따라 얼마나 잘리는지. 힘·각도는 방식이 정해지면(다른 파트), 소재는 태블릿 선택 기능을 만든 뒤 기록에 붙인다.
 - 몇 번째 선에서 멈췄는지, 선별 힘 그래프, 로봇 알람은 ROS 연결 후 상세 아래 "로봇 데이터" 자리에 붙인다.
 
 ## HMI (작업자 화면, `/hmi`)
@@ -63,9 +65,10 @@ HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 �
 | `GET /api/status` | 로봇 연결 여부, 진행 단계(`ready`, `horizontal`, `vertical`, `done`, `aborted`) |
 | `POST /api/jobs` | 작업 지시 검사·기록. 간격 기준 `{mode: "spacing", h_count, h_spacing_mm, v_count, v_spacing_mm}`, 등분 기준 `{mode: "equal", h_divisions, v_divisions}`. 등분도 DB에는 실제 선 개수(`*_count`)와 계산된 간격(`*_spacing_mm`)으로 저장 |
 | `GET /api/jobs?limit=50&offset=0&status=&job_id=` | 작업 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
-| `GET /api/jobs/<job_id>` | 작업 기록 한 건 전체 (원인 메시지, 보드 크기 포함). 없으면 404 |
-| `GET /api/analysis/jobs?period=7d` | 분석용 집계. `period`는 `today`, `7d`, `30d`, `all`. 결과별 개수(`summary`), 날짜별 개수(`daily`, 빈 날은 0), 실패·중단 목록(`problems`, 최근 200건) |
-| `POST /api/jobs/reset` | `{confirm: true}` — 백업 후 작업 기록 전체 삭제 |
+| `GET /api/jobs/<job_id>` | 작업 기록 한 건 전체 (원인 메시지, 보드 크기 포함) + `measurable`(측정 가능 여부), `measurement`(측정값 또는 null). 없으면 404 |
+| `PUT /api/jobs/<job_id>/measurement` | 측정값 저장·수정 `{cut_result: "full"\|"partial"\|"none", depth_mm, memo}`. 미전송·진행 중 작업은 409 |
+| `GET /api/analysis/jobs?period=7d` | 분석용 집계. `period`는 `today`, `7d`, `30d`, `all`. 결과별 개수(`summary`), 날짜별 개수(`daily`, 빈 날은 0), 실패·중단 목록(`problems`), 측정 안 한 작업(`unmeasured`, 각 최근 200건), 잘린 정도별 측정 개수(`cut_results`) |
+| `POST /api/jobs/reset` | `{confirm: true}` — 백업 후 작업 기록과 측정값 전체 삭제 |
 | `POST /api/robot/connect` | 로봇 연결 (ROS 연결 전이라 503) |
 | `POST /api/robot/disconnect` | 로봇 연결 해제. 진행 중(`running`) 작업은 실패로 기록 (로봇 정지 신호는 ROS 연결 후 추가) |
 | `POST /api/estop` | 비상정지 (로봇 미연결 시 503) |

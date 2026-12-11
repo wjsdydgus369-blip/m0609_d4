@@ -16,15 +16,20 @@ const STATUSES = [
   ["running", "진행 중", "run"],
 ];
 const LABEL = Object.fromEntries(STATUSES.map(([key, label, tone]) => [key, [label, tone]]));
-const state = { period: "7d", data: null, table: false, selected: null, version: 0 };
+const CUT_RESULTS = [["full", "완전 분리"], ["partial", "일부 잘림"], ["none", "안 잘림"]];
+const LISTS = {
+  unmeasured: ["unmeasured", "이 기간에 측정할 작업이 없어요. (로봇이 실제로 움직인 성공·실패·중단 작업만 측정해요)"],
+  problems: ["problems", "이 기간에는 실패하거나 중단된 작업이 없어요."],
+};
+const state = { period: "7d", data: null, table: false, selected: null, version: 0, list: "unmeasured" };
 const fmt = (n) => Number(Number(n).toFixed(2)).toString();
 const kstParts = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
 });
 
-async function api(path) {
-  const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+async function api(path, options = {}) {
+  const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(8000) });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
   return body;
@@ -70,6 +75,9 @@ function renderTiles(data) {
   const { completed, failed, aborted } = data.summary;
   const finished = completed + failed + aborted;
   byId("t-rate").textContent = finished ? `${Math.round((completed / finished) * 1000) / 10}%` : "—";
+  const cuts = data.cut_results;
+  byId("t-measured").textContent = cuts.full + cuts.partial + cuts.none;
+  for (const [key] of CUT_RESULTS) byId(`t-${key}`).textContent = cuts[key];
 }
 
 // ---------- 날짜별 결과 막대 ----------
@@ -201,19 +209,24 @@ function renderChartTable(data) {
   box.append(table);
 }
 
-// ---------- 실패·중단 목록 ----------
-function renderProblems(data) {
-  const body = byId("problems");
+// ---------- 작업 목록 (측정 안 한 작업 / 실패·중단) ----------
+function renderList(data) {
+  const body = byId("job-list");
   body.replaceChildren();
-  byId("problems-count").textContent = `${data.problems.length}건${data.problems.length >= 200 ? " (최근 200건)" : ""}`;
-  if (!data.problems.length) {
+  for (const [name, [key]] of Object.entries(LISTS)) {
+    const n = data[key].length;
+    byId(`count-${name}`).textContent = n >= 200 ? "200+" : n;
+  }
+  const [key, emptyText] = LISTS[state.list];
+  const jobs = data[key];
+  if (!jobs.length) {
     const cell = body.insertRow().insertCell();
     cell.colSpan = 4;
     cell.className = "empty";
-    cell.textContent = "이 기간에는 실패하거나 중단된 작업이 없어요.";
+    cell.textContent = emptyText;
     return;
   }
-  for (const job of data.problems) {
+  for (const job of jobs) {
     const row = body.insertRow();
     row.tabIndex = 0;
     row.dataset.id = job.job_id;
@@ -227,7 +240,7 @@ function renderProblems(data) {
     what.textContent = `${MODES[job.mode] || job.mode} · ${describe(job)}`;
     const why = document.createElement("div");
     why.className = "why";
-    why.textContent = job.message || "원인 기록 없음";
+    why.textContent = job.message || (job.status === "completed" ? "" : "원인 기록 없음");
     desc.append(what, why);
     row.insertCell().textContent = shortTime(job.created_at);
     row.cells[3].className = "time";
@@ -270,7 +283,7 @@ async function openDetail(jobId) {
   const body = byId("detail-body");
   const version = ++state.version;
   state.selected = jobId;
-  for (const row of byId("problems").rows) row.classList.toggle("selected", Number(row.dataset.id) === jobId);
+  for (const row of byId("job-list").rows) row.classList.toggle("selected", Number(row.dataset.id) === jobId);
   body.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: "불러오는 중…" }));
   let job;
   try {
@@ -300,6 +313,8 @@ async function openDetail(jobId) {
   message.textContent = job.message || "기록 없음";
   field(list, "원인·메시지", message);
 
+  const measure = measurementForm(job);
+
   const robot = document.createElement("div");
   robot.className = "pending";
   const robotHead = document.createElement("strong");
@@ -313,7 +328,114 @@ async function openDetail(jobId) {
   const info = document.createElement("div");
   info.append(title, list);
   top.append(info, drawCuts(job));
-  body.replaceChildren(top, robot);
+  body.replaceChildren(top, measure, robot);
+}
+
+// ---------- 사람이 잰 절단 결과 입력 ----------
+function measurementForm(job) {
+  const box = document.createElement("form");
+  box.className = "measure";
+  const head = document.createElement("div");
+  head.className = "measure-head";
+  const title = document.createElement("strong");
+  title.textContent = "절단 결과 측정";
+  head.append(title);
+  box.append(head);
+  if (!job.measurable) {
+    const note = document.createElement("p");
+    note.className = "muted";
+    note.textContent = "로봇이 실제로 움직인 작업(성공·실패·중단)만 측정값을 넣을 수 있어요.";
+    box.append(note);
+    return box;
+  }
+  const saved = job.measurement;
+  const stamp = document.createElement("span");
+  stamp.className = "muted small";
+  stamp.textContent = saved
+    ? `처음 ${fullTime(saved.measured_at)} · 마지막 수정 ${fullTime(saved.updated_at)}`
+    : "아직 측정 안 함";
+  head.append(stamp);
+
+  let picked = saved ? saved.cut_result : null;
+  const choices = document.createElement("div");
+  choices.className = "cut-choices";
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", "잘린 정도");
+  for (const [key, label] of CUT_RESULTS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "chip";
+    button.textContent = label;
+    button.setAttribute("aria-pressed", String(key === picked));
+    button.addEventListener("click", () => {
+      picked = key;
+      for (const other of choices.children) other.setAttribute("aria-pressed", String(other === button));
+    });
+    choices.append(button);
+  }
+
+  const depthLabel = document.createElement("label");
+  depthLabel.className = "depth";
+  const depthText = document.createElement("span");
+  depthText.textContent = "깊이";
+  const depth = document.createElement("input");
+  depth.type = "number";
+  depth.min = "0";
+  depth.step = "0.1";
+  depth.inputMode = "decimal";
+  depth.required = true;
+  depth.value = saved ? saved.depth_mm : "";
+  const unit = document.createElement("span");
+  unit.textContent = "mm";
+  depthLabel.append(depthText, depth, unit);
+
+  const row = document.createElement("div");
+  row.className = "measure-row";
+  row.append(choices, depthLabel);
+
+  const memo = document.createElement("textarea");
+  memo.rows = 2;
+  memo.maxLength = 500;
+  memo.placeholder = "메모 (선택) — 예: 칼날 바꾼 직후";
+  memo.value = saved && saved.memo ? saved.memo : "";
+
+  const foot = document.createElement("div");
+  foot.className = "measure-foot";
+  const status = document.createElement("span");
+  status.className = "small";
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "save";
+  submit.textContent = saved ? "수정 저장" : "저장";
+  foot.append(status, submit);
+  box.append(row, memo, foot);
+
+  box.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    status.className = "small warn";
+    if (!picked) { status.textContent = "잘린 정도를 골라 주세요."; return; }
+    const value = depth.value.trim() === "" ? NaN : Number(depth.value);
+    if (!Number.isFinite(value) || value < 0) { status.textContent = "깊이는 0 이상의 숫자로 넣어 주세요."; return; }
+    submit.disabled = true;
+    status.className = "small muted";
+    status.textContent = "저장 중…";
+    try {
+      await api(`/api/jobs/${job.job_id}/measurement`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cut_result: picked, depth_mm: value, memo: memo.value }),
+      });
+      await load();
+      await openDetail(job.job_id);
+      const fresh = byId("detail-body").querySelector(".measure-foot .small");
+      if (fresh) { fresh.className = "small ok-text"; fresh.textContent = "저장했어요."; }
+    } catch (error) {
+      submit.disabled = false;
+      status.className = "small warn";
+      status.textContent = `저장 실패: ${error.message}`;
+    }
+  });
+  return box;
 }
 
 // ---------- 불러오기 ----------
@@ -326,7 +448,7 @@ async function load() {
     renderTiles(data);
     renderChart(data);
     renderChartTable(data);
-    renderProblems(data);
+    renderList(data);
     const p = parts(new Date().toISOString());
     byId("updated").textContent = `${p.hour}:${p.minute}:${p.second} 갱신`;
     byId("updated").classList.remove("warn");
@@ -344,6 +466,13 @@ for (const chip of document.querySelectorAll(".period .chip")) {
   });
 }
 byId("reload").addEventListener("click", load);
+for (const chip of document.querySelectorAll(".list-tabs .chip")) {
+  chip.addEventListener("click", () => {
+    state.list = chip.dataset.list;
+    for (const other of document.querySelectorAll(".list-tabs .chip")) other.setAttribute("aria-pressed", String(other === chip));
+    if (state.data) renderList(state.data);
+  });
+}
 byId("table-toggle").addEventListener("click", (event) => {
   state.table = !state.table;
   event.currentTarget.setAttribute("aria-pressed", String(state.table));

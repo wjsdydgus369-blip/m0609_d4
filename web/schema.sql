@@ -17,3 +17,14 @@ CREATE TABLE IF NOT EXISTS cut_jobs (
     CHECK (h_count = 0 OR h_spacing_mm IS NOT NULL),
     CHECK (v_count = 0 OR v_spacing_mm IS NOT NULL)
 );
+
+-- 사람이 잰 절단 결과. 작업 한 건당 한 줄(작업 전체 결과로 본다). 로봇이 실제로 움직인 작업(성공·실패·중단)에만 입력한다.
+-- cut_result: full 완전 분리, partial 일부 잘림, none 안 잘림. 고칠 수 있으며 updated_at에 마지막으로 고친 시각을 남긴다.
+CREATE TABLE IF NOT EXISTS cut_measurements (
+    job_id INTEGER PRIMARY KEY REFERENCES cut_jobs(job_id) ON DELETE CASCADE,
+    cut_result TEXT NOT NULL CHECK (cut_result IN ('full', 'partial', 'none')),
+    depth_mm REAL NOT NULL CHECK (depth_mm >= 0),
+    memo TEXT,
+    measured_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);

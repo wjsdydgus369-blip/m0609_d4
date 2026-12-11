@@ -38,6 +38,14 @@
         <span class="tile-label">성공률</span><strong id="t-rate">—</strong>
         <span class="tile-note">성공 ÷ (성공 + 실패 + 중단)</span>
       </div>
+      <div class="tile wide">
+        <span class="tile-label">잘린 정도 · 측정 <b id="t-measured">—</b>건</span>
+        <div class="cut-counts">
+          <span>완전 분리 <strong id="t-full">—</strong></span>
+          <span>일부 잘림 <strong id="t-partial">—</strong></span>
+          <span>안 잘림 <strong id="t-none">—</strong></span>
+        </div>
+      </div>
     </section>
 
     <section class="card chart-card" aria-labelledby="chart-title">
@@ -58,16 +66,18 @@
     </section>
 
     <div class="split">
-      <section class="card" aria-labelledby="problems-title">
+      <section class="card" aria-label="작업 목록">
         <div class="card-head">
-          <h2 id="problems-title">실패·중단 작업</h2>
-          <span id="problems-count" class="muted"></span>
+          <div class="list-tabs" role="group" aria-label="목록 종류">
+            <button type="button" class="chip" data-list="unmeasured" aria-pressed="true">측정 안 한 작업 <span id="count-unmeasured"></span></button>
+            <button type="button" class="chip" data-list="problems" aria-pressed="false">실패·중단 <span id="count-problems"></span></button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="list">
             <colgroup><col class="c-num"><col class="c-result"><col><col class="c-time"></colgroup>
             <thead><tr><th scope="col">번호</th><th scope="col">결과</th><th scope="col">작업 내용 · 원인</th><th scope="col">작업 시간</th></tr></thead>
-            <tbody id="problems"><tr><td colspan="4" class="empty">불러오는 중…</td></tr></tbody>
+            <tbody id="job-list"><tr><td colspan="4" class="empty">불러오는 중…</td></tr></tbody>
           </table>
         </div>
       </section>

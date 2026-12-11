@@ -63,7 +63,10 @@ h1, h2 { margin: 0; }
 .card-head h2 { font-size: 16px; }
 .card-head > :last-child { margin-left: auto; }
 
-.tiles { display: grid; grid-template-columns: repeat(5, 1fr) 1.4fr; gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(5, 1fr) 1.3fr 1.9fr; gap: 12px; }
+.tile-label b { color: var(--text); }
+.cut-counts { display: flex; gap: 14px; align-items: baseline; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.cut-counts strong { font-size: 24px; color: var(--text); margin-left: 2px; }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: grid; gap: 2px; }
 .tile-label { color: var(--muted); font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
 .tile strong { font-size: 30px; font-variant-numeric: tabular-nums; line-height: 1.2; }
@@ -142,11 +145,31 @@ h1, h2 { margin: 0; }
 .mini-board .cut { stroke: var(--fail); stroke-width: 2; stroke-dasharray: 6 4; }
 .mini-board text { fill: var(--muted); }
 .mini-board .origin { fill: var(--ok); }
+.small { font-size: 13px; }
+.ok-text { color: #5be19a; }
+.list-tabs { display: flex; gap: 6px; }
+.list-tabs span { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.measure { margin-top: 16px; display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.measure p { margin: 0; }
+.measure-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.measure-head strong { font-size: 15px; }
+.measure-row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.cut-choices { display: flex; gap: 6px; }
+.cut-choices .chip { background: var(--panel); }
+.depth { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.depth input, .measure textarea { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); font: inherit; }
+.depth input { width: 96px; height: 34px; padding: 0 8px; }
+.measure textarea { width: 100%; padding: 8px; resize: vertical; }
+.measure-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.save { height: 36px; padding: 0 20px; border: 0; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 800; }
+.save:disabled { opacity: .5; cursor: not-allowed; }
 .pending { margin-top: 16px; display: grid; gap: 4px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 13px; }
 .pending strong { color: var(--text); font-size: 14px; }
 
 @media (max-width: 1100px) {
   .tiles { grid-template-columns: repeat(3, 1fr); }
+  .tiles .wide:last-child { grid-column: span 2; }
   .split { grid-template-columns: 1fr; }
 }
 .empty.warn { color: #ff8a8d; }
+.card-head > .list-tabs { margin-left: 0; }
