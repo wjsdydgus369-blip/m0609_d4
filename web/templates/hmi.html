@@ -17,7 +17,6 @@
         <svg id="board" role="img" aria-label="보드 절단선 미리보기"></svg>
       </div>
       <p id="cut-summary" class="cut-summary">보드 크기 확인 중</p>
-      <p id="message" class="message" role="status" hidden></p>
     </section>
 
     <aside class="controls" aria-label="작업 입력">
@@ -94,6 +93,15 @@
     </footer>
 
     <button id="estop" class="estop" type="button" aria-label="비상 정지">비상<br>정지</button>
+  </div>
+
+  <!-- 안내 팝업: 화면 가운데, 10초 뒤 자동으로 닫히고 닫기 버튼으로 바로 끌 수 있다. 뒤 화면(비상정지 등)은 가리지 않는다. -->
+  <div id="popup" class="popup" role="status" aria-live="polite" hidden>
+    <div class="popup-card">
+      <p id="popup-text" class="popup-text"></p>
+      <button id="popup-close" class="popup-close" type="button">닫기</button>
+      <div class="popup-timer" aria-hidden="true"><span id="popup-bar"></span></div>
+    </div>
   </div>
 </body>
 </html>
