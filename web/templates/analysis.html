@@ -4,13 +4,88 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0e1318">
-  <title>데이터 분석 · m0609_d4</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
+  <title>작업 분석 · m0609_d4</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='analysis.css') }}">
+  <script src="{{ url_for('static', filename='analysis.js') }}" defer></script>
 </head>
 <body>
-  <main class="placeholder">
+  <header class="top">
     <h1>데이터 분석</h1>
-    <p>유지보수 담당자용 분석 화면을 준비하고 있어요.</p>
+    <nav class="tabs" aria-label="분석 종류">
+      <a class="tab" href="{{ url_for('analysis_page') }}" aria-current="page">작업 분석</a>
+      <span class="tab off" aria-disabled="true" title="로봇 데이터를 연결한 뒤 만들 예정이에요">로봇팔 분석 <small>준비 중</small></span>
+    </nav>
+    <div class="period" role="group" aria-label="기간">
+      <button type="button" class="chip" data-period="today" aria-pressed="false">오늘</button>
+      <button type="button" class="chip" data-period="7d" aria-pressed="true">7일</button>
+      <button type="button" class="chip" data-period="30d" aria-pressed="false">30일</button>
+      <button type="button" class="chip" data-period="all" aria-pressed="false">전체</button>
+    </div>
+    <div class="refresh">
+      <span id="updated">불러오는 중…</span>
+      <button id="reload" type="button" class="ghost">새로고침</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="tiles" aria-label="결과 요약">
+      <div class="tile"><span class="tile-label">전체 작업</span><strong id="t-total">—</strong></div>
+      <div class="tile"><span class="tile-label"><i class="dot ok"></i>성공</span><strong id="t-completed">—</strong></div>
+      <div class="tile"><span class="tile-label"><i class="dot fail"></i>실패</span><strong id="t-failed">—</strong></div>
+      <div class="tile"><span class="tile-label"><i class="dot abort"></i>중단</span><strong id="t-aborted">—</strong></div>
+      <div class="tile"><span class="tile-label"><i class="dot idle"></i>미전송</span><strong id="t-not_sent">—</strong></div>
+      <div class="tile wide">
+        <span class="tile-label">성공률</span><strong id="t-rate">—</strong>
+        <span class="tile-note">성공 ÷ (성공 + 실패 + 중단)</span>
+      </div>
+    </section>
+
+    <section class="card chart-card" aria-labelledby="chart-title">
+      <div class="card-head">
+        <h2 id="chart-title">날짜별 작업 결과</h2>
+        <ul class="legend" aria-label="범례">
+          <li><i class="sw ok"></i>성공</li>
+          <li><i class="sw fail"></i>실패</li>
+          <li><i class="sw abort"></i>중단</li>
+          <li><i class="sw idle"></i>미전송</li>
+          <li id="legend-run" hidden><i class="sw run"></i>진행 중</li>
+        </ul>
+        <button id="table-toggle" type="button" class="ghost" aria-pressed="false">표로 보기</button>
+      </div>
+      <div id="chart" class="chart"></div>
+      <div id="chart-table" class="chart-table" hidden></div>
+      <div id="tooltip" class="tooltip" role="tooltip" hidden></div>
+    </section>
+
+    <div class="split">
+      <section class="card" aria-labelledby="problems-title">
+        <div class="card-head">
+          <h2 id="problems-title">실패·중단 작업</h2>
+          <span id="problems-count" class="muted"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="list">
+            <colgroup><col class="c-num"><col class="c-result"><col><col class="c-time"></colgroup>
+            <thead><tr><th scope="col">번호</th><th scope="col">결과</th><th scope="col">작업 내용 · 원인</th><th scope="col">작업 시간</th></tr></thead>
+            <tbody id="problems"><tr><td colspan="4" class="empty">불러오는 중…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card detail" aria-labelledby="detail-title">
+        <div class="card-head">
+          <h2 id="detail-title">작업 상세</h2>
+          <form id="find" class="find" role="search">
+            <label for="find-id">번호로 찾기</label>
+            <input id="find-id" type="number" min="1" step="1" placeholder="#">
+            <button type="submit" class="ghost">보기</button>
+          </form>
+        </div>
+        <div id="detail-body" class="detail-body">
+          <p class="empty">왼쪽 목록에서 작업을 고르거나 번호로 찾아보세요.</p>
+        </div>
+      </section>
+    </div>
   </main>
 </body>
 </html>

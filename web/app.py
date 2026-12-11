@@ -4,7 +4,8 @@ import math
 import os
 from pathlib import Path
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from flask import Flask, abort, g, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
@@ -17,6 +18,8 @@ BOARD_WIDTH_MM = 300.0
 BOARD_HEIGHT_MM = 200.0
 ROBOT_NOT_CONNECTED = "로봇이 아직 연결되지 않아 작업을 보내지 못했어요. 입력값은 기록했어요."
 DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
+KST = ZoneInfo("Asia/Seoul")
+ANALYSIS_PERIODS = {"today": 1, "7d": 7, "30d": 30, "all": None}
 
 
 def number_value(value, field):
@@ -101,6 +104,26 @@ def migrate_cut_jobs(connection):
         connection.execute("DROP TABLE cut_jobs_old")
 
 
+def utc_iso(moment):
+    """DB created_at과 같은 꼴(UTC, 밀리초, Z)이라 문자열 비교로 기간을 거를 수 있다."""
+    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+def kst_date(created_at):
+    return datetime.fromisoformat(created_at.replace("Z", "+00:00")).astimezone(KST).date()
+
+
+def period_start(period):
+    """기간 시작 시각(UTC 문자열). 오늘·7일·30일은 한국 날짜 기준 자정부터, 전체는 None."""
+    if period not in ANALYSIS_PERIODS:
+        abort(400, description="기간은 today, 7d, 30d, all 중 하나여야 해요.")
+    days = ANALYSIS_PERIODS[period]
+    if days is None:
+        return None
+    today = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
+    return utc_iso(today - timedelta(days=days - 1))
+
+
 def create_app():
     app = Flask(__name__)
     db_path = Path(os.environ.get("CUTTING_DB_PATH") or Path(app.instance_path) / "cutting.db")
@@ -138,8 +161,56 @@ def create_app():
 
     @app.get("/analysis")
     def analysis_page():
-        # 유지보수용 데이터 분석 화면. 사용자 배치 이미지를 받은 뒤 새로 만든다.
+        # 유지보수용 작업 분석 화면 (노트북). 로봇팔 분석은 로봇 데이터 연결 후 추가한다.
         return render_template("analysis.html")
+
+    @app.get("/api/analysis/jobs")
+    def analysis_jobs():
+        """기간 안 작업의 결과별 개수, 날짜별(한국 날짜) 결과 개수, 실패·중단 작업 목록."""
+        period = request.args.get("period", "7d")
+        start = period_start(period)
+        clause, params = ("WHERE created_at >= ?", [start]) if start else ("", [])
+        connection = database()
+        rows = connection.execute(
+            f"SELECT created_at, status FROM cut_jobs {clause} ORDER BY created_at", params
+        ).fetchall()
+        summary = {status: 0 for status in JOB_STATUSES}
+        by_day = {}
+        for row in rows:
+            summary[row["status"]] += 1
+            day = kst_date(row["created_at"])
+            by_day.setdefault(day, {status: 0 for status in JOB_STATUSES})[row["status"]] += 1
+        # 작업이 없던 날도 0으로 채워 날짜 축이 끊기지 않게 한다.
+        today = datetime.now(KST).date()
+        if start:
+            first = today - timedelta(days=ANALYSIS_PERIODS[period] - 1)
+        else:
+            first = min(by_day, default=today)
+        daily = []
+        day = first
+        while day <= max(today, max(by_day, default=today)):
+            daily.append({"date": day.isoformat(), **by_day.get(day, {status: 0 for status in JOB_STATUSES})})
+            day += timedelta(days=1)
+        problems = connection.execute(
+            "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status, message "
+            f"FROM cut_jobs {clause}{' AND' if clause else 'WHERE'} status IN ('failed', 'aborted') "
+            "ORDER BY job_id DESC LIMIT 200",
+            params,
+        ).fetchall()
+        return {
+            "period": period,
+            "total": len(rows),
+            "summary": summary,
+            "daily": daily,
+            "problems": [dict(row) for row in problems],
+        }
+
+    @app.get("/api/jobs/<int:job_id>")
+    def job_detail(job_id):
+        row = database().execute("SELECT * FROM cut_jobs WHERE job_id = ?", (job_id,)).fetchone()
+        if row is None:
+            abort(404, description=f"#{job_id} 작업 기록이 없어요.")
+        return dict(row)
 
     @app.get("/api/hmi/config")
     def hmi_config():
