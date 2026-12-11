@@ -29,15 +29,15 @@ function axisLength(axis) {
   return axis === "h" ? state.board.board_height_mm : state.board.board_width_mm;
 }
 
-// 등분 기준: N등분이면 선 N개를 길이/N 간격으로 긋는다(마지막 선은 보드 끝). 0이면 안 자른다.
+// 등분 기준: N등분이면 보드 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
 function readEqualAxis(axis) {
   const raw = AXES[axis].divisions.value;
   const n = raw === "" ? NaN : Number(raw);
-  const result = { count: n, divisions: n, spacing: null, error: "", lines: [] };
-  if (!Number.isInteger(n) || n < 0) { result.error = "등분 수는 0 이상의 정수"; return result; }
-  if (n === 0 || !state.board) return result;
+  const result = { count: n - 1, divisions: n, spacing: null, error: "", lines: [] };
+  if (!Number.isInteger(n) || n < 1) { result.error = "등분 수는 1 이상의 정수"; result.count = NaN; return result; }
+  if (n === 1 || !state.board) return result;
   result.spacing = axisLength(axis) / n;
-  for (let i = 1; i <= n; i++) result.lines.push(i * result.spacing);
+  for (let i = 1; i < n; i++) result.lines.push(i * result.spacing);
   return result;
 }
 
@@ -100,7 +100,7 @@ function render() {
     axis.box.classList.toggle("unused", result.count === 0);
     if (result.error) axis.total.textContent = "⚠ " + result.error;
     else if (!state.board || result.count === 0) axis.total.textContent = result.count === 0 ? "자르지 않음" : "";
-    else if (state.mode === "equal") axis.total.textContent = `간격 ${fmt(result.spacing)} mm (자동 계산)`;
+    else if (state.mode === "equal") axis.total.textContent = `선 ${result.count}개 · 간격 ${fmt(result.spacing)} mm (자동 계산)`;
     else axis.total.textContent = `마지막 선 ${fmt(result.count * result.spacing)} / ${fmt(axisLength(key))} mm`;
   }
   drawBoard(h, v);
@@ -110,7 +110,7 @@ function render() {
   const invalid = Boolean(h.error || v.error);
   summary.classList.toggle("warn", invalid);
   if (invalid) summary.textContent = "⚠ 작업 공간을 넘거나 입력이 잘못됐어요. 이대로는 시작할 수 없어요.";
-  else if (nothing) summary.textContent = state.mode === "equal" ? "가로·세로 등분 수를 입력하세요." : "자를 횟수와 간격을 입력하세요.";
+  else if (nothing) summary.textContent = state.mode === "equal" ? "가로나 세로 중 하나는 2등분 이상 입력하세요." : "자를 횟수와 간격을 입력하세요.";
   else if (h.count && v.count) summary.textContent = `가로 ${h.count}줄 → 세로 ${v.count}줄 순서로 자릅니다.`;
   else summary.textContent = h.count ? `가로 ${h.count}줄만 자릅니다.` : `세로 ${v.count}줄만 자릅니다.`;
 
@@ -192,7 +192,7 @@ for (const button of document.querySelectorAll("[data-step]")) {
   const input = button.parentElement.querySelector("input");
   button.addEventListener("click", () => {
     const current = Number.isInteger(Number(input.value)) ? Number(input.value) : 0;
-    input.value = Math.max(0, current + Number(button.dataset.step));
+    input.value = Math.max(Number(input.min), current + Number(button.dataset.step));
     render();
   });
 }

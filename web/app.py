@@ -109,7 +109,7 @@ def validate_job(data):
     """작업 지시를 검사해 (모드, 방향별 선 개수·간격)으로 바꾼다.
 
     간격 기준: 횟수 × 간격이 작업 공간을 넘으면 거부한다. 마지막 선이 보드 끝에 딱 맞는 것까지 허용한다.
-    등분 기준: N등분이면 선 N개를 길이/N 간격으로 긋는다(마지막 선은 보드 끝). 0이면 그 방향은 안 자른다.
+    등분 기준: N등분이면 보드 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
     가로 컷(═)은 보드 세로 길이, 세로 컷(║)은 보드 가로 길이 기준이다.
     """
     if not isinstance(data, dict) or data.get("mode") not in ("spacing", "equal"):
@@ -119,11 +119,13 @@ def validate_job(data):
             abort(400, description="등분 기준은 mode, h_divisions, v_divisions 세 값을 보내야 해요.")
         job = {"mode": "equal"}
         for axis, label, length in (("h", "가로", BOARD_HEIGHT_MM), ("v", "세로", BOARD_WIDTH_MM)):
-            count = count_value(data[f"{axis}_divisions"], f"{label} 등분")
-            job[f"{axis}_count"] = count
-            job[f"{axis}_spacing_mm"] = length / count if count else None
+            divisions = data[f"{axis}_divisions"]
+            if type(divisions) is not int or divisions < 1:
+                abort(400, description=f"{label} 등분 수는 1 이상의 정수여야 해요.")
+            job[f"{axis}_count"] = divisions - 1
+            job[f"{axis}_spacing_mm"] = length / divisions if divisions > 1 else None
         if job["h_count"] + job["v_count"] == 0:
-            abort(400, description="가로나 세로 중 하나는 1등분 이상 입력해야 해요.")
+            abort(400, description="가로나 세로 중 하나는 2등분 이상이어야 해요.")
         return job
     if data.keys() != {"mode", "h_count", "h_spacing_mm", "v_count", "v_spacing_mm"}:
         abort(400, description="간격 기준은 mode, h_count, h_spacing_mm, v_count, v_spacing_mm 다섯 값을 보내야 해요.")
