@@ -21,3 +21,21 @@ CREATE TABLE IF NOT EXISTS cut_runs (
     trace_json TEXT NOT NULL CHECK (json_valid(trace_json)),
     CHECK (status != 'aborted' OR length(coalesce(failure_reason, '')) > 0)
 );
+
+-- HMI 작업 지시 한 건(간격 기준 모드)당 한 줄. 보드 크기는 지시 당시 값을 함께 남긴다.
+CREATE TABLE IF NOT EXISTS cut_jobs (
+    job_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    mode TEXT NOT NULL CHECK (mode IN ('spacing')),
+    board_width_mm REAL NOT NULL CHECK (board_width_mm > 0),
+    board_height_mm REAL NOT NULL CHECK (board_height_mm > 0),
+    h_count INTEGER NOT NULL CHECK (h_count >= 0),
+    h_spacing_mm REAL CHECK (h_spacing_mm IS NULL OR h_spacing_mm > 0),
+    v_count INTEGER NOT NULL CHECK (v_count >= 0),
+    v_spacing_mm REAL CHECK (v_spacing_mm IS NULL OR v_spacing_mm > 0),
+    status TEXT NOT NULL CHECK (status IN ('not_sent', 'running', 'completed', 'aborted')),
+    message TEXT,
+    CHECK (h_count + v_count > 0),
+    CHECK (h_count = 0 OR h_spacing_mm IS NOT NULL),
+    CHECK (v_count = 0 OR v_spacing_mm IS NOT NULL)
+);

@@ -1,0 +1,192 @@
+"use strict";
+
+const byId = (id) => document.getElementById(id);
+const SVG = "http://www.w3.org/2000/svg";
+const STAGES = ["ready", "horizontal", "vertical", "done"];
+const AXES = {
+  h: { label: "가로", count: byId("h-count"), spacing: byId("h-spacing"), total: byId("h-total"), box: document.querySelector('[data-axis="h"]') },
+  v: { label: "세로", count: byId("v-count"), spacing: byId("v-spacing"), total: byId("v-total"), box: document.querySelector('[data-axis="v"]') },
+};
+const state = { board: null, busy: false, robotConnected: false };
+const fmt = (n) => Number(n.toFixed(2)).toString();
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(5000) });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
+  return body;
+}
+
+function showMessage(text, tone = "") {
+  const box = byId("message");
+  box.textContent = text;
+  box.className = "message" + (tone ? " " + tone : "");
+  box.hidden = !text;
+}
+
+// 보드 길이: 가로 컷(═)은 위→아래로 쌓이므로 보드 세로 길이, 세로 컷(║)은 보드 가로 길이 기준이다.
+function axisLength(axis) {
+  return axis === "h" ? state.board.board_height_mm : state.board.board_width_mm;
+}
+
+function readAxis(axis) {
+  const { count, spacing } = AXES[axis];
+  const n = count.value === "" ? NaN : Number(count.value);
+  const s = spacing.value === "" ? null : Number(spacing.value);
+  const result = { count: n, spacing: s, error: "", lines: [] };
+  if (!Number.isInteger(n) || n < 0) { result.error = "횟수는 0 이상의 정수"; return result; }
+  if (n === 0) return result;
+  if (s === null) { result.error = "간격을 입력하세요"; return result; }
+  if (!Number.isFinite(s) || s <= 0) { result.error = "간격은 0보다 커야 해요"; return result; }
+  if (state.board) {
+    const length = axisLength(axis);
+    if (n * s > length + 1e-9) {
+      result.error = `${fmt(n * s)}mm > 작업 공간 ${fmt(length)}mm`;
+      return result;
+    }
+  }
+  // 첫 선은 시작점(왼쪽 위)에서 간격 1개만큼 떨어진 곳, 마지막 선은 보드 끝까지 허용.
+  for (let i = 1; i <= n; i++) result.lines.push(i * s);
+  return result;
+}
+
+function drawBoard(h, v) {
+  const svg = byId("board");
+  svg.replaceChildren();
+  if (!state.board) return;
+  const W = state.board.board_width_mm;
+  const H = state.board.board_height_mm;
+  const pad = Math.max(W, H) * 0.08;
+  svg.setAttribute("viewBox", `${-pad} ${-pad} ${W + pad * 2} ${H + pad * 2}`);
+  const el = (name, attrs, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  const fontSize = Math.max(W, H) * 0.03;
+  el("rect", { class: "board", x: 0, y: 0, width: W, height: H });
+  for (const y of h.lines) el("line", { class: "cut", x1: 0, y1: y, x2: W, y2: y });
+  for (const x of v.lines) el("line", { class: "cut", x1: x, y1: 0, x2: x, y2: H });
+  el("text", { x: W / 2, y: -pad * 0.35, "text-anchor": "middle", "font-size": fontSize }, `${fmt(W)} mm`);
+  el("text", { x: -pad * 0.35, y: H / 2, "text-anchor": "middle", "font-size": fontSize,
+    transform: `rotate(-90 ${-pad * 0.35} ${H / 2})` }, `${fmt(H)} mm`);
+  el("circle", { class: "origin", cx: 0, cy: 0, r: fontSize * 0.35 });
+  el("text", { class: "origin-label", x: fontSize * 0.5, y: H + pad * 0.6, "font-size": fontSize }, "● 시작점: 왼쪽 위");
+}
+
+function render() {
+  const h = readAxis("h");
+  const v = readAxis("v");
+  for (const [key, result] of [["h", h], ["v", v]]) {
+    const axis = AXES[key];
+    axis.box.classList.toggle("invalid", Boolean(result.error));
+    axis.spacing.disabled = result.count === 0;
+    if (result.error) axis.total.textContent = "⚠ " + result.error;
+    else if (!state.board || result.count === 0) axis.total.textContent = result.count === 0 ? "자르지 않음" : "";
+    else axis.total.textContent = `마지막 선 ${fmt(result.count * result.spacing)} / ${fmt(axisLength(key))} mm`;
+  }
+  drawBoard(h, v);
+
+  const summary = byId("cut-summary");
+  const nothing = !h.error && !v.error && h.count + v.count === 0;
+  const invalid = Boolean(h.error || v.error);
+  summary.classList.toggle("warn", invalid);
+  if (invalid) summary.textContent = "⚠ 작업 공간을 넘거나 입력이 잘못됐어요. 이대로는 시작할 수 없어요.";
+  else if (nothing) summary.textContent = "자를 횟수와 간격을 입력하세요.";
+  else if (h.count && v.count) summary.textContent = `가로 ${h.count}줄 → 세로 ${v.count}줄 순서로 자릅니다.`;
+  else summary.textContent = h.count ? `가로 ${h.count}줄만 자릅니다.` : `세로 ${v.count}줄만 자릅니다.`;
+
+  byId("start").disabled = !state.board || invalid || nothing || state.busy;
+  return { h, v, ok: state.board && !invalid && !nothing };
+}
+
+function setStage(stage) {
+  const index = STAGES.indexOf(stage);
+  for (const item of document.querySelectorAll(".stages li")) {
+    const i = STAGES.indexOf(item.dataset.stage);
+    item.classList.toggle("active", item.dataset.stage === stage);
+    item.classList.toggle("passed", index > 0 && i >= 0 && i < index);
+  }
+}
+
+function setLink(id, ok, okText, badText) {
+  const node = byId(id);
+  node.className = "link " + (ok ? "ok" : "bad");
+  node.textContent = ok ? okText : badText;
+}
+
+async function pollStatus() {
+  try {
+    const status = await api("/api/status");
+    state.robotConnected = status.robot_connected;
+    setLink("server-link", true, "서버 연결됨", "");
+    setLink("robot-link", status.robot_connected, "로봇 연결됨", "로봇 미연결");
+    setStage(status.stage);
+  } catch {
+    setLink("server-link", false, "", "서버 연결 끊김");
+    setLink("robot-link", false, "", "로봇 상태 모름");
+  }
+}
+
+async function loadConfig() {
+  try {
+    state.board = await api("/api/hmi/config");
+    byId("board-size").textContent = `작업 공간 ${fmt(state.board.board_width_mm)} × ${fmt(state.board.board_height_mm)} mm`;
+  } catch {
+    byId("board-size").textContent = "보드 크기를 불러오지 못했어요";
+    setTimeout(loadConfig, 3000);
+  }
+  render();
+}
+
+async function startJob() {
+  const { h, v, ok } = render();
+  if (!ok) return;
+  state.busy = true;
+  render();
+  try {
+    const job = await api("/api/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ h_count: h.count, h_spacing_mm: h.count ? h.spacing : null,
+        v_count: v.count, v_spacing_mm: v.count ? v.spacing : null }),
+    });
+    showMessage(`작업 #${job.job_id} — ${job.message}`, job.status === "not_sent" ? "warn" : "");
+  } catch (error) {
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 신호를 보내지 않았어요.", "bad");
+  } finally {
+    state.busy = false;
+    render();
+  }
+}
+
+async function emergencyStop() {
+  try {
+    await api("/api/estop", { method: "POST" });
+    showMessage("비상정지 신호를 보냈어요.", "bad");
+  } catch (error) {
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", "bad");
+  }
+}
+
+for (const key of Object.keys(AXES)) {
+  const axis = AXES[key];
+  for (const button of axis.box.querySelectorAll("[data-step]")) {
+    button.addEventListener("click", () => {
+      const current = Number.isInteger(Number(axis.count.value)) ? Number(axis.count.value) : 0;
+      axis.count.value = Math.max(0, current + Number(button.dataset.step));
+      render();
+    });
+  }
+  axis.count.addEventListener("input", render);
+  axis.spacing.addEventListener("input", render);
+}
+byId("start").addEventListener("click", startJob);
+byId("estop").addEventListener("click", emergencyStop);
+
+setStage("ready");
+void loadConfig();
+void pollStatus();
+setInterval(pollStatus, 2000);

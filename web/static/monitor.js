@@ -1,12 +1,11 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const isOperator = document.body.dataset.mode === "hmi";
 const phases = { cut: "절단", probe: "눌러보기" };
 const results = { pending: "판정 대기", complete: "완전 절단", incomplete: "미완전 절단", unknown: "확인 불가" };
 const statuses = { completed: "완료", aborted: "중단" };
 const colors = ["#2858d7", "#cf6a2a"];
-const state = { runs: [], phase: "cut", selectedId: "", compareId: "", draft: "", details: new Map() };
+const state = { runs: [], phase: "cut", selectedId: "", compareId: "", details: new Map() };
 const written = (id, value) => { const el = byId(id); if (el) el.textContent = value; };
 const valueWith = (value, unit, precision = 1) => Number.isFinite(value) ? `${value.toFixed(precision)} ${unit}` : "—";
 const runById = (id) => state.details.get(id) || state.runs.find((run) => run.run_id === id);
@@ -46,7 +45,6 @@ async function refresh() {
     updateStatus(true);
     if (!state.runs.some((run) => run.run_id === state.selectedId)) state.selectedId = state.runs[0]?.run_id || "";
     if (!state.runs.some((run) => run.run_id === state.compareId) || state.compareId === state.selectedId) state.compareId = "";
-    state.draft = "";
     render();
     await showRunDetails(state.selectedId);
     if (state.compareId) await showRunDetails(state.compareId);
@@ -86,23 +84,6 @@ function statusPill(status) {
   pill.className = "status " + (status === "completed" ? "completed" : status === "aborted" ? "aborted" : "");
   pill.textContent = statuses[status] || "—";
   return pill;
-}
-
-function renderOperator(run) {
-  setSelect(byId("run-select"), state.runs, state.selectedId, "작업 선택");
-  written("sample-label", run ? `${run.sample_id} · ${run.material || "재료 미기록"}` : "—");
-  byId("run-status").replaceChildren(statusPill(run?.status));
-  written("inspection-current", run ? results[run.inspection_result] || "판정 대기" : "판정할 작업이 없어요.");
-  written("contact-value", valueWith(run?.contact_z_mm, "mm"));
-  written("peak-value", valueWith(run?.cut_peak_force_n, "N"));
-  written("duration-value", valueWith(run?.cut_duration_s, "s"));
-  written("failure-reason", run?.failure_reason || "");
-  byId("failure-reason").hidden = !run?.failure_reason;
-  for (const button of document.querySelectorAll("[data-result]")) {
-    button.disabled = !run || Boolean(state.saving);
-    button.setAttribute("aria-pressed", String(button.dataset.result === (state.draft || run?.inspection_result)));
-  }
-  byId("save-inspection").disabled = !run || !state.draft || Boolean(state.saving);
 }
 
 function renderHistory(runs) {
@@ -162,7 +143,7 @@ function renderAnalysis(run) {
 }
 
 function render() {
-  if (isOperator) renderOperator(chosen()); else renderAnalysis(chosen());
+  renderAnalysis(chosen());
   drawChart();
 }
 
@@ -255,20 +236,13 @@ function drawChart() {
 function chooseRun(id) {
   state.selectedId = id;
   if (state.compareId === id) state.compareId = "";
-  state.draft = "";
-  written("save-feedback", "");
   render();
-  if (!isOperator) {
-    const selectedButton = byId("history-body").querySelector('.table-button[aria-pressed="true"]');
-    selectedButton?.focus({ preventScroll: true });
-  }
+  const selectedButton = byId("history-body").querySelector('.table-button[aria-pressed="true"]');
+  selectedButton?.focus({ preventScroll: true });
   void showRunDetails(id);
 }
 
-byId("refresh").addEventListener("click", () => {
-  written("save-feedback", "");
-  void refresh();
-});
+byId("refresh").addEventListener("click", () => void refresh());
 for (const button of document.querySelectorAll("[data-phase]")) {
   button.addEventListener("click", () => {
     state.phase = button.dataset.phase;
@@ -279,53 +253,12 @@ for (const button of document.querySelectorAll("[data-phase]")) {
   });
 }
 
-if (isOperator) {
-  byId("run-select").addEventListener("change", (event) => chooseRun(event.target.value));
-  for (const button of document.querySelectorAll("[data-result]")) {
-    button.addEventListener("click", () => {
-      state.draft = button.dataset.result;
-      written("save-feedback", "");
-      renderOperator(chosen());
-    });
-  }
-  byId("save-inspection").addEventListener("click", async () => {
-    const run = chosen();
-    const result = state.draft;
-    if (!run || !result) return;
-    state.saving = true;
-    const version = loadVersion;
-    render();
-    try {
-      const updated = await api("/api/runs/" + encodeURIComponent(run.run_id) + "/inspection", {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ inspection_result: result }),
-      });
-      if (version !== loadVersion) return;
-      state.details.set(run.run_id, updated);
-      state.runs = state.runs.map((entry) => entry.run_id === run.run_id ? updated : entry);
-      if (state.selectedId === run.run_id) {
-        state.draft = "";
-        byId("save-feedback").className = "feedback";
-        written("save-feedback", "작업자 판정을 저장했어요.");
-      }
-    } catch {
-      if (version === loadVersion) {
-        byId("save-feedback").className = "feedback bad";
-        written("save-feedback", "저장에 실패했어요. 다시 시도하세요.");
-      }
-    } finally {
-      state.saving = false;
-      render();
-    }
-  });
-} else {
-  byId("status-filter").addEventListener("change", () => renderAnalysis(chosen()));
-  byId("compare-select").addEventListener("change", (event) => {
-    state.compareId = event.target.value;
-    drawChart();
-    void showRunDetails(state.compareId);
-  });
-}
+byId("status-filter").addEventListener("change", () => renderAnalysis(chosen()));
+byId("compare-select").addEventListener("change", (event) => {
+  state.compareId = event.target.value;
+  drawChart();
+  void showRunDetails(state.compareId);
+});
 
 new ResizeObserver(drawChart).observe(byId("curve").parentElement);
 void refresh();

@@ -27,6 +27,11 @@ SUMMARY_COLUMNS = (
 )
 RUN_ID_PATTERN = re.compile(r"[a-zA-Z0-9_-]{1,80}")
 
+# 작업 공간(보드) 크기. 임시 값이며 확정되면 바꾼다. 시작점은 왼쪽 위 모서리다.
+BOARD_WIDTH_MM = 300.0
+BOARD_HEIGHT_MM = 200.0
+ROBOT_NOT_CONNECTED = "로봇이 아직 연결되지 않아 작업을 보내지 못했어요. 입력값은 기록했어요."
+
 
 def text_value(value, field, *, required=False):
     if value is None and not required:
@@ -94,6 +99,40 @@ def validate_run(data):
     return run
 
 
+def count_value(value, field):
+    if type(value) is not int or value < 0:
+        abort(400, description=f"{field} 횟수는 0 이상의 정수여야 해요.")
+    return value
+
+
+def validate_job(data):
+    """간격 기준 작업 지시를 검사한다. 마지막 선이 보드 끝에 딱 맞는 것까지 허용한다."""
+    if not isinstance(data, dict) or data.keys() != {"h_count", "h_spacing_mm", "v_count", "v_spacing_mm"}:
+        abort(400, description="h_count, h_spacing_mm, v_count, v_spacing_mm 네 값을 보내야 해요.")
+    job = {}
+    for axis, label, length in (("h", "가로", BOARD_HEIGHT_MM), ("v", "세로", BOARD_WIDTH_MM)):
+        count = count_value(data[f"{axis}_count"], label)
+        spacing = data[f"{axis}_spacing_mm"]
+        if count == 0:
+            spacing = None if spacing is None else number_value(spacing, f"{label} 간격")
+        else:
+            if spacing is None:
+                abort(400, description=f"{label} 간격을 입력해야 해요.")
+            spacing = number_value(spacing, f"{label} 간격")
+            if spacing <= 0:
+                abort(400, description=f"{label} 간격은 0보다 커야 해요.")
+            if count * spacing > length + 1e-9:
+                abort(400, description=(
+                    f"{label} {spacing:g}mm × {count}번 = {count * spacing:g}mm로 "
+                    f"작업 공간({length:g}mm)을 넘어요. 신호를 보내지 않았어요."
+                ))
+        job[f"{axis}_count"] = count
+        job[f"{axis}_spacing_mm"] = spacing if count else None
+    if job["h_count"] + job["v_count"] == 0:
+        abort(400, description="가로나 세로 중 하나는 1번 이상 잘라야 해요.")
+    return job
+
+
 def run_details(row):
     details = dict(row)
     details["trace"] = json.loads(details.pop("trace_json"))
@@ -138,11 +177,39 @@ def create_app():
     @app.get("/")
     @app.get("/hmi")
     def operator_monitor():
-        return render_template("monitor.html", mode="hmi")
+        return render_template("hmi.html")
 
     @app.get("/analysis")
     def analysis_monitor():
-        return render_template("monitor.html", mode="analysis")
+        return render_template("monitor.html")
+
+    @app.get("/api/hmi/config")
+    def hmi_config():
+        return {"board_width_mm": BOARD_WIDTH_MM, "board_height_mm": BOARD_HEIGHT_MM}
+
+    @app.get("/api/status")
+    def robot_status():
+        # ROS 2 연결 전이므로 로봇은 항상 미연결, 진행 단계는 준비다.
+        return {"robot_connected": False, "stage": "ready"}
+
+    @app.post("/api/jobs")
+    def create_job():
+        job = validate_job(request.get_json(silent=True))
+        with database() as connection:
+            cursor = connection.execute(
+                "INSERT INTO cut_jobs (mode, board_width_mm, board_height_mm, h_count, h_spacing_mm, "
+                "v_count, v_spacing_mm, status, message) VALUES ('spacing', ?, ?, ?, ?, ?, ?, 'not_sent', ?)",
+                (BOARD_WIDTH_MM, BOARD_HEIGHT_MM, job["h_count"], job["h_spacing_mm"],
+                 job["v_count"], job["v_spacing_mm"], ROBOT_NOT_CONNECTED),
+            )
+            row = connection.execute("SELECT * FROM cut_jobs WHERE job_id = ?", (cursor.lastrowid,)).fetchone()
+        response = jsonify(dict(row))
+        response.status_code = 201
+        return response
+
+    @app.post("/api/estop")
+    def emergency_stop():
+        abort(503, description="로봇이 연결되지 않아 비상정지 신호를 보내지 못했어요. 물리 비상정지 버튼을 누르세요.")
 
     @app.get("/health")
     def health():

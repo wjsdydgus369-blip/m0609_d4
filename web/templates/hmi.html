@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1318">
+  <title>작업 HMI · m0609_d4</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
+  <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
+</head>
+<body>
+  <div class="hmi">
+    <section class="preview" aria-labelledby="preview-title">
+      <header class="preview-head">
+        <h1 id="preview-title">절단 미리보기</h1>
+        <p id="board-size">보드 크기 확인 중</p>
+      </header>
+      <div class="board-wrap">
+        <svg id="board" role="img" aria-label="보드 절단선 미리보기"></svg>
+      </div>
+      <p id="cut-summary" class="cut-summary">자를 횟수와 간격을 입력하세요.</p>
+      <p id="message" class="message" role="status" hidden></p>
+    </section>
+
+    <aside class="controls" aria-label="작업 입력">
+      <div class="mode" role="group" aria-label="모드 선택">
+        <button type="button" class="mode-btn" aria-pressed="true">간격 기준</button>
+        <button type="button" class="mode-btn" aria-pressed="false" disabled title="준비 중">등분 기준<small>준비 중</small></button>
+      </div>
+
+      <fieldset class="axis" data-axis="h">
+        <legend>가로 <span class="axis-hint">═ 위에서 아래로</span></legend>
+        <div class="field">
+          <span class="field-label" id="h-count-label">자를 횟수</span>
+          <div class="stepper">
+            <button type="button" data-step="-1" aria-label="가로 횟수 줄이기">−</button>
+            <input id="h-count" type="number" inputmode="numeric" min="0" step="1" value="0" aria-labelledby="h-count-label">
+            <button type="button" data-step="1" aria-label="가로 횟수 늘리기">+</button>
+          </div>
+        </div>
+        <label class="field">
+          <span class="field-label">간격</span>
+          <span class="unit-input"><input id="h-spacing" type="number" inputmode="decimal" min="0" step="any"><span>mm</span></span>
+        </label>
+        <p class="axis-total" id="h-total"></p>
+      </fieldset>
+
+      <fieldset class="axis" data-axis="v">
+        <legend>세로 <span class="axis-hint">║ 왼쪽에서 오른쪽으로</span></legend>
+        <div class="field">
+          <span class="field-label" id="v-count-label">자를 횟수</span>
+          <div class="stepper">
+            <button type="button" data-step="-1" aria-label="세로 횟수 줄이기">−</button>
+            <input id="v-count" type="number" inputmode="numeric" min="0" step="1" value="0" aria-labelledby="v-count-label">
+            <button type="button" data-step="1" aria-label="세로 횟수 늘리기">+</button>
+          </div>
+        </div>
+        <label class="field">
+          <span class="field-label">간격</span>
+          <span class="unit-input"><input id="v-spacing" type="number" inputmode="decimal" min="0" step="any"><span>mm</span></span>
+        </label>
+        <p class="axis-total" id="v-total"></p>
+      </fieldset>
+
+      <button id="start" class="start" type="button" disabled>작업 시작</button>
+    </aside>
+
+    <footer class="bottom">
+      <ol class="stages" aria-label="진행 과정">
+        <li data-stage="ready">준비</li>
+        <li data-stage="horizontal">가로</li>
+        <li data-stage="vertical">세로</li>
+        <li data-stage="done">완료</li>
+        <li data-stage="aborted" class="abort">중단</li>
+      </ol>
+      <div class="links" aria-label="연결 상태">
+        <span id="server-link" class="link">서버 확인 중</span>
+        <span id="robot-link" class="link">로봇 확인 중</span>
+      </div>
+    </footer>
+
+    <button id="estop" class="estop" type="button" aria-label="비상 정지">비상<br>정지</button>
+  </div>
+</body>
+</html>
