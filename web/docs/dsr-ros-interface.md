@@ -4,8 +4,8 @@
 
 > **근거와 한계**
 > - 2026-12-11 기준. 이 노트북에 설치된 `doosan-robot2` 소스(`~/rokey_ws/ws_cobot_pjt/ws_dsr/src/doosan-robot2`, 커밋 날짜 2026-08-15)의 **코드와 설정 파일을 읽어서** 정리했다.
-> - **실제 로봇에서 측정한 값이 아니다.** 같은 날 로봇 유선 연결(제어기 `192.168.1.100`)은 확인했지만 드라이버가 켜져 있지 않아 토픽이 하나도 없었다.
-> - 아래 표의 "확인" 칸: **소스** = 코드·설정에서 확인, **미측정** = 드라이버를 켠 뒤 실제로 재야 함.
+> - 같은 날 **실제 로봇으로 측정**했다: 이 노트북에 로봇을 유선 연결(이 노트북 `192.168.1.10` ↔ 제어기 `192.168.1.100`)하고 팀 실행 명령 `sodreal`(= `ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.1.100 port:=12345`)로 드라이버를 이 노트북에서 띄운 뒤, 이 노트북에서 읽기 전용 명령으로 쟀다. 즉 **드라이버와 같은 PC에서 잰 값**이다(Wi-Fi를 거치지 않음).
+> - 아래 표의 "확인" 칸: **실측** = 실제 로봇에서 확인, **소스** = 코드·설정에서만 확인.
 
 ## 1. 이름 규칙
 
@@ -13,11 +13,12 @@
 
 | 종류 | 실제 이름 형태 | 예 |
 |---|---|---|
-| 서비스·액션 | `/<name>/dsr_controller2/<분류>/<이름>` | `/dsr01/dsr_controller2/system/get_robot_state` |
+| 서비스 | `/<name>/dsr_controller2/<분류>/<이름>` | `/dsr01/dsr_controller2/system/get_robot_state` |
+| 액션 | `/<name>/motion/<이름>` (**`dsr_controller2` 없음**) | `/dsr01/motion/movel_h2r` |
 | 기본 토픽 | `/<name>/<이름>` | `/dsr01/error`, `/dsr01/joint_states` |
 | 실시간 토픽 | `/rt_topic/<항목>` (**네임스페이스 없음**) | `/rt_topic/external_tcp_force` |
 
-※ 이름 규칙도 소스 기준이다. 드라이버를 켠 뒤 `ros2 topic list`로 최종 확인해야 한다.
+※ 실측으로 확인함 (서비스 145개, 액션 2개).
 
 ## 2. 토픽 (로봇 → 우리, 구독)
 
@@ -25,9 +26,15 @@
 
 | 토픽 | 타입 | 내용 | 주기 | 확인 |
 |---|---|---|---|---|
-| `/dsr01/joint_states` | `sensor_msgs/JointState` | 관절 6개 각도(rad)·속도 | **100 Hz** (`controller_manager` `update_rate: 100`) | 소스 / 실제 주기 미측정 |
-| `/dsr01/error` | `dsr_msgs2/RobotError` | 알람: `level`(1 INFO, 2 WARN, 3 ERROR), `group`(1 시스템, 2 모션, 3 TP, 4 인버터, 5 안전 컨트롤러), `code`, `msg1~3` | **이벤트** (알람이 생길 때만) | 소스 |
-| `/dsr01/robot_disconnection` | `dsr_msgs2/RobotDisconnection` | 로봇 연결 끊김 (내용 없는 신호) | **이벤트** | 소스 |
+| `/dsr01/joint_states` | `sensor_msgs/JointState` | 관절 각도(rad)·속도 | **약 110 Hz** = 100 Hz + 10 Hz 섞임 (아래 주의) | 실측 |
+| `/dsr01/dynamic_joint_states` | `control_msgs/DynamicJointState` | 관절 상태 (ros2_control) | **100.0 Hz** (편차 0.2ms) | 실측 |
+| `/dsr01/gripper_joint_states` | `sensor_msgs/JointState` | RG2 손가락 관절 | **50 Hz** | 실측 |
+| `/onrobot_joint_states` | `sensor_msgs/JointState` | RG2 드라이버 원본 | **50 Hz** | 실측 |
+| `/tf` | `tf2_msgs/TFMessage` | 좌표 변환 | **20 Hz** | 실측 |
+| `/dsr01/error` | `dsr_msgs2/RobotError` | 알람: `level`(1 INFO, 2 WARN, 3 ERROR), `group`(1 시스템, 2 모션, 3 TP, 4 인버터, 5 안전 컨트롤러), `code`, `msg1~3` | **이벤트** (알람이 생길 때만) | 토픽 존재 실측 / 알람 수신은 미확인 |
+| `/dsr01/robot_disconnection` | `dsr_msgs2/RobotDisconnection` | 로봇 연결 끊김 (내용 없는 신호) | **이벤트** | 토픽 존재 실측 |
+
+> ⚠️ **`/dsr01/joint_states`에는 발행자가 둘이다.** `joint_state_broadcaster`(로봇 관절, 100 Hz)와 팀 실행 파일의 `joint_state_publisher`(로봇 + 그리퍼를 합친 메시지, `rate: 10` → 10 Hz)가 같은 토픽에 낸다. 그래서 110 Hz로 재지고, 메시지마다 관절 목록이 다를 수 있다. **기록할 때는 `/dsr01/dynamic_joint_states`(깔끔한 100 Hz)를 쓰거나, `joint_states`에서 관절 이름으로 걸러야 한다.**
 
 ### 2-2. 기본은 꺼져 있는 실시간 토픽 (`/rt_topic/*`)
 
@@ -39,7 +46,8 @@
     - actual_joint_position
   ```
 - 타입은 모두 `std_msgs/Float64MultiArray`(숫자 배열). 항목마다 토픽이 하나씩 생긴다.
-- 주기: 설정상 **100 Hz** (`rt_timer_ms: 10`). 확인: 소스 / 실제 주기 미측정.
+- 주기: 설정상 **100 Hz** (`rt_timer_ms: 10`).
+- **실측 (팀 실행 `sodreal` 기준)**: `use_rt_topic_pub = False`, `rt_topic_keys = ['actual_joint_position']`, `rt_timer_ms = 10`. → **지금은 `/rt_topic/*`이 하나도 안 나온다.** 켜면 실제로 100 Hz가 나오는지는 켠 뒤 재야 한다.
 - 값 출처: 로봇 제어기의 실시간 데이터 스트림(`read_data_rt`). 드라이버(`dsr_hardware2`)가 **real 모드**에서 이 스트림을 **1 ms(1 kHz) 주기**로 연다(`set_rt_control_output(..., 0.001, ...)`). 토픽은 그중 10 ms마다 한 번씩 꺼내 보내는 것이다.
 - **virtual(에뮬레이터) 모드는 실시간 스트림을 지원하지 않는다** (소스 주석). 에뮬레이터에서는 이 토픽들을 시험할 수 없다.
 
@@ -65,7 +73,20 @@
 
 ## 3. 서비스 (우리가 물어보면 답이 옴)
 
-모두 `/dsr01/dsr_controller2/` 아래. **값을 읽기만 하는 서비스(`get_*` 등)는 로봇을 움직이지 않는다.** 응답 속도(초당 몇 번 물을 수 있는지)는 **미측정**이라, 고속 기록에는 2-2 실시간 토픽이 낫다. 팀 세션 참조 노트에도 "서비스 응답 속도 미확인"으로 되어 있다.
+모두 `/dsr01/dsr_controller2/` 아래. **값을 읽기만 하는 서비스(`get_*` 등)는 로봇을 움직이지 않는다.**
+
+**실측 응답 속도** (같은 PC에서 100번 연속 호출):
+
+| 서비스 | 평균 | 중앙값 | 최대 | 초당 약 | 받은 값 예 |
+|---|---|---|---|---|---|
+| `system/get_robot_state` | 3.5 ms | 0.4 ms | 310 ms | 290회 | `robot_state=1` (대기) |
+| `aux_control/get_tool_force` | 1.3 ms | 0.4 ms | 92 ms | 800회 | 힘 6축, 정지 상태에서 약 ±1 N |
+| `aux_control/get_current_posx` | 3.0 ms | 2.0 ms | 98 ms | 330회 | x, y, z(mm), 회전 3개(도) |
+| `system/get_last_alarm` | 1.3 ms | 0.4 ms | 94 ms | 750회 | 알람 없음(전부 0) |
+
+- 평균은 빠르지만 **가끔 90~310 ms씩 늦는 응답**이 있다. 일정한 간격의 기록(예: 정확히 100 Hz)에는 실시간 토픽이 더 낫다.
+- 응답이 빠르다고 값이 그만큼 자주 새로 바뀌는지는 별개다(드라이버가 저장해 둔 값을 돌려줄 수 있음). 확인 안 함.
+- 실제 로봇에서는 `get_tool_force`가 숫자를 돌려준다(가상 모드처럼 비어 있지 않음).
 
 ### 3-1. 데이터 수집에 쓸 읽기 전용 서비스
 
@@ -96,8 +117,10 @@
 
 | 액션 | 타입 | 내용 |
 |---|---|---|
-| `/dsr01/dsr_controller2/motion/movej_h2r` | `dsr_msgs2/action/MovejH2r` | 관절 이동 (진행 피드백 있음) |
-| `/dsr01/dsr_controller2/motion/movel_h2r` | `dsr_msgs2/action/MovelH2r` | 직선 이동 (진행 피드백 있음) |
+| `/dsr01/motion/movej_h2r` | `dsr_msgs2/action/MovejH2r` | 관절 이동 (진행 피드백 있음) |
+| `/dsr01/motion/movel_h2r` | `dsr_msgs2/action/MovelH2r` | 직선 이동 (진행 피드백 있음) |
+
+실측 때 `/rg6_controller`(`control_msgs/action/GripperCommand`) 액션도 한 번 보였는데, 우리 실행 파일에는 없는 것이라 같은 ROS 망의 다른 장치에서 온 것으로 보인다(확인 안 함).
 
 `JogH2r.action`은 메시지 정의만 있다. 둘 다 **로봇을 움직이는 명령**이라 데이터 수집용이 아니다.
 
@@ -106,16 +129,21 @@
 | 무엇 | 주기 | 근거 |
 |---|---|---|
 | 제어기 ↔ 드라이버 실시간 스트림 | 1 ms (**1 kHz**) | `dsr_hw_interface2.cpp`, real 모드 |
-| `controller_manager` 갱신 → `/dsr01/joint_states` | **100 Hz** | `dsr_controller2.yaml` `update_rate: 100` |
-| `/rt_topic/*` | **100 Hz** (켰을 때) | `rt_timer_ms: 10` |
+| `controller_manager` 갱신 | **100 Hz** | 설정 `update_rate: 100`, 실측 파라미터 100 |
+| `/dsr01/dynamic_joint_states` | **100.0 Hz** | 실측 |
+| `/dsr01/joint_states` | **약 110 Hz** (100 + 10 섞임) | 실측 |
+| 그리퍼 상태 | **50 Hz** | 실측 |
+| `/rt_topic/*` | 100 Hz 설정, **현재 꺼짐** | 실측 파라미터 |
 | `/dsr01/error`, `robot_disconnection` | 이벤트 | 일정 주기 없음 |
-| `get_*` 서비스 | **미측정** | 응답 시간을 재 봐야 함 |
+| `get_*` 서비스 | 평균 1~4 ms, 가끔 ~300 ms | 실측 |
 
-→ **설정값은 100 Hz가 맞다.** 다만 Wi-Fi·discovery server를 거쳐 이 노트북까지 실제로 100 Hz로 오는지는 재 봐야 한다.
+→ **로봇 관절 상태는 실제로 100 Hz가 맞다.** 드라이버가 이 노트북에서 돌아서 Wi-Fi를 거치지 않는다. 다른 PC에서 받으면 다시 재야 한다.
 
 ## 6. 드라이버를 켤 때 주의 (소스에서 발견)
 
-- 기본값이 실습 환경과 다르다: `mode` 기본 `virtual`, `model` 기본 `m1013`, `host` 기본 `127.0.0.1`. 실제 로봇은 `mode:=real model:=m0609 host:=192.168.1.100`처럼 지정해야 한다.
+- **팀 실행 명령은 `sodreal`** (`~/.bashrc` 단축어). 새 터미널에서 두산 워크스페이스를 `source` 하지 않고 `ros2 launch`를 치면 패키지를 못 찾는다(`sod`로 먼저 불러오기).
+- 팀 실행 파일(`m0609_rg2_bringup`)은 모델 m0609, 100 Hz, RG2 그리퍼 드라이버(`192.168.1.1`), RViz까지 같이 띄운다. `rt_host`는 비어 있는데 이 로봇에서는 문제없이 떴다.
+- 두산 기본 실행 파일(`dsr_bringup2`)의 기본값은 실습 환경과 다르다: `mode` 기본 `virtual`, `model` 기본 `m1013`, `host` 기본 `127.0.0.1`. 실제 로봇은 `mode:=real model:=m0609 host:=192.168.1.100`처럼 지정해야 한다.
 - **`rt_host` 기본값이 `192.168.137.50`이다.** 제어기 버전이 3.0 이상이면 실시간 스트림을 이 주소로 연결한다. 실제 제어기 주소와 다르면 실시간 연결에 실패해 드라이버가 안 뜰 수 있으니 `rt_host:=`도 확인할 것.
 - **드라이버는 시작할 때 제어 권한을 강제로 가져오고(`ManageAccessControl(MANAGE_ACCESS_CONTROL_FORCE_REQUEST)`), 대기 상태가 아니면 서보를 켠다(`set_robot_control(CONTROL_SERVO_ON)`)** (`dsr_hw_interface2.cpp`, real 모드). 누가 티칭 펜던트로 수동 조작 중이면 권한을 뺏게 되므로, **수동 조작이 끝나고 알린 뒤에** 켠다. 데이터 확인만 할 때도 마찬가지다.
 - 드라이버는 시작할 때 제어기의 "5분 뒤 자동 서보 오프"를 끈다 (`set_auto_servo_off(0, 5.0)`).
@@ -130,7 +158,7 @@ ros2 daemon stop
 ros2 topic list -t                                   # 1절 이름 규칙 확인
 ros2 service list | grep dsr01 | wc -l               # 서비스 개수
 ros2 action list
-ros2 param get /dsr01/dsr_controller2 use_rt_topic_pub
+ros2 param get /dsr01/dsr_controller2 use_rt_topic_pub --no-daemon
 ros2 param get /dsr01/dsr_controller2 rt_topic_keys
 ros2 topic hz /dsr01/joint_states                    # 100 Hz 확인
 ros2 topic hz /rt_topic/external_tcp_force           # 실시간 토픽을 켰다면
@@ -138,4 +166,5 @@ ros2 topic echo --once /dsr01/joint_states
 time ros2 service call /dsr01/dsr_controller2/aux_control/get_tool_force dsr_msgs2/srv/GetToolForce "{ref: 0}"
 ```
 
-결과는 이 문서의 "미측정" 칸을 채우고 `proceed.md`에 남긴다.
+- `ros2 topic hz`를 파이프(`| grep`)로 넘기면 출력이 안 보일 수 있다 → `PYTHONUNBUFFERED=1`을 붙이거나 파일로 저장한 뒤 본다.
+- `ros2 node list`·`topic list`가 비어 나오면 discovery server에서 목록을 받기 전에 끝난 것이다 → `--no-daemon --spin-time 5`를 붙인다.
