@@ -63,8 +63,7 @@ button:disabled { cursor: not-allowed; }
 .mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 5px; }
 .mode-btn { min-height: 46px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 700; display: grid; place-content: center; }
 .mode-btn[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--blue); }
-.mode-btn small { font-size: 11px; font-weight: 500; }
-.mode-btn:disabled { opacity: .55; }
+.hmi[data-mode="spacing"] .equal-only, .hmi[data-mode="equal"] .spacing-only { display: none; }
 
 .axis { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px 8px; display: grid; gap: 6px; min-width: 0; }
 .axis legend { float: left; width: 100%; padding: 0; font-size: 18px; font-weight: 800; display: flex; justify-content: space-between; align-items: baseline; }

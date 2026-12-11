@@ -26,7 +26,10 @@ python3 -m venv .venv
 
 ## HMI (작업자 화면, `/hmi`)
 
-갤럭시 탭 S7+ 가로 화면 기준. 간격 기준 모드에서 가로(═, 위→아래)·세로(║, 왼쪽→오른쪽) 각각 자를 횟수와 간격(mm)을 입력하면 보드 위에 빨간 점선으로 절단선을 보여준다.
+갤럭시 탭 S7+ 가로 화면 기준. 가로(═, 위→아래)·세로(║, 왼쪽→오른쪽) 절단을 입력하면 보드 위에 빨간 점선으로 절단선을 보여준다. 모드는 두 가지다.
+
+- **간격 기준**: 방향별 자를 횟수와 간격(mm)을 입력.
+- **등분 기준**: 방향별 등분 수 N을 입력. 선 N개를 `길이 / N` 간격으로 긋는다(마지막 선은 보드 끝). 0이면 그 방향은 안 자른다. 항상 보드 안에 맞으므로 초과 경고가 없다.
 
 - 시작점은 보드 왼쪽 위 모서리이고, 첫 선은 시작점에서 간격 1개만큼 떨어진 곳이다 (선 위치: 간격 × 1, × 2, …).
 - 항상 가로를 먼저 자르고 세로를 자른다. 횟수는 0이어도 된다(그 방향은 건너뜀).
@@ -38,7 +41,7 @@ python3 -m venv .venv
 |---|---|
 | `GET /api/hmi/config` | 보드 크기 |
 | `GET /api/status` | 로봇 연결 여부, 진행 단계(`ready`, `horizontal`, `vertical`, `done`, `aborted`) |
-| `POST /api/jobs` | 작업 지시 `{h_count, h_spacing_mm, v_count, v_spacing_mm}` 검사·기록 |
+| `POST /api/jobs` | 작업 지시 검사·기록. 간격 기준 `{mode: "spacing", h_count, h_spacing_mm, v_count, v_spacing_mm}`, 등분 기준 `{mode: "equal", h_divisions, v_divisions}`. 등분도 DB에는 실제 선 개수(`*_count`)와 계산된 간격(`*_spacing_mm`)으로 저장 |
 | `POST /api/estop` | 비상정지 (로봇 미연결 시 503) |
 
 ## 절단 측정 데이터 API

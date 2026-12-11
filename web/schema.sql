@@ -22,11 +22,12 @@ CREATE TABLE IF NOT EXISTS cut_runs (
     CHECK (status != 'aborted' OR length(coalesce(failure_reason, '')) > 0)
 );
 
--- HMI 작업 지시 한 건(간격 기준 모드)당 한 줄. 보드 크기는 지시 당시 값을 함께 남긴다.
+-- HMI 작업 지시 한 건당 한 줄. 보드 크기는 지시 당시 값을 함께 남긴다.
+-- 등분 모드(equal)도 실제로 자를 선 개수(count)와 계산된 간격(spacing_mm)으로 저장한다.
 CREATE TABLE IF NOT EXISTS cut_jobs (
     job_id INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    mode TEXT NOT NULL CHECK (mode IN ('spacing')),
+    mode TEXT NOT NULL CHECK (mode IN ('spacing', 'equal')),
     board_width_mm REAL NOT NULL CHECK (board_width_mm > 0),
     board_height_mm REAL NOT NULL CHECK (board_height_mm > 0),
     h_count INTEGER NOT NULL CHECK (h_count >= 0),

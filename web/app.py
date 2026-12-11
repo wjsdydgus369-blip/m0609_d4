@@ -106,10 +106,28 @@ def count_value(value, field):
 
 
 def validate_job(data):
-    """간격 기준 작업 지시를 검사한다. 마지막 선이 보드 끝에 딱 맞는 것까지 허용한다."""
-    if not isinstance(data, dict) or data.keys() != {"h_count", "h_spacing_mm", "v_count", "v_spacing_mm"}:
-        abort(400, description="h_count, h_spacing_mm, v_count, v_spacing_mm 네 값을 보내야 해요.")
-    job = {}
+    """작업 지시를 검사해 (모드, 방향별 선 개수·간격)으로 바꾼다.
+
+    간격 기준: 횟수 × 간격이 작업 공간을 넘으면 거부한다. 마지막 선이 보드 끝에 딱 맞는 것까지 허용한다.
+    등분 기준: N등분이면 선 N개를 길이/N 간격으로 긋는다(마지막 선은 보드 끝). 0이면 그 방향은 안 자른다.
+    가로 컷(═)은 보드 세로 길이, 세로 컷(║)은 보드 가로 길이 기준이다.
+    """
+    if not isinstance(data, dict) or data.get("mode") not in ("spacing", "equal"):
+        abort(400, description="mode는 spacing 또는 equal이어야 해요.")
+    if data["mode"] == "equal":
+        if data.keys() != {"mode", "h_divisions", "v_divisions"}:
+            abort(400, description="등분 기준은 mode, h_divisions, v_divisions 세 값을 보내야 해요.")
+        job = {"mode": "equal"}
+        for axis, label, length in (("h", "가로", BOARD_HEIGHT_MM), ("v", "세로", BOARD_WIDTH_MM)):
+            count = count_value(data[f"{axis}_divisions"], f"{label} 등분")
+            job[f"{axis}_count"] = count
+            job[f"{axis}_spacing_mm"] = length / count if count else None
+        if job["h_count"] + job["v_count"] == 0:
+            abort(400, description="가로나 세로 중 하나는 1등분 이상 입력해야 해요.")
+        return job
+    if data.keys() != {"mode", "h_count", "h_spacing_mm", "v_count", "v_spacing_mm"}:
+        abort(400, description="간격 기준은 mode, h_count, h_spacing_mm, v_count, v_spacing_mm 다섯 값을 보내야 해요.")
+    job = {"mode": "spacing"}
     for axis, label, length in (("h", "가로", BOARD_HEIGHT_MM), ("v", "세로", BOARD_WIDTH_MM)):
         count = count_value(data[f"{axis}_count"], label)
         spacing = data[f"{axis}_spacing_mm"]
@@ -131,6 +149,19 @@ def validate_job(data):
     if job["h_count"] + job["v_count"] == 0:
         abort(400, description="가로나 세로 중 하나는 1번 이상 잘라야 해요.")
     return job
+
+
+def migrate_cut_jobs(connection):
+    """등분 모드 추가 전 cut_jobs(mode CHECK가 spacing뿐)를 기존 기록을 유지한 채 새 구조로 옮긴다."""
+    row = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cut_jobs'").fetchone()
+    if row is None or "'equal'" in row[0]:
+        return
+    with connection:
+        connection.execute("ALTER TABLE cut_jobs RENAME TO cut_jobs_old")
+        schema = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
+        connection.execute(schema[schema.index("CREATE TABLE IF NOT EXISTS cut_jobs"):].strip().rstrip(";"))
+        connection.execute("INSERT INTO cut_jobs SELECT * FROM cut_jobs_old")
+        connection.execute("DROP TABLE cut_jobs_old")
 
 
 def run_details(row):
@@ -159,6 +190,7 @@ def create_app():
 
     with app.app_context():
         schema = Path(app.root_path) / "schema.sql"
+        migrate_cut_jobs(database())
         database().executescript(schema.read_text(encoding="utf-8"))
 
     @app.errorhandler(HTTPException)
@@ -198,8 +230,8 @@ def create_app():
         with database() as connection:
             cursor = connection.execute(
                 "INSERT INTO cut_jobs (mode, board_width_mm, board_height_mm, h_count, h_spacing_mm, "
-                "v_count, v_spacing_mm, status, message) VALUES ('spacing', ?, ?, ?, ?, ?, ?, 'not_sent', ?)",
-                (BOARD_WIDTH_MM, BOARD_HEIGHT_MM, job["h_count"], job["h_spacing_mm"],
+                "v_count, v_spacing_mm, status, message) VALUES (?, ?, ?, ?, ?, ?, ?, 'not_sent', ?)",
+                (job["mode"], BOARD_WIDTH_MM, BOARD_HEIGHT_MM, job["h_count"], job["h_spacing_mm"],
                  job["v_count"], job["v_spacing_mm"], ROBOT_NOT_CONNECTED),
             )
             row = connection.execute("SELECT * FROM cut_jobs WHERE job_id = ?", (cursor.lastrowid,)).fetchone()

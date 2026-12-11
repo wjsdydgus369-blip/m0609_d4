@@ -4,10 +4,10 @@ const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "horizontal", "vertical", "done"];
 const AXES = {
-  h: { label: "가로", count: byId("h-count"), spacing: byId("h-spacing"), total: byId("h-total"), box: document.querySelector('[data-axis="h"]') },
-  v: { label: "세로", count: byId("v-count"), spacing: byId("v-spacing"), total: byId("v-total"), box: document.querySelector('[data-axis="v"]') },
+  h: { count: byId("h-count"), spacing: byId("h-spacing"), divisions: byId("h-div"), total: byId("h-total"), box: document.querySelector('[data-axis="h"]') },
+  v: { count: byId("v-count"), spacing: byId("v-spacing"), divisions: byId("v-div"), total: byId("v-total"), box: document.querySelector('[data-axis="v"]') },
 };
-const state = { board: null, busy: false, robotConnected: false };
+const state = { board: null, busy: false, robotConnected: false, mode: "spacing" };
 const fmt = (n) => Number(n.toFixed(2)).toString();
 
 async function api(path, options = {}) {
@@ -29,7 +29,20 @@ function axisLength(axis) {
   return axis === "h" ? state.board.board_height_mm : state.board.board_width_mm;
 }
 
+// 등분 기준: N등분이면 선 N개를 길이/N 간격으로 긋는다(마지막 선은 보드 끝). 0이면 안 자른다.
+function readEqualAxis(axis) {
+  const raw = AXES[axis].divisions.value;
+  const n = raw === "" ? NaN : Number(raw);
+  const result = { count: n, divisions: n, spacing: null, error: "", lines: [] };
+  if (!Number.isInteger(n) || n < 0) { result.error = "등분 수는 0 이상의 정수"; return result; }
+  if (n === 0 || !state.board) return result;
+  result.spacing = axisLength(axis) / n;
+  for (let i = 1; i <= n; i++) result.lines.push(i * result.spacing);
+  return result;
+}
+
 function readAxis(axis) {
+  if (state.mode === "equal") return readEqualAxis(axis);
   const { count, spacing } = AXES[axis];
   const n = count.value === "" ? NaN : Number(count.value);
   const s = spacing.value === "" ? null : Number(spacing.value);
@@ -87,6 +100,7 @@ function render() {
     axis.box.classList.toggle("unused", result.count === 0);
     if (result.error) axis.total.textContent = "⚠ " + result.error;
     else if (!state.board || result.count === 0) axis.total.textContent = result.count === 0 ? "자르지 않음" : "";
+    else if (state.mode === "equal") axis.total.textContent = `간격 ${fmt(result.spacing)} mm (자동 계산)`;
     else axis.total.textContent = `마지막 선 ${fmt(result.count * result.spacing)} / ${fmt(axisLength(key))} mm`;
   }
   drawBoard(h, v);
@@ -96,7 +110,7 @@ function render() {
   const invalid = Boolean(h.error || v.error);
   summary.classList.toggle("warn", invalid);
   if (invalid) summary.textContent = "⚠ 작업 공간을 넘거나 입력이 잘못됐어요. 이대로는 시작할 수 없어요.";
-  else if (nothing) summary.textContent = "자를 횟수와 간격을 입력하세요.";
+  else if (nothing) summary.textContent = state.mode === "equal" ? "가로·세로 등분 수를 입력하세요." : "자를 횟수와 간격을 입력하세요.";
   else if (h.count && v.count) summary.textContent = `가로 ${h.count}줄 → 세로 ${v.count}줄 순서로 자릅니다.`;
   else summary.textContent = h.count ? `가로 ${h.count}줄만 자릅니다.` : `세로 ${v.count}줄만 자릅니다.`;
 
@@ -151,8 +165,10 @@ async function startJob() {
     const job = await api("/api/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ h_count: h.count, h_spacing_mm: h.count ? h.spacing : null,
-        v_count: v.count, v_spacing_mm: v.count ? v.spacing : null }),
+      body: JSON.stringify(state.mode === "equal"
+        ? { mode: "equal", h_divisions: h.divisions, v_divisions: v.divisions }
+        : { mode: "spacing", h_count: h.count, h_spacing_mm: h.count ? h.spacing : null,
+          v_count: v.count, v_spacing_mm: v.count ? v.spacing : null }),
     });
     showMessage(`작업 #${job.job_id} — ${job.message}`, job.status === "not_sent" ? "warn" : "");
   } catch (error) {
@@ -172,17 +188,26 @@ async function emergencyStop() {
   }
 }
 
-for (const key of Object.keys(AXES)) {
-  const axis = AXES[key];
-  for (const button of axis.box.querySelectorAll("[data-step]")) {
-    button.addEventListener("click", () => {
-      const current = Number.isInteger(Number(axis.count.value)) ? Number(axis.count.value) : 0;
-      axis.count.value = Math.max(0, current + Number(button.dataset.step));
-      render();
-    });
-  }
-  axis.count.addEventListener("input", render);
-  axis.spacing.addEventListener("input", render);
+for (const button of document.querySelectorAll("[data-step]")) {
+  const input = button.parentElement.querySelector("input");
+  button.addEventListener("click", () => {
+    const current = Number.isInteger(Number(input.value)) ? Number(input.value) : 0;
+    input.value = Math.max(0, current + Number(button.dataset.step));
+    render();
+  });
+}
+for (const input of document.querySelectorAll(".axis input")) input.addEventListener("input", render);
+for (const button of document.querySelectorAll(".mode-btn")) {
+  button.addEventListener("click", () => {
+    if (state.mode === button.dataset.mode) return;
+    state.mode = button.dataset.mode;
+    document.querySelector(".hmi").dataset.mode = state.mode;
+    for (const other of document.querySelectorAll(".mode-btn")) {
+      other.setAttribute("aria-pressed", String(other === button));
+    }
+    showMessage("");
+    render();
+  });
 }
 byId("start").addEventListener("click", startJob);
 byId("estop").addEventListener("click", emergencyStop);
