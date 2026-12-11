@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1318">
+  <title>사용 이력 · m0609_d4</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
+  <script src="{{ url_for('static', filename='hmi_logs.js') }}" defer></script>
+</head>
+<body>
+  <div class="hmi logs">
+    <section class="logs-panel" aria-labelledby="logs-title">
+      <a class="nav-btn" href="{{ url_for('operator_monitor') }}">작업 페이지</a>
+      <header class="logs-head">
+        <h1 id="logs-title">사용 이력</h1>
+        <p id="total" class="logs-total"></p>
+      </header>
+      <div class="logs-table-wrap">
+        <table class="logs-table">
+          <thead>
+            <tr><th scope="col">번호</th><th scope="col">기준</th><th scope="col">작업 내용</th><th scope="col">결과</th><th scope="col">시각</th></tr>
+          </thead>
+          <tbody id="rows"><tr><td colspan="5" class="logs-empty">불러오는 중…</td></tr></tbody>
+        </table>
+      </div>
+      <p id="message" class="message" role="status" hidden></p>
+    </section>
+
+    <footer class="bottom logs-foot">
+      <div class="pager" aria-label="페이지 이동">
+        <button id="prev" type="button" disabled>◀ 이전</button>
+        <span id="page" aria-live="polite">1 / 1</span>
+        <button id="next" type="button" disabled>다음 ▶</button>
+      </div>
+    </footer>
+
+    <button id="estop" class="estop" type="button" aria-label="비상 정지">비상<br>정지</button>
+  </div>
+</body>
+</html>

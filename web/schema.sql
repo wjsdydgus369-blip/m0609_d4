@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS cut_jobs (
     h_spacing_mm REAL CHECK (h_spacing_mm IS NULL OR h_spacing_mm > 0),
     v_count INTEGER NOT NULL CHECK (v_count >= 0),
     v_spacing_mm REAL CHECK (v_spacing_mm IS NULL OR v_spacing_mm > 0),
-    status TEXT NOT NULL CHECK (status IN ('not_sent', 'running', 'completed', 'aborted')),
+    -- not_sent: 로봇 미연결로 미전송, running: 진행 중, completed: 성공, failed: 로봇 에러로 실패, aborted: 비상정지·사람이 멈춤
+    status TEXT NOT NULL CHECK (status IN ('not_sent', 'running', 'completed', 'failed', 'aborted')),
     message TEXT,
     CHECK (h_count + v_count > 0),
     CHECK (h_count = 0 OR h_spacing_mm IS NOT NULL),

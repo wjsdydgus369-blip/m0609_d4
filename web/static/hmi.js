@@ -73,6 +73,8 @@ function drawBoard(h, v) {
   const fontSize = Math.max(W, H) * 0.028;
   const top = fontSize * 1.7, left = fontSize * 1.7, edge = fontSize * 0.5;
   svg.setAttribute("viewBox", `${-left} ${-top} ${W + left + edge} ${H + top + edge}`);
+  // 왼쪽 위 로그 페이지 버튼 자리를 비우도록 보드를 오른쪽으로 붙인다.
+  svg.setAttribute("preserveAspectRatio", "xMaxYMid meet");
   const el = (name, attrs, text) => {
     const node = document.createElementNS(SVG, name);
     for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
@@ -115,6 +117,7 @@ function render() {
   else summary.textContent = h.count ? `가로 ${h.count}줄만 자릅니다.` : `세로 ${v.count}줄만 자릅니다.`;
 
   byId("start").disabled = !state.board || invalid || nothing || state.busy;
+  saveInputs();
   return { h, v, ok: state.board && !invalid && !nothing };
 }
 
@@ -197,14 +200,38 @@ for (const button of document.querySelectorAll("[data-step]")) {
   });
 }
 for (const input of document.querySelectorAll(".axis input")) input.addEventListener("input", render);
+function setMode(mode) {
+  state.mode = mode;
+  document.querySelector(".hmi").dataset.mode = mode;
+  for (const button of document.querySelectorAll(".mode-btn")) {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  }
+}
+
+// 로그 페이지에 다녀와도 입력값이 남도록 이 탭(sessionStorage)에만 기억한다.
+const SAVE_KEY = "hmi-inputs";
+function saveInputs() {
+  const values = Object.fromEntries([...document.querySelectorAll(".axis input")].map((input) => [input.id, input.value]));
+  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, values }));
+}
+function restoreInputs() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(SAVE_KEY) || "null");
+    if (!saved) return;
+    for (const [id, value] of Object.entries(saved.values || {})) {
+      const input = byId(id);
+      if (input && typeof value === "string") input.value = value;
+    }
+    if (saved.mode === "spacing" || saved.mode === "equal") setMode(saved.mode);
+  } catch {
+    sessionStorage.removeItem(SAVE_KEY);
+  }
+}
+
 for (const button of document.querySelectorAll(".mode-btn")) {
   button.addEventListener("click", () => {
     if (state.mode === button.dataset.mode) return;
-    state.mode = button.dataset.mode;
-    document.querySelector(".hmi").dataset.mode = state.mode;
-    for (const other of document.querySelectorAll(".mode-btn")) {
-      other.setAttribute("aria-pressed", String(other === button));
-    }
+    setMode(button.dataset.mode);
     showMessage("");
     render();
   });
@@ -213,6 +240,7 @@ byId("start").addEventListener("click", startJob);
 byId("estop").addEventListener("click", emergencyStop);
 
 setStage("ready");
+restoreInputs();
 void loadConfig();
 void pollStatus();
 setInterval(pollStatus, 2000);

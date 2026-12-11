@@ -154,9 +154,12 @@ def validate_job(data):
 
 
 def migrate_cut_jobs(connection):
-    """등분 모드 추가 전 cut_jobs(mode CHECK가 spacing뿐)를 기존 기록을 유지한 채 새 구조로 옮긴다."""
+    """옛 cut_jobs(CHECK 제약에 등분 모드나 실패 상태가 없음)를 기존 기록을 유지한 채 새 구조로 옮긴다.
+
+    SQLite는 CHECK 제약을 바꿀 수 없어서 테이블을 새로 만들고 기록을 복사한다.
+    """
     row = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cut_jobs'").fetchone()
-    if row is None or "'equal'" in row[0]:
+    if row is None or ("'equal'" in row[0] and "'failed'" in row[0]):
         return
     with connection:
         connection.execute("ALTER TABLE cut_jobs RENAME TO cut_jobs_old")
@@ -240,6 +243,28 @@ def create_app():
         response = jsonify(dict(row))
         response.status_code = 201
         return response
+
+    @app.get("/hmi/logs")
+    def operator_logs():
+        return render_template("hmi_logs.html")
+
+    @app.get("/api/jobs")
+    def list_jobs():
+        try:
+            limit = int(request.args.get("limit", 8))
+            offset = int(request.args.get("offset", 0))
+        except ValueError:
+            abort(400, description="limit과 offset은 정수여야 해요.")
+        if not 1 <= limit <= 100 or not 0 <= offset <= 2**63 - 1:
+            abort(400, description="limit은 1~100, offset은 0 이상이어야 해요.")
+        connection = database()
+        rows = connection.execute(
+            "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status "
+            "FROM cut_jobs ORDER BY job_id DESC LIMIT ? OFFSET ?",
+            (limit, offset),
+        ).fetchall()
+        total = connection.execute("SELECT count(*) FROM cut_jobs").fetchone()[0]
+        return {"jobs": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
 
     @app.post("/api/estop")
     def emergency_stop():

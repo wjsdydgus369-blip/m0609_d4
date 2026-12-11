@@ -37,11 +37,16 @@ python3 -m venv .venv
 - 보드 크기는 `app.py`의 `BOARD_WIDTH_MM`, `BOARD_HEIGHT_MM`이며 **현재 300 × 200 mm는 임시 값**이다.
 - **ROS 2 연결 전**이라 작업 시작은 입력값만 `cut_jobs` 테이블에 기록(`status = not_sent`)하고, 비상정지는 503을 돌려준다. 태블릿 비상정지는 보조용이며 물리 비상정지가 따로 있다.
 
+### 사용 이력 페이지 (`/hmi/logs`)
+
+HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 자리의 "작업 페이지" 버튼으로 돌아온다. 최신순 8건씩 페이지로 넘기며 번호·기준·작업 내용(입력한 그대로)·결과·시각(한국 시간 `12/11 14:05`)을 보여준다. 결과는 성공(`completed`), 실패(`failed`, 로봇 에러), 중단(`aborted`, 비상정지·사람이 멈춤), 진행 중(`running`), 미전송(`not_sent`, 로봇 미연결). HMI 입력값은 탭의 sessionStorage에 기억해 로그 페이지에 다녀와도 남는다.
+
 | API | 역할 |
 |---|---|
 | `GET /api/hmi/config` | 보드 크기 |
 | `GET /api/status` | 로봇 연결 여부, 진행 단계(`ready`, `horizontal`, `vertical`, `done`, `aborted`) |
 | `POST /api/jobs` | 작업 지시 검사·기록. 간격 기준 `{mode: "spacing", h_count, h_spacing_mm, v_count, v_spacing_mm}`, 등분 기준 `{mode: "equal", h_divisions, v_divisions}`. 등분도 DB에는 실제 선 개수(`*_count`)와 계산된 간격(`*_spacing_mm`)으로 저장 |
+| `GET /api/jobs?limit=8&offset=0` | 작업 기록 최신순 목록과 전체 개수 |
 | `POST /api/estop` | 비상정지 (로봇 미연결 시 503) |
 
 ## 절단 측정 데이터 API
