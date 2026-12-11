@@ -84,6 +84,7 @@ button:disabled { cursor: not-allowed; }
 .unit-input input { text-align: right; padding-right: 8px; }
 .axis input::-webkit-inner-spin-button, .axis input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .axis-total { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); text-align: right; min-height: 1.3em; }
+.axis.unused .unit-input { opacity: .55; }
 .axis.invalid { border-color: var(--amber); }
 .axis.invalid .axis-total { color: var(--amber); font-weight: 700; }
 

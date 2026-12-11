@@ -82,7 +82,7 @@ function render() {
   for (const [key, result] of [["h", h], ["v", v]]) {
     const axis = AXES[key];
     axis.box.classList.toggle("invalid", Boolean(result.error));
-    axis.spacing.disabled = result.count === 0;
+    axis.box.classList.toggle("unused", result.count === 0);
     if (result.error) axis.total.textContent = "⚠ " + result.error;
     else if (!state.board || result.count === 0) axis.total.textContent = result.count === 0 ? "자르지 않음" : "";
     else axis.total.textContent = `마지막 선 ${fmt(result.count * result.spacing)} / ${fmt(axisLength(key))} mm`;
