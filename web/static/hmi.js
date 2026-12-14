@@ -191,9 +191,10 @@ function setMode(mode) {
   render();
 }
 
-// 점 버튼: 누르면 그 점을 찍을 준비(밝아짐), 다시 누르면 해제.
-function togglePicking(point) {
-  state.picking = state.picking === point ? null : point;
+// 점 버튼: 누르면 그 점을 찍을 준비(밝아짐). 점 1을 찍으면 자동으로 점 2로 넘어가므로,
+// 습관처럼 점 2를 다시 눌러도 꺼지지 않게 누르면 항상 선택만 한다.
+function selectPoint(point) {
+  state.picking = point;
   render();
 }
 
@@ -225,6 +226,8 @@ function boardTap(event) {
   const [xId, yId] = POINT_INPUTS[state.picking - 1];
   byId(xId).value = String(snap(at.x, W));
   byId(yId).value = String(snap(at.y, H));
+  // 점 1을 찍으면 바로 점 2를 찍을 준비로 넘어간다 (사용자 결정). 점 2는 그대로 남아 다시 누르면 옮겨진다.
+  if (state.picking === 1) state.picking = 2;
   render();
 }
 
@@ -355,7 +358,7 @@ for (const button of document.querySelectorAll(".mode-btn")) {
   button.addEventListener("click", () => { if (state.mode !== button.dataset.mode) setMode(button.dataset.mode); });
 }
 for (const button of document.querySelectorAll(".point-pick")) {
-  button.addEventListener("click", () => togglePicking(Number(button.dataset.point)));
+  button.addEventListener("click", () => selectPoint(Number(button.dataset.point)));
 }
 byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
