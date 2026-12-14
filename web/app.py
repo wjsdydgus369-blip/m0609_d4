@@ -143,8 +143,8 @@ def create_app():
 
     @app.get("/analysis")
     def analysis_page():
-        # 유지보수용 작업 분석 화면 (노트북). 로봇팔 분석은 로봇 데이터 연결 후 추가한다.
-        return render_template("analysis.html")
+        # 개발자 페이지 (노트북): 조그 · 시스템. 예전 작업 분석 화면을 대체했다(2026-12-14, 사용자 결정).
+        return render_template("dev.html")
 
     @app.get("/api/analysis/jobs")
     def analysis_jobs():

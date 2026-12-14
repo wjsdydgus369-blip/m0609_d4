@@ -278,6 +278,13 @@
     - 실측 추가: 상승·하강·XY 이동 20초(98번) 동안 J2·J3·J5가 최대 17.6° 바뀌어도 화면 칼날 각도 90.31~90.35°.
     - `docs/ros-communication-spec.html` → `docs/통신 명세서.html` 이름 변경, README 링크 수정, HTTP API 표의 `/api/robot/pose`에 칼날 방향 값 추가.
 
+37. **개발자 페이지 (사용자 시안, `/analysis` 교체)**
+    - 사용자 결정: `/analysis`를 교체(예전 작업 분석 화면 삭제), 제목 "개발자 페이지", 왼쪽 메뉴는 조그·시스템만, 위 오른쪽은 비상정지만, 시스템 값은 지금 쓰는 구성으로, 소모품·제어권 둘 다 넣고 새로고침하면 0, 최대치는 시안 그대로(칼날 20 m, 양면테이프 20회).
+    - 새 파일 `templates/dev.html`, `static/dev.css`, `static/dev.js`. 삭제 `templates/analysis.html`, `static/analysis.js`, `static/analysis.css`. 분석 API는 서버에 남김.
+    - 시스템 > 연결: `/api/robot/pose`로 로봇 신호, Flask 주소, discovery server·도메인, 관절 토픽 Hz, TCP 서비스. 시안의 시뮬레이션 속도·rosbridge·접속 수·서보는 우리 구성에 값이 없어서 뺌.
+    - 아직: 조그(시안 대기), 소모품을 실제 작업으로 늘리는 방법, 제어권 반환 동작.
+    - 시험(1290×806 브라우저): 실제 값 표시 — 신호 받는 중, Flask · 172.24.1.190:5000, 172.24.0.149:11811 · 도메인 80, /dsr01/joint_states · 110 Hz, TCP 서비스 준비됨. 비상정지 → 503 안내(문구 중복 없게 서버 문구 그대로). 조그 메뉴 전환.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |

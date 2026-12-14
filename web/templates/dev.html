@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e1318">
+  <title>개발자 페이지 · m0609_d4</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dev.css') }}">
+  <script src="{{ url_for('static', filename='dev.js') }}" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 4h14a1 1 0 0 1 1 1v9l-6 6H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1Zm9 16v-5a1 1 0 0 1 1-1h5"/></svg>
+      </span>
+      <h1>개발자 페이지</h1>
+    </div>
+    <button id="estop" class="estop" type="button">
+      <span class="estop-ring" aria-hidden="true"></span>비상정지
+    </button>
+  </header>
+
+  <nav class="side" aria-label="개발자 메뉴">
+    <button type="button" class="menu" data-view="jog" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3"/><path d="M12 10v7M7 20h10M9 17h6"/></svg>조그
+    </button>
+    <button type="button" class="menu" data-view="system" aria-pressed="true">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>시스템
+    </button>
+
+    <section class="control" aria-label="제어권">
+      <p class="control-label">제어권</p>
+      <p class="control-owner">개발자</p>
+      <button id="control-release" type="button" class="ghost" disabled title="조그 기능을 만들 때 연결해요">제어권 반환</button>
+    </section>
+  </nav>
+
+  <main class="main">
+    <section id="view-jog" class="view" hidden>
+      <article class="card wide">
+        <h2 class="card-title">조그</h2>
+        <p class="empty">조그 화면은 시안을 받은 뒤 만들어요.</p>
+      </article>
+    </section>
+
+    <section id="view-system" class="view">
+      <article class="card">
+        <h2 class="card-title">연결</h2>
+        <dl class="rows">
+          <div><dt>로봇</dt><dd id="sys-robot">확인 중…</dd></div>
+          <div><dt>서버</dt><dd id="sys-server"></dd></div>
+          <div><dt>Discovery server</dt><dd id="sys-discovery">—</dd></div>
+          <div><dt>관절 토픽</dt><dd id="sys-joints">—</dd></div>
+          <div><dt>TCP 위치 서비스</dt><dd id="sys-posx">—</dd></div>
+        </dl>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">소모품</h2>
+        <div class="supply" data-supply="blade">
+          <div class="supply-head"><span>칼날 누적 절단</span><span class="supply-value"><b id="blade-used">0.0</b> / 20 m</span></div>
+          <div class="bar" role="progressbar" aria-label="칼날 누적 절단" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span id="blade-bar"></span></div>
+          <button type="button" class="ghost" data-reset="blade">교체 완료</button>
+        </div>
+        <div class="supply" data-supply="tape">
+          <div class="supply-head"><span>양면테이프 사용</span><span class="supply-value"><b id="tape-used">0</b> / 20 회</span></div>
+          <div class="bar" role="progressbar" aria-label="양면테이프 사용" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span id="tape-bar"></span></div>
+          <button type="button" class="ghost" data-reset="tape">교체 완료</button>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
