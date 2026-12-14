@@ -84,7 +84,7 @@
   <figure>
     <svg viewBox="0 0 1125 470" role="img" aria-labelledby="fig1-title fig1-desc">
       <title id="fig1-title">장치 구성도</title>
-      <desc id="fig1-desc">태블릿은 Wi-Fi HTTP로 분석 노트북의 Flask에 접속한다. 분석 노트북은 Wi-Fi로 드라이버 노트북의 discovery server를 거쳐 ROS 2 토픽과 서비스를 받는다. 드라이버 노트북은 유선 이더넷으로 컨트롤러(192.168.1.100, 포트 12345)와 RG2 컴퓨트 박스(192.168.1.1, Modbus TCP 502)에 연결된다. 컨트롤러는 로봇팔을 구동하고 티칭 펜던트가 붙어 있다.</desc>
+      <desc id="fig1-desc">태블릿은 Wi-Fi HTTP로 분석 노트북의 Flask에 접속한다. 분석 노트북은 Wi-Fi로 드라이버 노트북의 discovery server를 거쳐 ROS 2 토픽과 서비스를 받는다. 드라이버 노트북(유선 192.168.137.50)은 유선 이더넷으로 컨트롤러(192.168.137.100, 포트 12345)와 RG2 컴퓨트 박스(설정값 192.168.1.1, Modbus TCP 502)에 연결된다. 컨트롤러는 로봇팔을 구동하고 티칭 펜던트가 붙어 있다.</desc>
 
       <!-- 태블릿 -->
       <rect class="box" x="20" y="60" width="180" height="150" rx="12"/>
@@ -109,7 +109,7 @@
       <!-- 드라이버 노트북 -->
       <rect class="box ros" x="570" y="40" width="240" height="200" rx="12"/>
       <text class="title" x="586" y="68">③ 드라이버 노트북</text>
-      <text class="sub" x="586" y="88">Wi-Fi 172.24.0.149 · 유선 192.168.1.x</text>
+      <text class="sub" x="586" y="88">ms-08 · Wi-Fi 172.24.0.149 · 유선 192.168.137.50</text>
       <text class="item" x="586" y="114">Fast DDS discovery server :11811</text>
       <text class="item" x="586" y="134">두산 드라이버 (sodreal)</text>
       <text class="item" x="586" y="154">  dsr_controller2 · 100 Hz</text>
@@ -121,14 +121,14 @@
       <rect class="box" x="880" y="40" width="200" height="130" rx="12"/>
       <text class="title" x="896" y="68">④ 컨트롤러</text>
       <text class="sub" x="896" y="88">(컨트롤 박스, 제어기)</text>
-      <text class="item" x="896" y="114">192.168.1.100 : 12345</text>
+      <text class="item" x="896" y="114">192.168.137.100 : 12345</text>
       <text class="item" x="896" y="134">티칭 펜던트 연결</text>
       <text class="item" x="896" y="154">물리 비상정지</text>
 
       <!-- RG2 박스 -->
       <rect class="box" x="880" y="200" width="200" height="80" rx="12"/>
       <text class="title" x="896" y="228">RG2 컴퓨트 박스</text>
-      <text class="item" x="896" y="250">192.168.1.1 : 502</text>
+      <text class="item" x="896" y="250">192.168.1.1 : 502 (확인 필요)</text>
       <text class="sub" x="896" y="268">OnRobot 그리퍼 제어</text>
 
       <!-- 로봇팔 -->
@@ -169,7 +169,7 @@
 
       <!-- 범례 -->
       <path class="wifi" d="M30 400 H80"/><text class="lbl" x="90" y="404">Wi-Fi (같은 실습망 172.24.0.0/22)</text>
-      <path class="wire" d="M30 430 H80"/><text class="lbl" x="90" y="434">유선 이더넷 (192.168.1.0/24)</text>
+      <path class="wire" d="M30 430 H80"/><text class="lbl" x="90" y="434">유선 이더넷 (192.168.137.0/24)</text>
       <rect class="box ros" x="380" y="390" width="40" height="22" rx="5"/><text class="lbl" x="430" y="406">파란 테두리 = ROS 2 노드가 도는 PC</text>
     </svg>
     <figcaption>그림 1. 장치 구성. 태블릿은 Flask와만, Flask는 ROS 2와만, 로봇은 드라이버 노트북과만 이야기한다.</figcaption>
@@ -182,9 +182,9 @@
     <tbody>
       <tr><td>① 태블릿</td><td>실습 Wi-Fi (IP는 DHCP, 고정 안 함)</td><td>작업자 화면. 작업 지시, 사용 이력, 로봇 상태 보기</td><td>크롬 브라우저만. ROS 없음</td><td><span class="tag meas">실측</span></td></tr>
       <tr><td>② 분석 노트북 (이 노트북)</td><td class="mono">172.24.1.190 (wlo1)</td><td>웹 서버, 작업 기록 저장, 데이터 분석 화면, 로봇 상태 읽기</td><td>Flask(:5000, systemd <code>hyopdong-flask</code>), SQLite, ROS 2 노드 <code>hmi_robot_monitor</code></td><td><span class="tag meas">실측</span></td></tr>
-      <tr><td>③ 드라이버 노트북</td><td class="mono">Wi-Fi 172.24.0.149<br>유선 192.168.1.x</td><td>로봇·그리퍼와 직접 통신, ROS 2 이름 찾기(discovery) 서버</td><td>Fast DDS discovery server(:11811), 팀 실행 <code>sodreal</code> = 두산 드라이버 + RG2 드라이버 + RViz</td><td>Wi-Fi 주소 <span class="tag meas">실측</span> · 유선 주소 <span class="tag todo">확인 필요</span></td></tr>
-      <tr><td>④ 컨트롤러 (컨트롤 박스)</td><td class="mono">192.168.1.100 : 12345</td><td>로봇팔 실제 제어, 안전 기능, 티칭 펜던트, 물리 비상정지</td><td>두산 제어기 소프트웨어</td><td><span class="tag meas">실측</span></td></tr>
-      <tr><td>RG2 컴퓨트 박스</td><td class="mono">192.168.1.1 : 502</td><td>그리퍼 제어</td><td>OnRobot 컴퓨트 박스 (Modbus TCP)</td><td><span class="tag src">소스</span></td></tr>
+      <tr><td>③ 드라이버 노트북</td><td class="mono">ms-08<br>Wi-Fi 172.24.0.149 (wlo1)<br>유선 192.168.137.50 (enp3s0)</td><td>로봇·그리퍼와 직접 통신, ROS 2 이름 찾기(discovery) 서버</td><td>Fast DDS discovery server(:11811), 팀 실행 <code>sodreal</code> = 두산 드라이버 + RG2 드라이버 + RViz</td><td><span class="tag meas">실측</span> (12-14)</td></tr>
+      <tr><td>④ 컨트롤러 (컨트롤 박스, 제어기)</td><td class="mono">192.168.137.100 : 12345</td><td>로봇팔 실제 제어, 안전 기능, 티칭 펜던트, 물리 비상정지</td><td>두산 제어기 소프트웨어</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td>RG2 컴퓨트 박스</td><td class="mono">192.168.1.1 : 502</td><td>그리퍼 제어</td><td>OnRobot 컴퓨트 박스 (Modbus TCP)</td><td>주소는 이 노트북의 팀 실행 파일 값 <span class="tag src">소스</span> · ③의 유선망(192.168.137.x)과 달라 <span class="tag todo">확인 필요</span></td></tr>
       <tr><td>⑤ 로봇팔</td><td>—</td><td>재단 작업</td><td>두산 M0609 + OnRobot RG2 + 칼. TCP <code>knife_tmp</code>, 툴 <code>Tool Weight</code></td><td><span class="tag meas">실측</span></td></tr>
     </tbody>
   </table>
@@ -196,8 +196,8 @@
     <tbody>
       <tr><td>A</td><td>태블릿 ↔ 분석 노트북</td><td>Wi-Fi</td><td>HTTP, <code>172.24.1.190:5000</code></td><td>화면(HTML), 작업 지시, 상태·자세 조회 (<a href="#http">7절</a>)</td><td class="num">상태 2초마다<br>로봇 자세 0.2초마다</td><td><span class="tag meas">실측</span></td></tr>
       <tr><td>B</td><td>분석 노트북 ↔ 드라이버 노트북</td><td>Wi-Fi</td><td>ROS 2 (Fast DDS), discovery server <code>172.24.0.149:11811</code>, 도메인 80</td><td>관절 토픽 받기, 칼끝 위치 서비스 읽기 (<a href="#ros-use">5절</a>)</td><td class="num">토픽 약 110 Hz<br>서비스 5 Hz</td><td>경로 <span class="tag meas">실측</span>(가짜 로봇) · 실제 로봇 <span class="tag todo">확인 필요</span></td></tr>
-      <tr><td>C</td><td>드라이버 노트북 ↔ 컨트롤러</td><td>유선</td><td>두산 전용 통신 (DRFL 라이브러리), <code>192.168.1.100:12345</code></td><td>상태 읽기, 이동·설정 명령, 실시간 데이터</td><td class="num">실시간 스트림 1 ms (1 kHz)<br>드라이버 갱신 100 Hz</td><td>주기 <span class="tag src">소스</span> · 100 Hz <span class="tag meas">실측</span></td></tr>
-      <tr><td>D</td><td>드라이버 노트북 ↔ RG2 컴퓨트 박스</td><td>유선</td><td>Modbus TCP, <code>192.168.1.1:502</code></td><td>그리퍼 열기·닫기, 손가락 너비</td><td class="num">상태 50 Hz</td><td>주소 <span class="tag src">소스</span> · 50 Hz <span class="tag meas">실측</span></td></tr>
+      <tr><td>C</td><td>드라이버 노트북 ↔ 컨트롤러</td><td>유선</td><td>두산 전용 통신 (DRFL 라이브러리), <code>192.168.137.100:12345</code></td><td>상태 읽기, 이동·설정 명령, 실시간 데이터</td><td class="num">실시간 스트림 1 ms (1 kHz)<br>드라이버 갱신 100 Hz</td><td>주기 <span class="tag src">소스</span> · 100 Hz <span class="tag meas">실측</span></td></tr>
+      <tr><td>D</td><td>드라이버 노트북 ↔ RG2 컴퓨트 박스</td><td>유선</td><td>Modbus TCP, <code>192.168.1.1:502</code> (확인 필요)</td><td>그리퍼 열기·닫기, 손가락 너비</td><td class="num">상태 50 Hz</td><td>주소 <span class="tag src">소스</span> · 50 Hz <span class="tag meas">실측</span></td></tr>
       <tr><td>E</td><td>컨트롤러 ↔ 로봇팔</td><td>전용 케이블</td><td>두산 내부</td><td>모터 구동, 엔코더, 힘 센서</td><td>—</td><td>—</td></tr>
     </tbody>
   </table>
@@ -220,20 +220,47 @@
     </tbody>
   </table>
 
+  <h3>③ 드라이버 노트북(ms-08) <code>~/.bashrc</code> <span class="tag meas">실측</span> (12-14 사용자 제공)</h3>
+  <pre><code>source /opt/ros/jazzy/setup.bash
+export PYTHONPATH=$PYTHONPATH:~/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp
+export ROS_DOMAIN_ID=80
+alias sod='source ~/ws_cobot_pjt/ws_dsr/install/setup.bash'
+alias sodvir='ros2 launch m0609_rg2_bringup bringup.launch.py mode:=virtual host:=127.0.0.1 port:=12345 model:=m0609'
+alias sodreal='ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.137.100 port:=12345 model:=m0609'
+alias home='ros2 service call /dsr01/dsr_controller2/motion/move_joint ...'   # ⚠️ 로봇이 움직임
+export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+export ROS_DISCOVERY_SERVER=172.24.0.149:11811
+export ROS_SUPER_CLIENT=TRUE</code></pre>
+  <ul>
+    <li>ROS 공통 설정(도메인 80, Fast DDS, discovery server 주소)은 이미 들어 있다. 새 터미널마다 따로 <code>export</code> 하지 않아도 된다.</li>
+    <li><b>discovery server를 켜는 줄은 없다</b> → 매번 직접 켠다.</li>
+    <li>이 PC의 <code>sodreal</code>에는 <code>sod</code>가 안 들어 있다 → <b><code>sod</code>를 먼저</b> 쳐야 한다. 두산 워크스페이스 경로가 <code>~/ws_cobot_pjt/ws_dsr</code>로 ② 분석 노트북(<code>~/rokey_ws/ws_cobot_pjt/ws_dsr</code>)과 다르다.</li>
+    <li><code>home</code>은 로봇을 홈 자세(0, 0, 90, 0, 90, 0도)로 <b>움직이는</b> 명령이다. 확인용으로 치지 않는다.</li>
+  </ul>
+
   <h3>장치별 ROS 실행</h3>
-  <pre><code># ③ 드라이버 노트북 — 터미널 1: discovery server
+  <pre><code># ③ 드라이버 노트북(ms-08) — 터미널 1: discovery server
 fastdds discovery -i 0 -l 0.0.0.0 -p 11811
 
-# ③ 드라이버 노트북 — 터미널 2: 로봇 드라이버
-export ROS_DOMAIN_ID=80 ROS_DISCOVERY_SERVER=127.0.0.1:11811
-sodreal      # = ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.1.100 port:=12345
+# ③ 드라이버 노트북(ms-08) — 터미널 2: 로봇 드라이버 (ROS 설정은 ~/.bashrc에 있음)
+sod
+sodreal      # = ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.137.100 port:=12345 model:=m0609
 
 # ② 분석 노트북 — Flask 서비스가 자동으로 설정 (hyopdong-flask.service)
 source /opt/ros/jazzy/setup.bash
 source ~/rokey_ws/ws_cobot_pjt/ws_dsr/install/setup.bash
 export PYTHONPATH=$PYTHONPATH:/usr/lib/python3/dist-packages
 export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER=172.24.0.149:11811</code></pre>
-  <p><span class="tag todo">확인 필요</span> ③의 <code>~/.bashrc</code>에 이미 같은 설정이 들어 있는지는 확인하지 못했다. 위 명령은 그 PC에 설정이 없을 때 기준이다.</p>
+
+  <h3>유선망 주소 <span class="tag meas">실측</span> (12-14, ms-08에서)</h3>
+  <table>
+    <thead><tr><th>장치</th><th>주소</th><th>결과</th></tr></thead>
+    <tbody>
+      <tr><td>③ ms-08 유선(enp3s0)</td><td class="mono">192.168.137.50/24</td><td>두산 드라이버의 실시간 연결 기본값 <code>rt_host:=192.168.137.50</code>과 같다</td></tr>
+      <tr><td>④ 컨트롤러</td><td class="mono">192.168.137.100</td><td>ping 응답 (평균 0.8 ms)</td></tr>
+      <tr><td>(참고) <code>192.168.1.100</code></td><td class="mono">192.168.1.100</td><td>ms-08에서 응답 없음. 12-11 ② 분석 노트북에 직접 연결했을 때의 컨트롤러 주소 (그때 노트북 유선 192.168.1.10)</td></tr>
+    </tbody>
+  </table>
 
   <!-- 5 -->
   <h2 id="ros-use">5. 우리가 쓰는 ROS 신호 (② 분석 노트북)</h2>
@@ -323,7 +350,7 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
   <h2 id="startup">9. 켜는 순서와 주의</h2>
   <ol>
     <li>④ 컨트롤러 전원 → 로봇 부팅. 티칭 펜던트에서 TCP <code>knife_tmp</code>, 툴 <code>Tool Weight</code> 선택 (드라이버가 켜진 자동 모드에서는 코드로 바꿀 수 없음: <code>set_tcp</code>가 −1 <span class="tag meas">실측</span>).</li>
-    <li>③ 드라이버 노트북: discovery server → 드라이버(<code>sodreal</code>).</li>
+    <li>③ 드라이버 노트북(ms-08): discovery server → <code>sod</code> → 드라이버(<code>sodreal</code>).</li>
     <li>② 분석 노트북: 바탕화면 아이콘으로 Flask 서버 켜기.</li>
     <li>① 태블릿: <code>http://172.24.1.190:5000/hmi</code> → "로봇 상태"에서 수신 중인지 확인.</li>
   </ol>
@@ -339,8 +366,8 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
   <table>
     <thead><tr><th>항목</th><th>상태</th></tr></thead>
     <tbody>
-      <tr><td>③ 드라이버 노트북의 유선 IP (192.168.1.x 중 무엇인지)</td><td><span class="tag todo">확인 필요</span></td></tr>
-      <tr><td>③의 <code>~/.bashrc</code> ROS 설정</td><td><span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>컨트롤러 주소가 12-11(<code>192.168.1.100</code>)과 12-14(<code>192.168.137.100</code>)에 다른 이유 — 같은 로봇의 설정이 바뀐 것인지, 다른 로봇인지</td><td><span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>RG2 컴퓨트 박스 주소: 팀 실행 파일 값 <code>192.168.1.1</code>은 ms-08 유선망(192.168.137.x)과 달라 그리퍼가 연결될지 (ms-08에서 <code>ping 192.168.1.1</code>, ms-08의 실행 파일 값 확인)</td><td><span class="tag todo">확인 필요</span></td></tr>
       <tr><td>Wi-Fi + discovery server를 거친 ②에서의 실제 수신 주기·지연</td><td><span class="tag todo">확인 필요</span> (실제 로봇 연결 후 재기)</td></tr>
       <tr><td><code>/dsr01/error</code> 알람이 실제로 오는지</td><td><span class="tag todo">확인 필요</span></td></tr>
       <tr><td>웹 → 로봇 작업 지시, 진행 단계, 비상정지 연동</td><td><span class="tag no">미구현</span> (로봇 제어 쪽 토픽·서비스 이름이 정해진 뒤)</td></tr>
