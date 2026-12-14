@@ -13,8 +13,8 @@
   <div class="hmi">
     <section class="preview" aria-label="절단 미리보기">
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
-      <button id="robot-toggle" class="robot-btn" type="button" disabled>로봇 연결</button>
       <a class="nav-btn robot-nav" href="{{ url_for('robot_pose_page') }}">로봇 상태</a>
+      <button id="robot-toggle" class="robot-btn" type="button" disabled>로봇 연결</button>
       <div class="board-wrap">
         <svg id="board" role="img" aria-label="타일 절단선 미리보기"></svg>
       </div>
@@ -22,6 +22,37 @@
     </section>
 
     <aside class="controls" aria-label="작업 입력">
+      <div class="mode" role="group" aria-label="입력 방식">
+        <button type="button" class="mode-btn" data-mode="coord" aria-pressed="true">좌표 입력</button>
+        <button type="button" class="mode-btn" data-mode="touch" aria-pressed="false" disabled title="터치 입력은 준비 중이에요">터치 입력</button>
+      </div>
+
+      <fieldset class="point" data-point="1" aria-label="첫 번째 점">
+        <span class="point-name"><span class="point-dot">1</span>점 1</span>
+        <label class="coord"><span class="axis-name">X</span><input id="p1x" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="첫 번째 점 X (mm)"><span class="unit">mm</span></label>
+        <label class="coord"><span class="axis-name">Y</span><input id="p1y" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="첫 번째 점 Y (mm)"><span class="unit">mm</span></label>
+      </fieldset>
+
+      <fieldset class="point" data-point="2" aria-label="두 번째 점">
+        <span class="point-name"><span class="point-dot">2</span>점 2</span>
+        <label class="coord"><span class="axis-name">X</span><input id="p2x" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="두 번째 점 X (mm)"><span class="unit">mm</span></label>
+        <label class="coord"><span class="axis-name">Y</span><input id="p2y" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="두 번째 점 Y (mm)"><span class="unit">mm</span></label>
+      </fieldset>
+
+      <div class="add-row">
+        <p id="line-info" class="line-info" aria-live="polite"></p>
+        <button id="add" class="add-btn" type="button" disabled>대기열에 추가</button>
+      </div>
+
+      <section class="queue" aria-labelledby="queue-title">
+        <header class="queue-head">
+          <h2 id="queue-title">작업 대기열</h2>
+          <span id="queue-count" class="queue-count">0개</span>
+        </header>
+        <ol id="queue-list" class="queue-list"></ol>
+        <p id="queue-empty" class="queue-empty">두 점을 입력하고 "대기열에 추가"를 누르세요.</p>
+      </section>
+
       <button id="start" class="start" type="button" disabled>작업 시작</button>
     </aside>
 

@@ -31,7 +31,7 @@ button:disabled { cursor: not-allowed; }
 
 .hmi {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 380px;
   grid-template-rows: minmax(0, 1fr) 96px;
   gap: 14px;
   height: 100dvh;
@@ -59,10 +59,10 @@ button:disabled { cursor: not-allowed; }
 }
 .nav-btn:active { transform: translateY(2px); box-shadow: none; }
 
-/* 로봇 연결 / 연결 해제 (로그 페이지 버튼 바로 아래) */
+/* 로봇 연결 / 연결 해제 (로봇 상태 버튼 아래) */
 .robot-btn {
   position: absolute;
-  top: 62px;
+  top: 114px;
   left: 12px;
   z-index: 1;
   width: 108px;
@@ -99,12 +99,67 @@ button:disabled { cursor: not-allowed; }
 #board .origin { fill: var(--blue); }
 #board text { fill: var(--muted); }
 #board .origin-label { fill: var(--blue); font-weight: 700; }
+#board .grid { stroke: #6b5a3a; stroke-opacity: .35; stroke-width: 1; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+#board .tick { fill: var(--muted); }
+#board .pending { stroke: var(--blue); stroke-width: 3; stroke-dasharray: 8 6; vector-effect: non-scaling-stroke; }
+#board .point { fill: var(--blue); stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#board .point-label { fill: #fff; font-weight: 800; }
+#board .badge { fill: var(--red); }
+#board .badge-label { fill: #fff; font-weight: 800; }
+#board .cut.done { stroke: var(--green); stroke-dasharray: none; }
+#board .badge.done { fill: var(--green); }
+#board .cut.running { stroke: var(--amber); stroke-dasharray: none; }
+#board .badge.running { fill: var(--amber); }
 .cut-summary { margin: 4px 0 0; color: var(--muted); font-size: 15px; min-height: 1.4em; }
 .cut-summary.warn { color: var(--amber); font-weight: 700; }
 
 /* 입력 */
 .controls { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.start { min-height: 60px; border: 0; border-radius: 12px; background: var(--green); color: #04150b; font-size: 22px; font-weight: 800; margin-top: auto; }
+.mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 5px; }
+.mode-btn { min-height: 42px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 700; }
+.mode-btn[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--blue); }
+.mode-btn:disabled { opacity: .45; }
+
+.point { margin: 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; display: grid; grid-template-columns: 62px 1fr 1fr; align-items: center; gap: 6px; min-width: 0; }
+.point-name { font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.point-dot { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--blue); color: #04111f; font-size: 12px; font-weight: 800; }
+.coord { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px; height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); min-width: 0; }
+.coord.invalid { border-color: var(--amber); }
+.axis-name { color: var(--muted); font-weight: 800; font-size: 14px; }
+.coord .unit { color: var(--muted); font-size: 12px; }
+.coord input { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--text); font: 700 18px system-ui, sans-serif; text-align: right; -moz-appearance: textfield; }
+.coord input::-webkit-inner-spin-button, .coord input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.coord input:focus { outline: none; }
+.coord:focus-within { box-shadow: 0 0 0 2px var(--blue); }
+
+.add-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; }
+.line-info { margin: 0; font-size: 13px; color: var(--muted); min-width: 0; }
+.line-info.warn { color: var(--amber); font-weight: 700; }
+.add-btn { height: 42px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--blue); color: #04111f; font-weight: 800; }
+.add-btn:disabled { background: var(--panel-2); color: var(--muted); }
+
+.queue { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px 8px; }
+.queue-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px 4px; }
+.queue-head h2 { margin: 0; font-size: 14px; }
+.queue-count { color: var(--muted); font-size: 13px; }
+.queue-list { list-style: none; margin: 0; padding: 0 2px 0 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; min-height: 0; display: grid; align-content: start; gap: 4px; }
+.queue-empty { margin: 6px 4px; color: var(--muted); font-size: 13px; }
+.queue-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-height: 38px; padding: 0 6px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+.queue-num { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--panel-2); font-size: 13px; font-weight: 800; }
+.queue-text { font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.queue-del { width: 32px; height: 32px; border: 0; border-radius: 7px; background: var(--panel-2); color: var(--muted); font-size: 18px; line-height: 1; }
+.queue-del:disabled { visibility: hidden; }
+.queue-status { display: grid; grid-template-columns: 20px auto; align-items: center; gap: 4px; min-width: 74px; white-space: nowrap; font-size: 12px; font-weight: 700; color: var(--muted); }
+.queue-box { display: grid; place-items: center; width: 20px; height: 20px; border: 2px solid var(--muted); border-radius: 5px; font-size: 13px; line-height: 1; }
+.queue-item.running { border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); }
+.queue-item.running .queue-status { color: var(--amber); }
+.queue-item.running .queue-box { border-color: var(--amber); }
+.queue-item.running .queue-box::after { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--amber); }
+.queue-item.done { opacity: .8; }
+.queue-item.done .queue-status { color: var(--green); }
+.queue-item.done .queue-box { border-color: var(--green); background: var(--green); color: #04150b; }
+.queue-item.done .queue-box::after { content: "✓"; font-weight: 900; }
+.start { min-height: 54px; border: 0; border-radius: 12px; background: var(--green); color: #04150b; font-size: 22px; font-weight: 800; margin-top: auto; }
 .start:active:not(:disabled) { background: var(--green-dark); }
 .start:disabled { background: var(--panel-2); color: var(--muted); }
 /* 안내 팝업 (HMI·로그 공용, static/popup.js) */
@@ -281,5 +336,5 @@ button:disabled { cursor: not-allowed; }
 .robot-sources .mono { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; }
 .robot-env { margin: 0; color: var(--muted); font-size: 13px; }
 
-/* 작업 페이지 → 로봇 상태 페이지 버튼 (로봇 연결 버튼 아래) */
-.nav-btn.robot-nav { top: 114px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
+/* 작업 페이지 → 로봇 상태 페이지 버튼 (로그 페이지 버튼 아래) */
+.nav-btn.robot-nav { top: 62px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
