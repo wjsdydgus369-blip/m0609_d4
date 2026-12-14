@@ -84,7 +84,7 @@
   <figure>
     <svg viewBox="0 0 1125 470" role="img" aria-labelledby="fig1-title fig1-desc">
       <title id="fig1-title">장치 구성도</title>
-      <desc id="fig1-desc">태블릿은 Wi-Fi HTTP로 분석 노트북의 Flask에 접속한다. 분석 노트북은 Wi-Fi로 드라이버 노트북의 discovery server를 거쳐 ROS 2 토픽과 서비스를 받는다. 드라이버 노트북(유선 192.168.137.50)은 유선 이더넷으로 컨트롤러(192.168.137.100, 포트 12345)와 RG2 컴퓨트 박스(설정값 192.168.1.1, Modbus TCP 502)에 연결된다. 컨트롤러는 로봇팔을 구동하고 티칭 펜던트가 붙어 있다.</desc>
+      <desc id="fig1-desc">태블릿은 Wi-Fi HTTP로 분석 노트북의 Flask에 접속한다. 분석 노트북은 Wi-Fi로 드라이버 노트북의 discovery server를 거쳐 ROS 2 토픽과 서비스를 받는다. 드라이버 노트북(유선 192.168.137.50)은 유선 이더넷으로 컨트롤러(192.168.137.100, 포트 12345)에 연결된다. 그리퍼는 컨트롤러의 디지털 출력 1번(쥐기)과 2번(놓기)으로 제어한다. 컨트롤러는 로봇팔을 구동하고 티칭 펜던트가 붙어 있다.</desc>
 
       <!-- 태블릿 -->
       <rect class="box" x="20" y="60" width="180" height="150" rx="12"/>
@@ -108,14 +108,15 @@
 
       <!-- 드라이버 노트북 -->
       <rect class="box ros" x="570" y="40" width="240" height="200" rx="12"/>
-      <text class="title" x="586" y="68">③ 드라이버 노트북</text>
-      <text class="sub" x="586" y="88">ms-08 · Wi-Fi 172.24.0.149 · 유선 192.168.137.50</text>
-      <text class="item" x="586" y="114">Fast DDS discovery server :11811</text>
-      <text class="item" x="586" y="134">두산 드라이버 (sodreal)</text>
-      <text class="item" x="586" y="154">  dsr_controller2 · 100 Hz</text>
-      <text class="item" x="586" y="174">RG2 그리퍼 드라이버</text>
-      <text class="item" x="586" y="194">RViz</text>
-      <text class="sub" x="586" y="222">로봇과 직접 통신하는 유일한 PC</text>
+      <text class="title" x="586" y="66">③ 드라이버 노트북 (ms-08)</text>
+      <text class="sub" x="586" y="86">Wi-Fi 172.24.0.149</text>
+      <text class="sub" x="586" y="102">유선 192.168.137.50</text>
+      <text class="item" x="586" y="126">Fast DDS discovery server :11811</text>
+      <text class="item" x="586" y="146">두산 드라이버 (sodreal)</text>
+      <text class="item" x="586" y="166">  dsr_controller2 · 100 Hz</text>
+      <text class="item" x="586" y="186">RG2 드라이버 (Modbus, 쓰지 않음)</text>
+      <text class="item" x="586" y="206">RViz</text>
+      <text class="sub" x="586" y="228">로봇과 직접 통신하는 유일한 PC</text>
 
       <!-- 컨트롤러 -->
       <rect class="box" x="880" y="40" width="200" height="130" rx="12"/>
@@ -127,9 +128,9 @@
 
       <!-- RG2 박스 -->
       <rect class="box" x="880" y="200" width="200" height="80" rx="12"/>
-      <text class="title" x="896" y="228">RG2 컴퓨트 박스</text>
-      <text class="item" x="896" y="250">192.168.1.1 : 502 (확인 필요)</text>
-      <text class="sub" x="896" y="268">OnRobot 그리퍼 제어</text>
+      <text class="title" x="896" y="228">그리퍼 제어</text>
+      <text class="item" x="896" y="250">디지털 출력 1 = 쥐기</text>
+      <text class="item" x="896" y="268">디지털 출력 2 = 놓기</text>
 
       <!-- 로봇팔 -->
       <rect class="box" x="880" y="320" width="200" height="120" rx="12"/>
@@ -156,10 +157,8 @@
       <text class="lbl b" x="815" y="94">유선</text>
       <text class="lbl" x="815" y="124">DRFL</text>
 
-      <!-- 링크: 드라이버 노트북 - RG2 (유선) -->
-      <path class="wire" d="M810 230 H880"/>
-      <text class="lbl b" x="815" y="219">유선</text>
-      <text class="lbl" x="815" y="249">Modbus</text>
+      <!-- 컨트롤러 디지털 출력 → 그리퍼 -->
+      <path class="wire" d="M980 170 V200"/>
 
       <!-- 컨트롤러 - 로봇팔 -->
       <path class="wire" d="M1080 120 H1092 V380 H1080"/>
@@ -182,9 +181,9 @@
     <tbody>
       <tr><td>① 태블릿</td><td>실습 Wi-Fi (IP는 DHCP, 고정 안 함)</td><td>작업자 화면. 작업 지시, 사용 이력, 로봇 상태 보기</td><td>크롬 브라우저만. ROS 없음</td><td><span class="tag meas">실측</span></td></tr>
       <tr><td>② 분석 노트북 (이 노트북)</td><td class="mono">172.24.1.190 (wlo1)</td><td>웹 서버, 작업 기록 저장, 데이터 분석 화면, 로봇 상태 읽기</td><td>Flask(:5000, systemd <code>hyopdong-flask</code>), SQLite, ROS 2 노드 <code>hmi_robot_monitor</code></td><td><span class="tag meas">실측</span></td></tr>
-      <tr><td>③ 드라이버 노트북</td><td class="mono">ms-08<br>Wi-Fi 172.24.0.149 (wlo1)<br>유선 192.168.137.50 (enp3s0)</td><td>로봇·그리퍼와 직접 통신, ROS 2 이름 찾기(discovery) 서버</td><td>Fast DDS discovery server(:11811), 팀 실행 <code>sodreal</code> = 두산 드라이버 + RG2 드라이버 + RViz</td><td><span class="tag meas">실측</span> (12-14)</td></tr>
+      <tr><td>③ 드라이버 노트북</td><td class="mono">ms-08<br>Wi-Fi 172.24.0.149 (wlo1)<br>유선 192.168.137.50 (enp3s0)</td><td>로봇과 직접 통신(그리퍼도 컨트롤러를 거쳐), ROS 2 이름 찾기(discovery) 서버</td><td>Fast DDS discovery server(:11811), 팀 실행 <code>sodreal</code> = 두산 드라이버 + RG2 드라이버(Modbus, 우리는 안 씀) + RViz</td><td><span class="tag meas">실측</span> (12-14)</td></tr>
       <tr><td>④ 컨트롤러 (컨트롤 박스, 제어기)</td><td class="mono">192.168.137.100 : 12345</td><td>로봇팔 실제 제어, 안전 기능, 티칭 펜던트, 물리 비상정지</td><td>두산 제어기 소프트웨어</td><td><span class="tag meas">실측</span></td></tr>
-      <tr><td>RG2 컴퓨트 박스</td><td class="mono">192.168.1.1 : 502</td><td>그리퍼 제어</td><td>OnRobot 컴퓨트 박스 (Modbus TCP)</td><td>주소는 이 노트북의 팀 실행 파일 값 <span class="tag src">소스</span> · ③의 유선망(192.168.137.x)과 달라 <span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>그리퍼 (RG2)</td><td>컨트롤러 디지털 출력 1·2</td><td>칼·흡착판 집기</td><td><b>쥐기</b>: 출력 2 OFF → 출력 1 ON · <b>놓기</b>: 출력 1 OFF → 출력 2 ON. ROS에서는 서비스 <code>io/set_ctrl_box_digital_output</code>(로봇 제어 쪽에서만), 상태 읽기는 <code>io/get_ctrl_box_digital_output</code></td><td>사용자 설명 (12-14) · 순서는 팀원 코드 <span class="tag src">소스</span></td></tr>
       <tr><td>⑤ 로봇팔</td><td>—</td><td>재단 작업</td><td>두산 M0609 + OnRobot RG2 + 칼. TCP <code>knife_tmp</code>, 툴 <code>Tool Weight</code></td><td><span class="tag meas">실측</span></td></tr>
     </tbody>
   </table>
@@ -197,7 +196,7 @@
       <tr><td>A</td><td>태블릿 ↔ 분석 노트북</td><td>Wi-Fi</td><td>HTTP, <code>172.24.1.190:5000</code></td><td>화면(HTML), 작업 지시, 상태·자세 조회 (<a href="#http">7절</a>)</td><td class="num">상태 2초마다<br>로봇 자세 0.2초마다</td><td><span class="tag meas">실측</span></td></tr>
       <tr><td>B</td><td>분석 노트북 ↔ 드라이버 노트북</td><td>Wi-Fi</td><td>ROS 2 (Fast DDS), discovery server <code>172.24.0.149:11811</code>, 도메인 80</td><td>관절 토픽 받기, 칼끝 위치 서비스 읽기 (<a href="#ros-use">5절</a>)</td><td class="num">토픽 약 110 Hz<br>서비스 5 Hz</td><td>경로 <span class="tag meas">실측</span>(가짜 로봇) · 실제 로봇 <span class="tag todo">확인 필요</span></td></tr>
       <tr><td>C</td><td>드라이버 노트북 ↔ 컨트롤러</td><td>유선</td><td>두산 전용 통신 (DRFL 라이브러리), <code>192.168.137.100:12345</code></td><td>상태 읽기, 이동·설정 명령, 실시간 데이터</td><td class="num">실시간 스트림 1 ms (1 kHz)<br>드라이버 갱신 100 Hz</td><td>주기 <span class="tag src">소스</span> · 100 Hz <span class="tag meas">실측</span></td></tr>
-      <tr><td>D</td><td>드라이버 노트북 ↔ RG2 컴퓨트 박스</td><td>유선</td><td>Modbus TCP, <code>192.168.1.1:502</code> (확인 필요)</td><td>그리퍼 열기·닫기, 손가락 너비</td><td class="num">상태 50 Hz</td><td>주소 <span class="tag src">소스</span> · 50 Hz <span class="tag meas">실측</span></td></tr>
+      <tr><td>D</td><td>컨트롤러 → 그리퍼</td><td>컨트롤러 입출력</td><td>디지털 출력 1번(쥐기), 2번(놓기)</td><td>그리퍼 쥐기·놓기 (명령은 C 연결을 거쳐 드라이버 노트북에서 옴)</td><td>명령할 때만</td><td>사용자 설명 · 팀원 코드 <span class="tag src">소스</span></td></tr>
       <tr><td>E</td><td>컨트롤러 ↔ 로봇팔</td><td>전용 케이블</td><td>두산 내부</td><td>모터 구동, 엔코더, 힘 센서</td><td>—</td><td>—</td></tr>
     </tbody>
   </table>
@@ -258,7 +257,7 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
     <tbody>
       <tr><td>③ ms-08 유선(enp3s0)</td><td class="mono">192.168.137.50/24</td><td>두산 드라이버의 실시간 연결 기본값 <code>rt_host:=192.168.137.50</code>과 같다</td></tr>
       <tr><td>④ 컨트롤러</td><td class="mono">192.168.137.100</td><td>ping 응답 (평균 0.8 ms)</td></tr>
-      <tr><td>RG2 컴퓨트 박스 (팀 실행 파일 값)</td><td class="mono">192.168.1.1</td><td><b>ms-08에서 응답 없음</b> → 이 주소로는 그리퍼에 연결이 안 될 수 있음 (실제 주소 확인 필요)</td></tr>
+      <tr><td>RG2 컴퓨트 박스 (팀 실행 파일 값)</td><td class="mono">192.168.1.1</td><td><b>ms-08에서 응답 없음</b>. 그리퍼는 디지털 출력으로 제어하므로 이 Modbus 연결은 쓰지 않는다. 팀 실행 파일의 RG2 드라이버가 연결 오류를 낼 수 있음</td></tr>
       <tr><td>(참고) <code>192.168.1.100</code></td><td class="mono">192.168.1.100</td><td>ms-08에서 응답 없음. 12-11 ② 분석 노트북에 직접 연결했을 때의 컨트롤러 주소 (그때 노트북 유선 192.168.1.10)</td></tr>
     </tbody>
   </table>
@@ -368,7 +367,7 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
     <thead><tr><th>항목</th><th>상태</th></tr></thead>
     <tbody>
       <tr><td>컨트롤러 주소가 12-11(<code>192.168.1.100</code>)과 12-14(<code>192.168.137.100</code>)에 다른 이유 — 같은 로봇의 설정이 바뀐 것인지, 다른 로봇인지</td><td><span class="tag todo">확인 필요</span></td></tr>
-      <tr><td>RG2 컴퓨트 박스 주소: 팀 실행 파일 값 <code>192.168.1.1</code>은 ms-08 유선망(192.168.137.x)과 달라 그리퍼가 연결될지 (ms-08에서 <code>ping 192.168.1.1</code>, ms-08의 실행 파일 값 확인)</td><td><span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>그리퍼 상태(<code>/dsr01/gripper_joint_states</code>)는 Modbus RG2 드라이버에서 나오므로, 디지털 출력 방식에서는 안 나올 수 있음. 그리퍼 상태는 <code>io/get_ctrl_box_digital_output</code>(출력 1·2 켜짐 여부)로 읽어야 할지</td><td><span class="tag todo">확인 필요</span></td></tr>
       <tr><td>Wi-Fi + discovery server를 거친 ②에서의 실제 수신 주기·지연</td><td><span class="tag todo">확인 필요</span> (실제 로봇 연결 후 재기)</td></tr>
       <tr><td><code>/dsr01/error</code> 알람이 실제로 오는지</td><td><span class="tag todo">확인 필요</span></td></tr>
       <tr><td>웹 → 로봇 작업 지시, 진행 단계, 비상정지 연동</td><td><span class="tag no">미구현</span> (로봇 제어 쪽 토픽·서비스 이름이 정해진 뒤)</td></tr>
