@@ -47,6 +47,8 @@
   svg .wifi { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 7 5; fill: none; }
   svg .lbl { font: 12px system-ui, "Noto Sans KR", sans-serif; fill: var(--text); }
   svg .lbl.b { font-weight: 700; }
+  .mermaid-wrap { border: 1px solid var(--line); border-radius: 10px; background: #fbfcfd; padding: 12px; }
+  pre.mermaid { background: none; border: 0; margin: 0; text-align: center; white-space: pre; }
   @media print { h2 { break-before: auto; } figure, table { break-inside: avoid; } }
 </style>
 </head>
@@ -64,7 +66,7 @@
 
   <nav class="toc" aria-label="목차">
     <ol>
-      <li><a href="#overview">전체 구성</a></li>
+      <li><a href="#overview">전체 구성 · 통신 아키텍처</a></li>
       <li><a href="#devices">장치별 역할</a></li>
       <li><a href="#links">연결별 명세</a></li>
       <li><a href="#ros-env">ROS 2 공통 설정</a></li>
@@ -172,6 +174,57 @@
       <rect class="box ros" x="380" y="390" width="40" height="22" rx="5"/><text class="lbl" x="430" y="406">파란 테두리 = ROS 2 노드가 도는 PC</text>
     </svg>
     <figcaption>그림 1. 장치 구성. 태블릿은 Flask와만, Flask는 ROS 2와만, 로봇은 드라이버 노트북과만 이야기한다.</figcaption>
+  </figure>
+
+  <h3 id="architecture">통신 아키텍처 (위 → 아래)</h3>
+  <p>요청이 내려가는 방향(태블릿 → 로봇) 기준으로 그렸다. 실선 = 요청·명령, 굵은 선 = ROS 2 데이터, 점선 = discovery(이름 찾기).</p>
+  <figure class="mermaid-wrap">
+    <pre class="mermaid" aria-label="통신 아키텍처 흐름도">
+flowchart TD
+  subgraph TAB["① 태블릿 · 갤럭시 탭 S7+ · 크롬"]
+    T1["작업 HMI /hmi<br/>사용 이력 /hmi/logs<br/>로봇 상태 /hmi/robot"]
+  end
+
+  subgraph LAP["② 분석 노트북 · Wi-Fi 172.24.1.190"]
+    AN["데이터 분석 화면<br/>/analysis"]
+    F["Flask 서버 :5000"]
+    DB[("SQLite<br/>cutting.db")]
+    N["ROS 2 노드 hmi_robot_monitor<br/>(읽기 전용)"]
+  end
+
+  subgraph DRVPC["③ 드라이버 노트북 ms-08 · Wi-Fi 172.24.0.149 · 유선 192.168.137.50"]
+    DS["Fast DDS discovery server<br/>:11811"]
+    DRV["두산 드라이버 dsr_controller2<br/>sodreal · 100 Hz"]
+  end
+
+  subgraph CTRL["④ 컨트롤러 (컨트롤 박스) · 192.168.137.100"]
+    CB["두산 제어기"]
+    TP["티칭 펜던트"]
+    DO["디지털 출력<br/>1 = 쥐기 · 2 = 놓기"]
+  end
+
+  subgraph ROBOT["⑤ 로봇팔"]
+    ARM["M0609 6축<br/>칼 TCP knife_tmp"]
+    GR["RG2 그리퍼"]
+  end
+
+  TAB -->|"Wi-Fi · HTTP :5000<br/>상태 2초 · 자세 0.2초"| F
+  TAB ~~~ AN
+  AN -->|"HTTP · 30초"| F
+  F <-->|"작업 기록 읽기·쓰기"| DB
+  F -->|"/api/robot/pose"| N
+  N -.->|"Wi-Fi · 이름 찾기"| DS
+  DRV -.->|"등록"| DS
+  N ==>|"서비스 get_current_posx · 5 Hz"| DRV
+  DRV ==>|"토픽 /dsr01/joint_states · 약 110 Hz"| N
+  DRV <-->|"유선 · DRFL TCP 12345<br/>실시간 스트림 1 kHz"| CB
+  DS ~~~ CB
+  CB --- TP
+  CB -->|"로봇 케이블"| ARM
+  CB --> DO
+  DO -->|"그리퍼 케이블"| GR
+    </pre>
+    <figcaption>그림 2. 통신 아키텍처. Mermaid로 그렸고, 인터넷이 없으면 그림 대신 위 원문이 보인다 (원문을 <a href="https://mermaid.live">mermaid.live</a>에 붙여 넣어도 된다).</figcaption>
   </figure>
 
   <!-- 2 -->
@@ -376,5 +429,10 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
     </tbody>
   </table>
 </main>
+<script type="module">
+  // Mermaid 그림 (CDN). 불러오지 못하면 원문이 그대로 보인다.
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", flowchart: { curve: "basis" } });
+</script>
 </body>
 </html>
