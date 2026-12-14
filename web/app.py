@@ -19,14 +19,7 @@ BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
 DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
 KST = ZoneInfo("Asia/Seoul")
-# 칼날 방향 표시(HMI 빨간 칸): 칼날을 돌리는 관절 J6 값을 타일 화면 방향으로 바꾸는 기준.
-# 홈 자세(0, 0, 90, 0, 90, 0도, ms-08 `home`)에서 칼날이 타일 ↓ 방향이다(사용자 확인 2026-12-14) → J6 = 0°가 ↓.
-BLADE_J6_DOWN_DEG = 0.0
-# J6 값이 커질 때 타일을 위에서 내려다보면 칼날이 시계 방향으로 도는가?
-# 두산 URDF(dsr_description2/urdf/m0609.urdf)로 계산: 홈에서 J6 +30° → 위에서 볼 때 시계 30° → True.
-# 화면이 타일을 위에서 본 그림(거울상 아님)이라 타일을 어느 방향으로 놓든 같다. 실제 로봇으로 한 번 확인 필요.
-# None으로 두면 HMI는 화살표 없이 빈 원만 보여 준다.
-BLADE_J6_PLUS_CLOCKWISE = True
+
 # 사람이 절단 결과를 잴 수 있는 작업 = 로봇이 실제로 움직이고 끝난 작업
 MEASURABLE_STATUSES = ("completed", "failed", "aborted")
 CUT_RESULTS = ("full", "partial", "none")
@@ -99,6 +92,18 @@ def period_start(period):
         return None
     today = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
     return utc_iso(today - timedelta(days=days - 1))
+
+
+_blade = None
+
+
+def blade():
+    """칼날 방향 계산기(로봇 모델 파일을 한 번만 읽는다)."""
+    global _blade
+    if _blade is None:
+        from blade_direction import BladeDirection
+        _blade = BladeDirection()
+    return _blade
 
 
 def create_app():
@@ -230,8 +235,7 @@ def create_app():
 
     @app.get("/api/hmi/config")
     def hmi_config():
-        return {"board_width_mm": BOARD_WIDTH_MM, "board_height_mm": BOARD_HEIGHT_MM,
-                "blade_j6_down_deg": BLADE_J6_DOWN_DEG, "blade_j6_plus_clockwise": BLADE_J6_PLUS_CLOCKWISE}
+        return {"board_width_mm": BOARD_WIDTH_MM, "board_height_mm": BOARD_HEIGHT_MM}
 
     # 로봇 연결 상태. ROS 2 연결 기능을 붙이기 전이라 항상 미연결이다.
     robot = {"connected": False}
@@ -272,7 +276,13 @@ def create_app():
         """관절 6개(도)와 칼끝 위치(베이스 기준)와 수신 상태. 로봇에 명령은 보내지 않는다."""
         from robot_monitor import monitor
         monitor.ensure_started()
-        return monitor.snapshot()
+        snapshot = monitor.snapshot()
+        # 칼날 방향(HMI 화살표): 관절 6개 순기구학으로 위에서 본 칼날 방향, 홈 = ↓ = 0도 (blade_direction.py)
+        snapshot["blade_screen_deg"] = None
+        if snapshot["joints_deg"] and len(snapshot["joints_deg"]) == 6:
+            snapshot["blade_screen_deg"] = blade().screen_rotation([j["deg"] for j in snapshot["joints_deg"]])
+        snapshot["blade_error"] = blade().error
+        return snapshot
 
     @app.get("/api/jobs")
     def list_jobs():

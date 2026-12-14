@@ -330,17 +330,11 @@ async function toggleRobot() {
   }
 }
 
-// 칼날 방향: J6(도) → 화면 회전각. 기준(app.py): ↓일 때 J6(홈 0°), J6가 커지면 시계 방향인지.
-// 화살표 그림은 ↓가 0°이고, SVG rotate는 화면 시계 방향이 +다.
-// 기준이 없거나, 로봇 값이 없거나 1초 넘게 끊기면 화살표를 숨긴다(빈 원, 사용자 결정).
+// 칼날 방향: 서버가 관절 6개로 계산한 화면 회전각(blade_screen_deg, ↓ = 0, 화면 시계 방향 +).
+// J6 하나만 보면 좌표가 바뀌어 J1이 돌 때 틀려서 서버(blade_direction.py)에서 순기구학으로 계산한다.
+// 로봇 값이 없거나 1초 넘게 끊기거나 계산할 수 없으면 화살표를 숨긴다(빈 원, 사용자 결정).
 const BLADE_POLL_MS = 200;
 const BLADE_STALE_S = 1;
-const wrap180 = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;
-function bladeRotation(j6) {
-  const down = state.board?.blade_j6_down_deg, clockwise = state.board?.blade_j6_plus_clockwise;
-  if (!Number.isFinite(down) || typeof clockwise !== "boolean" || !Number.isFinite(j6)) return null;
-  return (clockwise ? 1 : -1) * wrap180(j6 - down);
-}
 function showBlade(rotation) {
   const arrow = byId("blade-arrow");
   // SVG 요소는 hidden 속성(.hidden)이 듣지 않아서 class로 숨긴다.
@@ -355,8 +349,8 @@ async function pollBlade() {
   let rotation = null;
   try {
     const pose = await api("/api/robot/pose");
-    const j6 = pose.joints_deg?.find((j) => j.name === "joint_6");
-    if (j6 && pose.joints_age_s !== null && pose.joints_age_s <= BLADE_STALE_S) rotation = bladeRotation(j6.deg);
+    const fresh = pose.joints_age_s !== null && pose.joints_age_s <= BLADE_STALE_S;
+    if (fresh && Number.isFinite(pose.blade_screen_deg)) rotation = pose.blade_screen_deg;
   } catch { /* 서버·ROS 문제면 빈 원 */ }
   showBlade(rotation);
   setTimeout(pollBlade, BLADE_POLL_MS);
