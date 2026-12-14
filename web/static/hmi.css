@@ -270,3 +270,40 @@ button:disabled { cursor: not-allowed; }
 .placeholder { height: 100dvh; display: grid; place-content: center; text-align: center; gap: 8px; }
 .placeholder h1 { margin: 0; font-size: 28px; }
 .placeholder p { margin: 0; color: var(--muted); font-size: 17px; }
+
+/* 로봇 현재 자세 페이지 (/hmi/robot, 읽기 전용) */
+.hmi.robot { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.robot-panel {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 10px 14px 12px;
+  min-height: 0;
+}
+.robot-head { grid-row: 1; display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 44px; padding-left: 122px; }
+.robot-head h1 { margin: 0; font-size: 20px; }
+.robot-note { margin-left: 8px; color: var(--muted); font-size: 14px; font-weight: 600; }
+.robot-error { grid-row: 2; margin: 0; padding: 10px 12px; border-radius: 9px; background: #3a1416; color: #ffb4b6; font-weight: 700; }
+.robot-cards { grid-row: 3; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-height: 0; }
+.robot-card { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-height: 0; }
+.robot-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.robot-card h2 { margin: 0; font-size: 17px; }
+.robot-card .unit { margin-left: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.values { display: grid; grid-template-columns: repeat(3, 1fr); grid-auto-rows: 1fr; gap: 10px; margin: 0; }
+.values > div { display: grid; align-content: center; gap: 4px; padding: 8px 12px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.values dt { color: var(--muted); font-size: 15px; font-weight: 800; }
+.values dd { margin: 0; font-size: clamp(24px, 3.4vw, 40px); font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; }
+.values.stale dd { color: var(--muted); }
+.robot-foot { grid-row: 4; display: grid; gap: 6px; }
+.robot-sources { width: 100%; border-collapse: collapse; font-size: 14px; }
+.robot-sources th { text-align: left; color: var(--muted); font-weight: 700; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.robot-sources td { padding: 5px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.robot-sources .mono { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; }
+.robot-env { margin: 0; color: var(--muted); font-size: 13px; }
+
+/* 작업 페이지 → 로봇 상태 페이지 버튼 (로봇 연결 버튼 아래) */
+.nav-btn.robot-nav { top: 114px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }

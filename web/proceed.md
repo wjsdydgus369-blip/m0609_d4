@@ -205,6 +205,13 @@
     - 확인: 임시 DB로 API 시험 — 가로 50mm×3 = 150 허용(201), ×4 = 200 거부(400, "작업 공간(150mm)을 넘어요"), 3등분 허용. 실제 서버 재시작 후 `/api/hmi/config` = 150×150, HMI 단계 4개(준비·재단·옮기기·완료) 확인.
     - 아직 안 한 것(2단계, 사용자 결정 필요): 입력 방식(줄 수만? 간격? 격자에서 위치 지정?), 옮기기 단계에서 HMI가 할 일, 지그 원점이 화면 왼쪽 위가 맞는지(로봇 좌표 방향 미확정).
 
+24. **태블릿 로봇 상태 페이지 (`/hmi/robot`)**
+    - 요청: 관절별 각도와 위치만 보는 태블릿 페이지. 로봇 드라이버는 다른 기기(discovery server `172.24.0.149:11811`, 사용자 확인)에서 유선으로 돌리고, 이 서버는 discovery server를 통해 받는다.
+    - 확인한 사실: 관절 이름 `joint_1`~`joint_6`, 단위 라디안(두산 `dsr_hw_interface2.cpp`의 `deg2rad`). 칼끝 위치 토픽은 없음(실시간 토픽 꺼짐) → 읽기 서비스 `get_current_posx`(베이스 기준)를 5 Hz로 호출.
+    - 구현: `robot_monitor.py`(Flask 안 ROS 2 노드, 백그라운드 스레드, 읽기 전용, 첫 요청 때 시작), `GET /api/robot/pose`, `templates/hmi_robot.html`, `static/hmi_robot.js`(0.2초마다), HMI 왼쪽 위에 "로봇 상태" 버튼 추가. 1초 넘게 새 값이 없으면 흐리게 + "끊김".
+    - systemd 서비스에 ROS 환경 추가: `ROS_DOMAIN_ID=80`, `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`, `ROS_DISCOVERY_SERVER=172.24.0.149:11811`, ExecStart를 `bash -c 'source … && exec …'`로 (원래 파일은 scratchpad에 백업).
+    - 시험: 이 노트북에서 임시 discovery server(`127.0.0.1:11888`, 도메인 81) + 가짜 로봇 노드(관절 0/0/90/0/90/0도, 위치 고정값)로 전체 경로 확인 → 관절 도 변환 정확, 100 Hz, 위치 서비스 응답, 가짜 로봇 끄면 1초 뒤 "끊김". 실제 서버는 ROS 불러오기 성공, 실제 로봇 값은 discovery server 기기가 꺼져 있어 아직 확인 못 함.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
@@ -212,9 +219,13 @@
 | 드라이버 서비스 응답 없음, 노드 목록 빔 | discovery server 컴퓨터(`172.24.0.149`)가 꺼져 있는데 `~/.bashrc`가 매 터미널에 그 서버를 쓰게 설정 | 드라이버·명령 터미널 모두 `unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT` 후 실행 (로봇 유선 + 드라이버가 같은 노트북이면 불필요) |
 | `git bundle create` 실패 | `git -C`에서 상대 경로가 저장소 기준으로 해석됨 | 절대 경로 사용 |
 | 되돌린 뒤 서비스 `enable`이 "instance name specified" | 서비스 파일에 `[Install]`이 없어 원래 자동 실행 대상이 아님(static, 바탕화면 아이콘으로 켜는 방식) | 그대로 둠 |
+| 서비스에서 ROS 불러오기 실패 `No module named 'yaml'` (venv에 넣어도 다음엔 `numpy`) | 가상환경은 시스템 파이썬 패키지를 안 보는데 ROS(rclpy)는 Ubuntu 시스템 yaml·numpy를 씀 | venv에 따로 설치하지 않고(ROS가 빌드된 버전과 어긋날 수 있음) 서비스에서 `PYTHONPATH`에 `/usr/lib/python3/dist-packages` 추가 |
+| 로봇 상태 페이지 아래 표가 길게 늘어남 | 숨긴 오류 줄(`hidden`)이 그리드 칸에서 빠져 칸이 한 줄씩 밀림 | 각 영역에 `grid-row`를 직접 지정 |
+| 스크린샷용 geckodriver를 끌 때 `PermissionError` | snap 권한 (예전과 같은 문제) | 그대로 둠, 재부팅하면 사라짐 |
 
 ### 다음에 할 일 / 미정
 
 - 팀원에게 `dev/web` 강제 덮어쓰기 공유
+- 로봇 상태 페이지: discovery server 기기에서 드라이버 켠 뒤 실제 값 확인
 - 사용자가 web UI를 다시 정리할 예정 — 타일 시나리오 1단계(크기·단계·문구) 완료, 2단계(입력 방식·옮기기 단계) 결정 대기
 - 로봇팔 경로 로직(사용자 새 역할): 범위·입력 방식·좌표 방향·칼 자세·이동 값 결정 필요

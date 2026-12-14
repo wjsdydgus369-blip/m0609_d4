@@ -323,6 +323,18 @@ def create_app():
     def operator_logs():
         return render_template("hmi_logs.html")
 
+    @app.get("/hmi/robot")
+    def robot_pose_page():
+        # 태블릿용 로봇 현재 자세 확인 화면 (읽기 전용)
+        return render_template("hmi_robot.html")
+
+    @app.get("/api/robot/pose")
+    def robot_pose():
+        """관절 6개(도)와 칼끝 위치(베이스 기준)와 수신 상태. 로봇에 명령은 보내지 않는다."""
+        from robot_monitor import monitor
+        monitor.ensure_started()
+        return monitor.snapshot()
+
     @app.get("/api/jobs")
     def list_jobs():
         """작업 기록 최신순 목록. status(결과)와 job_id(번호, 정확히 일치)로 거를 수 있다."""

@@ -1,6 +1,6 @@
 # m0609_d4 웹 서버 (Flask)
 
-작업자용 HMI 화면(`/hmi`, 갤럭시 탭 S7+ 가로)과 사용 이력(`/hmi/logs`), 작업 기록 API를 제공한다. 유지보수용 데이터 분석 화면(`/analysis`, 노트북)은 지금 **작업 분석**만 있고, 로봇팔 분석은 로봇 데이터 연결 후 추가한다.
+작업자용 HMI 화면(`/hmi`, 갤럭시 탭 S7+ 가로)과 사용 이력(`/hmi/logs`), 로봇 상태(`/hmi/robot`), 작업 기록 API를 제공한다. 유지보수용 데이터 분석 화면(`/analysis`, 노트북)은 지금 **작업 분석**만 있고, 로봇팔 분석은 로봇 데이터 연결 후 추가한다.
 
 로봇은 ROS 2 Jazzy로 제어하며, 이 서버와 ROS의 연결은 토픽이 정해진 뒤 붙인다. 두산 드라이버가 주는 토픽·서비스·주기는 [`docs/dsr-ros-interface.md`](docs/dsr-ros-interface.md)에 정리했다. 작업 지시 한 건이 SQLite `cut_jobs` 한 줄로 저장된다.
 
@@ -59,11 +59,33 @@ HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 �
 - **로그 초기화**: 확인창 → DB 전체를 `instance/backups/cutting-<날짜-시각>.db`로 백업 → 작업 기록(`cut_jobs`) 전체 삭제, 번호는 1번부터 다시 시작.
  결과는 성공(`completed`), 실패(`failed`, 로봇 에러), 중단(`aborted`, 비상정지·사람이 멈춤), 진행 중(`running`), 미전송(`not_sent`, 로봇 미연결). HMI 입력값은 탭의 sessionStorage에 기억해 로그 페이지에 다녀와도 남는다.
 
+### 로봇 상태 페이지 (`/hmi/robot`)
+
+HMI 왼쪽 위 "로봇 상태" 버튼(로봇 연결 버튼 아래)으로 이동하고 "작업 페이지" 버튼으로 돌아온다. **읽기 전용**이라 로봇에 명령을 보내지 않는다. 0.2초마다 새로 읽는다.
+
+- **관절 각도 J1~J6(도)**: 토픽 `/dsr01/joint_states`(라디안 → 도 변환). 같은 토픽에 발행자가 2개라 주기가 약 110 Hz로 보일 수 있다.
+- **칼끝(TCP) 위치 X·Y·Z(mm), A·B·C(도), 자세 번호**: 위치 토픽이 없어서(실시간 토픽 꺼짐) 읽기 서비스 `/dsr01/dsr_controller2/aux_control/get_current_posx`(베이스 기준)를 5 Hz로 부른다. 지금 선택된 TCP 기준이며 티칭패드 BASE 값과 같다.
+- 1초 넘게 새 값이 없으면 숫자가 흐려지고 "끊김"으로 바뀐다. 아래 표에 받는 곳별 상태·주기·마지막 수신, ROS_DOMAIN_ID와 discovery server 주소를 보여 준다.
+- 구현: `robot_monitor.py` — Flask 프로세스 안에서 ROS 2 노드(`hmi_robot_monitor`)를 백그라운드 스레드로 돌린다. 처음 `/api/robot/pose`를 부를 때 시작한다.
+
+**ROS 환경**: 로봇 드라이버는 다른 기기(discovery server `172.24.0.149:11811`, 로봇과 유선 연결)에서 돌고, 이 서버는 discovery server를 통해 토픽을 받는다. 서버를 띄울 때 ROS 환경이 있어야 한다.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/rokey_ws/ws_cobot_pjt/ws_dsr/install/setup.bash      # dsr_msgs2
+export PYTHONPATH=$PYTHONPATH:/usr/lib/python3/dist-packages   # ROS가 쓰는 시스템 yaml·numpy (venv에는 없음)
+export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER=172.24.0.149:11811
+.venv/bin/python -m flask --app app run --host <서버_PC_IP>
+```
+
+이 노트북의 systemd 서비스(`~/.config/systemd/user/hyopdong-flask.service`, 저장소 밖)에 같은 설정을 넣어 두었다. ROS 환경 없이 띄우면 페이지에 "ROS 2 환경을 불러오지 못했어요"가 뜨고 다른 화면은 그대로 동작한다.
+
 | API | 역할 |
 |---|---|
 | `GET /health` | 서버와 DB 응답 확인 |
 | `GET /api/hmi/config` | 재료(타일) 크기 |
 | `GET /api/status` | 로봇 연결 여부, 진행 단계(`ready`, `cutting`, `moving`, `done`, `aborted`) |
+| `GET /api/robot/pose` | 로봇 관절 6개(도), 칼끝 위치(베이스 기준), 받는 곳별 수신 상태 (읽기 전용) |
 | `POST /api/jobs` | 작업 지시 검사·기록. 간격 기준 `{mode: "spacing", h_count, h_spacing_mm, v_count, v_spacing_mm}`, 등분 기준 `{mode: "equal", h_divisions, v_divisions}`. 등분도 DB에는 실제 선 개수(`*_count`)와 계산된 간격(`*_spacing_mm`)으로 저장 |
 | `GET /api/jobs?limit=50&offset=0&status=&job_id=` | 작업 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
 | `GET /api/jobs/<job_id>` | 작업 기록 한 건 전체 (원인 메시지, 재료 크기 포함) + `measurable`(측정 가능 여부), `measurement`(측정값 또는 null). 없으면 404 |
