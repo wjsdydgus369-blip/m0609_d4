@@ -17,7 +17,6 @@ JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
 # 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
 BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
-ROBOT_NOT_CONNECTED = "로봇이 아직 연결되지 않아 작업을 보내지 못했어요. 입력값은 기록했어요."
 DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
 KST = ZoneInfo("Asia/Seoul")
 # 사람이 절단 결과를 잴 수 있는 작업 = 로봇이 실제로 움직이고 끝난 작업
@@ -37,60 +36,6 @@ def number_value(value, field):
     if not math.isfinite(number):
         abort(400, description=f"{field}에는 올바른 숫자를 넣어야 해요.")
     return number
-
-
-def count_value(value, field):
-    if type(value) is not int or value < 0:
-        abort(400, description=f"{field} 횟수는 0 이상의 정수여야 해요.")
-    return value
-
-
-def validate_job(data):
-    """작업 지시를 검사해 (모드, 방향별 선 개수·간격)으로 바꾼다.
-
-    간격 기준: 횟수 × 간격이 작업 공간을 넘으면 거부한다. 마지막 선이 타일 끝에 딱 맞는 것까지 허용한다.
-    등분 기준: N등분이면 타일 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
-    가로 컷(═)은 타일 세로 길이, 세로 컷(║)은 타일 가로 길이 기준이다.
-    """
-    if not isinstance(data, dict) or data.get("mode") not in ("spacing", "equal"):
-        abort(400, description="mode는 spacing 또는 equal이어야 해요.")
-    if data["mode"] == "equal":
-        if data.keys() != {"mode", "h_divisions", "v_divisions"}:
-            abort(400, description="등분 기준은 mode, h_divisions, v_divisions 세 값을 보내야 해요.")
-        job = {"mode": "equal"}
-        for axis, label, length in (("h", "가로", BOARD_HEIGHT_MM), ("v", "세로", BOARD_WIDTH_MM)):
-            divisions = data[f"{axis}_divisions"]
-            if type(divisions) is not int or divisions < 1:
-                abort(400, description=f"{label} 등분 수는 1 이상의 정수여야 해요.")
-            job[f"{axis}_count"] = divisions - 1
-            job[f"{axis}_spacing_mm"] = length / divisions if divisions > 1 else None
-        if job["h_count"] + job["v_count"] == 0:
-            abort(400, description="가로나 세로 중 하나는 2등분 이상이어야 해요.")
-        return job
-    if data.keys() != {"mode", "h_count", "h_spacing_mm", "v_count", "v_spacing_mm"}:
-        abort(400, description="간격 기준은 mode, h_count, h_spacing_mm, v_count, v_spacing_mm 다섯 값을 보내야 해요.")
-    job = {"mode": "spacing"}
-    for axis, label, length in (("h", "가로", BOARD_HEIGHT_MM), ("v", "세로", BOARD_WIDTH_MM)):
-        count = count_value(data[f"{axis}_count"], label)
-        spacing = data[f"{axis}_spacing_mm"]
-        if count == 0:
-            spacing = None if spacing is None else number_value(spacing, f"{label} 간격")
-        else:
-            if spacing is None:
-                abort(400, description=f"{label} 간격을 입력해야 해요.")
-            spacing = number_value(spacing, f"{label} 간격")
-            if spacing <= 0:
-                abort(400, description=f"{label} 간격은 0보다 커야 해요.")
-            if count * spacing > length + 1e-9:
-                abort(400, description=(
-                    f"{label} {spacing:g}mm × {count}번 = {count * spacing:g}mm로 "
-                    f"작업 공간({length:g}mm)을 넘어요. 신호를 보내지 않았어요."
-                ))
-        job[f"{axis}_count"] = count
-        job[f"{axis}_spacing_mm"] = spacing if count else None
-    if job["h_count"] + job["v_count"] == 0:
-        abort(400, description="가로나 세로 중 하나는 1번 이상 잘라야 해요.")
-    return job
 
 
 def migrate_cut_jobs(connection):
@@ -303,21 +248,6 @@ def create_app():
             ).rowcount
         robot["connected"] = False
         return {"robot_connected": False, "failed_jobs": failed}
-
-    @app.post("/api/jobs")
-    def create_job():
-        job = validate_job(request.get_json(silent=True))
-        with database() as connection:
-            cursor = connection.execute(
-                "INSERT INTO cut_jobs (mode, board_width_mm, board_height_mm, h_count, h_spacing_mm, "
-                "v_count, v_spacing_mm, status, message) VALUES (?, ?, ?, ?, ?, ?, ?, 'not_sent', ?)",
-                (job["mode"], BOARD_WIDTH_MM, BOARD_HEIGHT_MM, job["h_count"], job["h_spacing_mm"],
-                 job["v_count"], job["v_spacing_mm"], ROBOT_NOT_CONNECTED),
-            )
-            row = connection.execute("SELECT * FROM cut_jobs WHERE job_id = ?", (cursor.lastrowid,)).fetchone()
-        response = jsonify(dict(row))
-        response.status_code = 201
-        return response
 
     @app.get("/hmi/logs")
     def operator_logs():

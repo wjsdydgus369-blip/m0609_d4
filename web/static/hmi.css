@@ -104,30 +104,6 @@ button:disabled { cursor: not-allowed; }
 
 /* 입력 */
 .controls { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
-.mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 5px; }
-.mode-btn { min-height: 46px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-weight: 700; display: grid; place-content: center; }
-.mode-btn[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--blue); }
-.hmi[data-mode="spacing"] .equal-only, .hmi[data-mode="equal"] .spacing-only { display: none; }
-
-.axis { margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 14px 8px; display: grid; gap: 6px; min-width: 0; }
-.axis legend { float: left; width: 100%; padding: 0; font-size: 18px; font-weight: 800; display: flex; justify-content: space-between; align-items: baseline; }
-.axis-hint { color: var(--muted); font-size: 12px; font-weight: 500; }
-.field { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; }
-.field-label { color: var(--muted); font-size: 14px; }
-.stepper, .unit-input { display: grid; height: 44px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); overflow: hidden; }
-.stepper { grid-template-columns: 50px 1fr 50px; }
-.stepper button { border: 0; background: var(--panel-2); font-size: 24px; font-weight: 700; }
-.stepper button:active { background: var(--line); }
-.unit-input { grid-template-columns: 1fr auto; align-items: center; padding-right: 12px; }
-.unit-input span { color: var(--muted); font-size: 14px; }
-.axis input { width: 100%; min-width: 0; height: 100%; border: 0; background: transparent; color: var(--text); font: 700 20px system-ui, sans-serif; text-align: center; -moz-appearance: textfield; }
-.unit-input input { text-align: right; padding-right: 8px; }
-.axis input::-webkit-inner-spin-button, .axis input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
-.axis-total { margin: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); text-align: right; min-height: 1.3em; }
-.axis.unused .unit-input { opacity: .55; }
-.axis.invalid { border-color: var(--amber); }
-.axis.invalid .axis-total { color: var(--amber); font-weight: 700; }
-
 .start { min-height: 60px; border: 0; border-radius: 12px; background: var(--green); color: #04150b; font-size: 22px; font-weight: 800; margin-top: auto; }
 .start:active:not(:disabled) { background: var(--green-dark); }
 .start:disabled { background: var(--panel-2); color: var(--muted); }

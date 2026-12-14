@@ -10,7 +10,7 @@
   <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
 </head>
 <body>
-  <div class="hmi" data-mode="spacing">
+  <div class="hmi">
     <section class="preview" aria-label="절단 미리보기">
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
       <button id="robot-toggle" class="robot-btn" type="button" disabled>로봇 연결</button>
@@ -22,61 +22,6 @@
     </section>
 
     <aside class="controls" aria-label="작업 입력">
-      <div class="mode" role="group" aria-label="모드 선택">
-        <button type="button" class="mode-btn" data-mode="spacing" aria-pressed="true">간격 기준</button>
-        <button type="button" class="mode-btn" data-mode="equal" aria-pressed="false">등분 기준</button>
-      </div>
-
-      <fieldset class="axis" data-axis="h">
-        <legend>가로 <span class="axis-hint">═ 위에서 아래로</span></legend>
-        <div class="field equal-only">
-          <span class="field-label" id="h-div-label">등분 수</span>
-          <div class="stepper">
-            <button type="button" data-step="-1" aria-label="가로 등분 수 줄이기">−</button>
-            <input id="h-div" type="number" inputmode="numeric" min="1" step="1" value="1" aria-labelledby="h-div-label">
-            <button type="button" data-step="1" aria-label="가로 등분 수 늘리기">+</button>
-          </div>
-        </div>
-        <div class="field spacing-only">
-          <span class="field-label" id="h-count-label">자를 횟수</span>
-          <div class="stepper">
-            <button type="button" data-step="-1" aria-label="가로 횟수 줄이기">−</button>
-            <input id="h-count" type="number" inputmode="numeric" min="0" step="1" value="0" aria-labelledby="h-count-label">
-            <button type="button" data-step="1" aria-label="가로 횟수 늘리기">+</button>
-          </div>
-        </div>
-        <label class="field spacing-only">
-          <span class="field-label">간격</span>
-          <span class="unit-input"><input id="h-spacing" type="number" inputmode="decimal" min="0" step="any"><span>mm</span></span>
-        </label>
-        <p class="axis-total" id="h-total"></p>
-      </fieldset>
-
-      <fieldset class="axis" data-axis="v">
-        <legend>세로 <span class="axis-hint">║ 왼쪽에서 오른쪽으로</span></legend>
-        <div class="field equal-only">
-          <span class="field-label" id="v-div-label">등분 수</span>
-          <div class="stepper">
-            <button type="button" data-step="-1" aria-label="세로 등분 수 줄이기">−</button>
-            <input id="v-div" type="number" inputmode="numeric" min="1" step="1" value="1" aria-labelledby="v-div-label">
-            <button type="button" data-step="1" aria-label="세로 등분 수 늘리기">+</button>
-          </div>
-        </div>
-        <div class="field spacing-only">
-          <span class="field-label" id="v-count-label">자를 횟수</span>
-          <div class="stepper">
-            <button type="button" data-step="-1" aria-label="세로 횟수 줄이기">−</button>
-            <input id="v-count" type="number" inputmode="numeric" min="0" step="1" value="0" aria-labelledby="v-count-label">
-            <button type="button" data-step="1" aria-label="세로 횟수 늘리기">+</button>
-          </div>
-        </div>
-        <label class="field spacing-only">
-          <span class="field-label">간격</span>
-          <span class="unit-input"><input id="v-spacing" type="number" inputmode="decimal" min="0" step="any"><span>mm</span></span>
-        </label>
-        <p class="axis-total" id="v-total"></p>
-      </fieldset>
-
       <button id="start" class="start" type="button" disabled>작업 시작</button>
     </aside>
 
