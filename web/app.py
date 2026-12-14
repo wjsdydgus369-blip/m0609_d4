@@ -22,9 +22,11 @@ KST = ZoneInfo("Asia/Seoul")
 # 칼날 방향 표시(HMI 빨간 칸): 칼날을 돌리는 관절 J6 값을 타일 화면 방향으로 바꾸는 기준.
 # 홈 자세(0, 0, 90, 0, 90, 0도, ms-08 `home`)에서 칼날이 타일 ↓ 방향이다(사용자 확인 2026-12-14) → J6 = 0°가 ↓.
 BLADE_J6_DOWN_DEG = 0.0
-# J6 값이 커질 때 타일을 위에서(화면과 같은 방향으로) 내려다보면 칼날이 시계 방향으로 도는가? 아직 모름 = None.
-# None이면 HMI는 화살표 없이 빈 원만 보여 준다.
-BLADE_J6_PLUS_CLOCKWISE = None
+# J6 값이 커질 때 타일을 위에서 내려다보면 칼날이 시계 방향으로 도는가?
+# 두산 URDF(dsr_description2/urdf/m0609.urdf)로 계산: 홈에서 J6 +30° → 위에서 볼 때 시계 30° → True.
+# 화면이 타일을 위에서 본 그림(거울상 아님)이라 타일을 어느 방향으로 놓든 같다. 실제 로봇으로 한 번 확인 필요.
+# None으로 두면 HMI는 화살표 없이 빈 원만 보여 준다.
+BLADE_J6_PLUS_CLOCKWISE = True
 # 사람이 절단 결과를 잴 수 있는 작업 = 로봇이 실제로 움직이고 끝난 작업
 MEASURABLE_STATUSES = ("completed", "failed", "aborted")
 CUT_RESULTS = ("full", "partial", "none")
