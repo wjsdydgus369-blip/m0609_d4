@@ -279,8 +279,11 @@ def create_app():
         snapshot = monitor.snapshot()
         # 칼날 방향(HMI 화살표): 관절 6개 순기구학으로 위에서 본 칼날 방향, 홈 = ↓ = 0도 (blade_direction.py)
         snapshot["blade_screen_deg"] = None
+        snapshot["arm_points_mm"] = None   # 개발자 페이지 로봇팔 그림: 관절 1~6 원점 위치(mm, 베이스 기준)
         if snapshot["joints_deg"] and len(snapshot["joints_deg"]) == 6:
-            snapshot["blade_screen_deg"] = blade().screen_rotation([j["deg"] for j in snapshot["joints_deg"]])
+            joints = [j["deg"] for j in snapshot["joints_deg"]]
+            snapshot["blade_screen_deg"] = blade().screen_rotation(joints)
+            snapshot["arm_points_mm"] = blade().arm_points(joints)
         snapshot["blade_error"] = blade().error
         return snapshot
 

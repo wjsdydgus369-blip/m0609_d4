@@ -37,11 +37,44 @@
   </nav>
 
   <main class="main">
-    <section id="view-jog" class="view" hidden>
-      <article class="card wide">
-        <h2 class="card-title">조그</h2>
-        <p class="empty">조그 화면은 시안을 받은 뒤 만들어요.</p>
+    <section id="view-jog" class="view jog" hidden>
+      <article class="card">
+        <h2 class="card-title">현재 위치 <small>베이스 기준 · 읽기 전용</small></h2>
+        <div class="pose-grid">
+          <div class="pose"><span>X</span><b id="jog-x">—</b><small>mm</small></div>
+          <div class="pose"><span>Y</span><b id="jog-y">—</b><small>mm</small></div>
+          <div class="pose"><span>Z</span><b id="jog-z">—</b><small>mm</small></div>
+          <div class="pose"><span>A</span><b id="jog-a">—</b><small>°</small></div>
+          <div class="pose"><span>B</span><b id="jog-b">—</b><small>°</small></div>
+          <div class="pose"><span>C</span><b id="jog-c">—</b><small>°</small></div>
+        </div>
+        <p id="jog-pose-state" class="note"></p>
+
+        <h3 class="sub-title">그리퍼 <small>제어기 디지털 출력</small></h3>
+        <dl class="rows">
+          <div><dt>출력 1 (쥐기)</dt><dd id="jog-do1">—</dd></div>
+          <div><dt>출력 2 (놓기)</dt><dd id="jog-do2">—</dd></div>
+        </dl>
+        <p class="note">값은 드라이버가 준 숫자 그대로예요. 1과 0 중 어느 쪽이 켜짐인지는 실제 로봇에서 확인해야 해요.</p>
+
+        <p class="note locked">조그 버튼(관절·작업 이동, 홈, 그리퍼 열기·닫기)은 안전 규칙을 정한 뒤 만들어요.</p>
       </article>
+
+      <div class="arm-col">
+        <article class="card arm-card">
+          <svg id="arm-side" class="arm-side" role="img" aria-label="로봇팔 옆모습"></svg>
+          <svg id="arm-top" class="arm-top" role="img" aria-label="로봇팔 위에서 본 모습"></svg>
+          <p id="arm-state" class="arm-state"></p>
+        </article>
+        <div class="strip" aria-label="관절 각도">
+          <div><span>J1</span><b id="jog-j1">—</b></div><div><span>J2</span><b id="jog-j2">—</b></div><div><span>J3</span><b id="jog-j3">—</b></div>
+          <div><span>J4</span><b id="jog-j4">—</b></div><div><span>J5</span><b id="jog-j5">—</b></div><div><span>J6</span><b id="jog-j6">—</b></div>
+        </div>
+        <div class="strip" aria-label="칼끝 위치와 힘">
+          <div><span>X</span><b id="jog-sx">—</b></div><div><span>Y</span><b id="jog-sy">—</b></div><div><span>Z</span><b id="jog-sz">—</b></div>
+          <div><span>FX</span><b id="jog-fx">—</b></div><div><span>FY</span><b id="jog-fy">—</b></div><div><span>FZ</span><b id="jog-fz">—</b></div>
+        </div>
+      </div>
     </section>
 
     <section id="view-system" class="view">

@@ -5,6 +5,9 @@ Flask 프로세스 안에서 ROS 2 노드 하나를 백그라운드 스레드로
   같은 토픽에 발행자가 2개(로봇 100 Hz + 그리퍼 합친 10 Hz)라 joint_1~joint_6 이름으로 골라 쓴다.
 - 칼끝(TCP) 위치: 위치 토픽이 없어서(실시간 토픽 꺼짐) 읽기 서비스 get_current_posx(ref=0, 베이스 기준)를
   POSE_POLL_S마다 부른다. 지금 선택된 TCP 기준 값이고, 티칭패드 BASE 화면과 같은 값이다.
+- 칼끝 힘: get_tool_force(ref=0, 베이스 기준) 6축. 실제 로봇에서만 값이 의미 있다(가상 모드는 비어 있음).
+- 그리퍼: 제어기 디지털 출력 1(쥐기)·2(놓기)를 get_ctrl_box_digital_output으로 읽는다. 값 뜻은
+  서비스 주석(0 = ON)과 드라이버 코드(DRFL 값을 그대로 = 보통 1 = ON)가 달라서 원래 숫자 그대로 넘긴다(실측 확인 필요).
 
 ROS 환경(source, ROS_DOMAIN_ID, ROS_DISCOVERY_SERVER)은 서버를 띄우는 쪽(systemd 서비스)에서 정한다.
 처음 /api/robot/pose를 부를 때 시작한다(테스트·ROS 없는 PC에서는 시작하지 않음).
@@ -20,7 +23,11 @@ NAMESPACE = "dsr01"
 JOINT_TOPIC = f"/{NAMESPACE}/joint_states"
 POSX_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_current_posx"
 ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
-POSE_POLL_S = 0.2        # 칼끝 위치 읽기 주기(초). 서비스 응답 평균 3 ms (2026-12-11 측정)
+FORCE_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_tool_force"
+DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/get_ctrl_box_digital_output"
+GRIPPER_OUTPUTS = (1, 2)  # 디지털 출력 1 = 쥐기, 2 = 놓기 (사용자 2026-12-14)
+POSE_POLL_S = 0.2        # 칼끝 위치·힘 읽기 주기(초). 서비스 응답 평균 1~3 ms (2026-12-11 측정)
+DO_POLL_S = 0.5          # 그리퍼 출력 읽기 주기(초)
 RATE_WINDOW_S = 2.0      # 수신 주기(Hz) 계산 구간
 
 
@@ -37,6 +44,12 @@ class RobotMonitor:
         self.posx_at = None
         self.posx_error = None
         self.service_ready = False
+        self.force = None             # [fx, fy, fz, tx, ty, tz] N·Nm (베이스 기준)
+        self.force_at = None
+        self.force_ready = False
+        self.outputs = {}             # {출력 번호: 원래 값}
+        self.outputs_at = None
+        self.outputs_ready = False
 
     def ensure_started(self):
         with self._lock:
@@ -51,7 +64,7 @@ class RobotMonitor:
             from rclpy.executors import SingleThreadedExecutor
             from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
-            from dsr_msgs2.srv import GetCurrentPosx
+            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce
         except ImportError as error:
             self.error = f"ROS 2 환경을 불러오지 못했어요 ({error}). 서버를 ROS 환경으로 실행해야 해요."
             return
@@ -71,6 +84,31 @@ class RobotMonitor:
                 pending["future"] = future
 
             node.create_timer(POSE_POLL_S, poll_posx)
+
+            # 힘·그리퍼 출력: 앞 요청이 끝나지 않았으면 건너뛴다(서비스가 느려도 요청이 쌓이지 않게).
+            force_client = node.create_client(GetToolForce, FORCE_SERVICE)
+            do_client = node.create_client(GetCtrlBoxDigitalOutput, DO_SERVICE)
+            busy = {"force": None, "do": []}
+
+            def poll_force():
+                self.force_ready = force_client.service_is_ready()
+                if not self.force_ready or (busy["force"] and not busy["force"].done()):
+                    return
+                busy["force"] = force_client.call_async(GetToolForce.Request(ref=0))
+                busy["force"].add_done_callback(self._on_force)
+
+            def poll_outputs():
+                self.outputs_ready = do_client.service_is_ready()
+                if not self.outputs_ready or any(not f.done() for f in busy["do"]):
+                    return
+                busy["do"] = []
+                for index in GRIPPER_OUTPUTS:
+                    future = do_client.call_async(GetCtrlBoxDigitalOutput.Request(index=index))
+                    future.add_done_callback(lambda f, i=index: self._on_output(i, f))
+                    busy["do"].append(future)
+
+            node.create_timer(POSE_POLL_S, poll_force)
+            node.create_timer(DO_POLL_S, poll_outputs)
             executor = SingleThreadedExecutor()
             executor.add_node(node)
             executor.spin()
@@ -105,6 +143,26 @@ class RobotMonitor:
             self.posx_at = time.monotonic()
             self.posx_error = None
 
+    def _on_force(self, future):
+        try:
+            result = future.result()
+        except Exception:
+            return
+        if result.success:
+            with self._lock:
+                self.force = list(result.tool_force)
+                self.force_at = time.monotonic()
+
+    def _on_output(self, index, future):
+        try:
+            result = future.result()
+        except Exception:
+            return
+        if result.success:
+            with self._lock:
+                self.outputs[index] = int(result.value)
+                self.outputs_at = time.monotonic()
+
     def snapshot(self):
         now = time.monotonic()
         with self._lock:
@@ -128,6 +186,14 @@ class RobotMonitor:
                 "posx_sol": self.posx_sol,
                 "posx_age_s": None if self.posx_at is None else now - self.posx_at,
                 "posx_error": self.posx_error,
+                "force_service": FORCE_SERVICE,
+                "force_service_ready": self.force_ready,
+                "force": self.force,
+                "force_age_s": None if self.force_at is None else now - self.force_at,
+                "do_service": DO_SERVICE,
+                "do_service_ready": self.outputs_ready,
+                "gripper_outputs": [{"index": i, "raw": self.outputs.get(i)} for i in GRIPPER_OUTPUTS],
+                "gripper_outputs_age_s": None if self.outputs_at is None else now - self.outputs_at,
             }
 
 

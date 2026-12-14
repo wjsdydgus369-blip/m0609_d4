@@ -83,3 +83,39 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 
 .toast { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); padding: 10px 18px; border: 1px solid var(--green); border-radius: 8px; background: var(--panel); font-weight: 700; box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
 .toast.bad { border-color: var(--red); }
+
+/* 조그 (지금은 읽기 전용: 위치·관절·힘·그리퍼 출력·로봇팔 그림) */
+.view.jog { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.card-title small, .sub-title small { margin-left: 6px; color: var(--muted); font-size: 11px; font-weight: 500; }
+.sub-title { margin: 18px 0 8px; font-size: 13px; font-weight: 800; }
+.pose-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pose { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.pose span { color: var(--muted); font-weight: 800; }
+.pose b { font-size: 20px; text-align: right; font-variant-numeric: tabular-nums; }
+.pose small { grid-column: 2; text-align: right; color: var(--muted); font-size: 11px; }
+.note { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+.note.locked { margin-top: 18px; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 8px; }
+.stale b, .stale .pose b { color: var(--muted); }
+
+.arm-col { display: grid; gap: 10px; min-width: 0; }
+.arm-card { position: relative; padding: 0; overflow: hidden; }
+.arm-side { display: block; width: 100%; height: auto; aspect-ratio: 13 / 11; }
+.arm-top { position: absolute; top: 12px; right: 12px; width: 26%; height: auto; aspect-ratio: 1; }
+.arm-state { position: absolute; left: 12px; top: 10px; margin: 0; color: var(--muted); font-size: 12px; }
+.arm-side .grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.arm-side .floor { stroke: var(--muted); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.arm-side .label, .arm-top .label { fill: var(--muted); }
+.arm-side .base { fill: #4a5563; }
+.arm-side .link { stroke: #c9d1da; stroke-width: 26; stroke-linecap: round; }
+.arm-side .link.far { stroke: #8f9cab; }
+.arm-side .tool, .arm-top .tool { stroke: var(--amber); stroke-width: 3; vector-effect: non-scaling-stroke; }
+.arm-side .joint { fill: var(--blue); stroke: #0e1318; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.arm-side .tip, .arm-top .tip { fill: var(--amber); }
+.arm-top .reach { fill: rgba(14, 19, 24, .7); stroke: var(--line); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.arm-top .link { stroke: #c9d1da; stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.arm-top .center { fill: var(--blue); }
+.strip { display: grid; grid-template-columns: repeat(6, 1fr); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.strip div { padding: 8px 10px; }
+.strip div + div { border-left: 1px solid var(--line); }
+.strip span { display: block; color: var(--muted); font-size: 11px; }
+.strip b { font-size: 15px; font-variant-numeric: tabular-nums; }

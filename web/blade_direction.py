@@ -49,22 +49,35 @@ def find_urdf():
 
 
 def load_chain(path):
-    """joint_1~6의 (원점 회전, 회전축) 목록. 위치(xyz)는 방향 계산에 필요 없어서 버린다."""
+    """joint_1~6의 (원점 회전, 회전축, 원점 위치 m) 목록."""
     joints = {joint.get("name"): joint for joint in ET.parse(path).getroot().findall("joint")}
     chain = []
     for i in range(1, 7):
         joint = joints[f"joint_{i}"]
         rpy = [float(v) for v in joint.find("origin").get("rpy", "0 0 0").split()]
         axis = [float(v) for v in joint.find("axis").get("xyz").split()]
-        chain.append((_rpy(*rpy), axis))
+        xyz = [float(v) for v in joint.find("origin").get("xyz", "0 0 0").split()]
+        chain.append((_rpy(*rpy), axis, xyz))
     return chain
 
 
 def tool_rotation(chain, joints_deg):
     rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-    for (origin, axis), deg in zip(chain, joints_deg):
+    for (origin, axis, _), deg in zip(chain, joints_deg):
         rotation = _matmul(_matmul(rotation, origin), _axis_angle(axis, math.radians(deg)))
     return rotation
+
+
+def joint_points_mm(chain, joints_deg):
+    """베이스 기준 관절 1~6 원점 위치(mm) 6개. 마지막(관절 6)이 플랜지 쪽이다. 화면 로봇팔 그림용."""
+    rotation = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    position = [0.0, 0.0, 0.0]
+    points = []
+    for (origin, axis, xyz), deg in zip(chain, joints_deg):
+        position = [position[i] + sum(rotation[i][k] * xyz[k] for k in range(3)) for i in range(3)]
+        points.append([round(v * 1000, 1) for v in position])
+        rotation = _matmul(_matmul(rotation, origin), _axis_angle(axis, math.radians(deg)))
+    return points
 
 
 def top_view_yaw(chain, joints_deg):
@@ -95,3 +108,9 @@ class BladeDirection:
             return None
         yaw = top_view_yaw(self.chain, joints_deg)
         return None if yaw is None else -wrap180(yaw - self.home_yaw)
+
+    def arm_points(self, joints_deg):
+        """관절 원점 위치(mm, 베이스 기준) 6개. 계산할 수 없으면 None."""
+        if self.chain is None or len(joints_deg) != 6:
+            return None
+        return joint_points_mm(self.chain, joints_deg)
