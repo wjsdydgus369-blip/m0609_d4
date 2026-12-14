@@ -259,7 +259,7 @@ function field(list, name, value) {
   list.append(dt, dd);
 }
 
-// 작업 지시 당시 보드 크기와 선 위치 (시작점 = 왼쪽 위, 가로선은 위에서부터, 세로선은 왼쪽부터)
+// 작업 지시 당시 재료(타일) 크기와 선 위치 (시작점 = 지그 원점, 화면 왼쪽 위, 가로선은 위에서부터, 세로선은 왼쪽부터)
 function drawCuts(job) {
   const W = job.board_width_mm, H = job.board_height_mm;
   const font = Math.max(W, H) * 0.05;
@@ -268,7 +268,7 @@ function drawCuts(job) {
   svg.setAttribute("class", "mini-board");
   svg.setAttribute("viewBox", `${-pad} ${-pad} ${W + pad * 1.4} ${H + pad * 1.4}`);
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `보드 ${fmt(W)}×${fmt(H)}mm, 가로선 ${job.h_count}개, 세로선 ${job.v_count}개`);
+  svg.setAttribute("aria-label", `재료 ${fmt(W)}×${fmt(H)}mm, 가로선 ${job.h_count}개, 세로선 ${job.v_count}개`);
   svgEl(svg, "rect", { class: "board", x: 0, y: 0, width: W, height: H });
   for (let i = 1; i <= job.h_count; i++) svgEl(svg, "line", { class: "cut", x1: 0, x2: W, y1: i * job.h_spacing_mm, y2: i * job.h_spacing_mm });
   for (let i = 1; i <= job.v_count; i++) svgEl(svg, "line", { class: "cut", y1: 0, y2: H, x1: i * job.v_spacing_mm, x2: i * job.v_spacing_mm });
@@ -307,7 +307,7 @@ async function openDetail(jobId) {
   field(list, "기준", MODES[job.mode] || job.mode);
   field(list, "입력", describe(job));
   field(list, "실제 선", `가로선 ${job.h_count}개${job.h_count ? ` (간격 ${fmt(job.h_spacing_mm)} mm)` : ""} · 세로선 ${job.v_count}개${job.v_count ? ` (간격 ${fmt(job.v_spacing_mm)} mm)` : ""}`);
-  field(list, "보드 크기", `${fmt(job.board_width_mm)} × ${fmt(job.board_height_mm)} mm (작업 당시 값)`);
+  field(list, "재료 크기", `${fmt(job.board_width_mm)} × ${fmt(job.board_height_mm)} mm (작업 당시 값)`);
   const message = document.createElement("span");
   message.className = job.status === "failed" || job.status === "aborted" ? "why strong" : "";
   message.textContent = job.message || "기록 없음";

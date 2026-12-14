@@ -2,7 +2,7 @@
 
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
-const STAGES = ["ready", "horizontal", "vertical", "done"];
+const STAGES = ["ready", "cutting", "moving", "done"];
 const AXES = {
   h: { count: byId("h-count"), spacing: byId("h-spacing"), divisions: byId("h-div"), total: byId("h-total"), box: document.querySelector('[data-axis="h"]') },
   v: { count: byId("v-count"), spacing: byId("v-spacing"), divisions: byId("v-div"), total: byId("v-total"), box: document.querySelector('[data-axis="v"]') },
@@ -19,12 +19,12 @@ async function api(path, options = {}) {
 
 // showMessage(text, tone)는 static/popup.js (가운데 안내 팝업)
 
-// 보드 길이: 가로 컷(═)은 위→아래로 쌓이므로 보드 세로 길이, 세로 컷(║)은 보드 가로 길이 기준이다.
+// 타일 길이: 가로 컷(═)은 위→아래로 쌓이므로 타일 세로 길이, 세로 컷(║)은 타일 가로 길이 기준이다.
 function axisLength(axis) {
   return axis === "h" ? state.board.board_height_mm : state.board.board_width_mm;
 }
 
-// 등분 기준: N등분이면 보드 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
+// 등분 기준: N등분이면 타일 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
 function readEqualAxis(axis) {
   const raw = AXES[axis].divisions.value;
   const n = raw === "" ? NaN : Number(raw);
@@ -53,7 +53,7 @@ function readAxis(axis) {
       return result;
     }
   }
-  // 첫 선은 시작점(왼쪽 위)에서 간격 1개만큼 떨어진 곳, 마지막 선은 보드 끝까지 허용.
+  // 첫 선은 시작점(왼쪽 위)에서 간격 1개만큼 떨어진 곳, 마지막 선은 타일 끝까지 허용.
   for (let i = 1; i <= n; i++) result.lines.push(i * s);
   return result;
 }
@@ -64,11 +64,11 @@ function drawBoard(h, v) {
   if (!state.board) return;
   const W = state.board.board_width_mm;
   const H = state.board.board_height_mm;
-  // 보드가 화면을 최대한 채우도록 여백은 치수 글자가 들어갈 만큼만 둔다.
+  // 타일가 화면을 최대한 채우도록 여백은 치수 글자가 들어갈 만큼만 둔다.
   const fontSize = Math.max(W, H) * 0.028;
   const top = fontSize * 1.7, left = fontSize * 1.7, edge = fontSize * 0.5;
   svg.setAttribute("viewBox", `${-left} ${-top} ${W + left + edge} ${H + top + edge}`);
-  // 왼쪽 위 로그 페이지 버튼 자리를 비우도록 보드를 오른쪽으로 붙인다.
+  // 왼쪽 위 로그 페이지 버튼 자리를 비우도록 타일를 오른쪽으로 붙인다.
   svg.setAttribute("preserveAspectRatio", "xMaxYMid meet");
   const el = (name, attrs, text) => {
     const node = document.createElementNS(SVG, name);
@@ -85,7 +85,7 @@ function drawBoard(h, v) {
   el("text", { x: -labelGap, y: H / 2, "text-anchor": "middle", "font-size": fontSize,
     transform: `rotate(-90 ${-labelGap} ${H / 2})` }, `${fmt(H)} mm`);
   el("circle", { class: "origin", cx: 0, cy: 0, r: fontSize * 0.35 });
-  el("text", { class: "origin-label", x: fontSize * 0.6, y: -labelGap, "font-size": fontSize }, "시작점");
+  el("text", { class: "origin-label", x: fontSize * 0.6, y: -labelGap, "font-size": fontSize }, "지그 원점");
 }
 
 function render() {
@@ -156,7 +156,7 @@ function renderRobotButton(serverOk) {
 }
 
 async function toggleRobot() {
-  const working = state.stage === "horizontal" || state.stage === "vertical";
+  const working = state.stage === "cutting" || state.stage === "moving";
   if (state.robotConnected && working
     && !confirm("작업 중이에요. 연결을 해제하면 작업을 중단하고 실패로 기록해요.\n정말 해제할까요?")) return;
   state.robotBusy = true;
@@ -181,7 +181,7 @@ async function loadConfig() {
   try {
     state.board = await api("/api/hmi/config");
   } catch {
-    byId("cut-summary").textContent = "보드 크기를 불러오지 못했어요. 다시 시도하는 중…";
+    byId("cut-summary").textContent = "타일 크기를 불러오지 못했어요. 다시 시도하는 중…";
     setTimeout(loadConfig, 3000);
   }
   render();

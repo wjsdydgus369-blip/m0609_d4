@@ -13,9 +13,10 @@ from werkzeug.exceptions import HTTPException
 
 JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
 
-# 작업 공간(보드) 크기. 임시 값이며 확정되면 바꾼다. 시작점은 왼쪽 위 모서리다.
-BOARD_WIDTH_MM = 300.0
-BOARD_HEIGHT_MM = 200.0
+# 작업 공간 = 15cm 정사각형 바닥 타일 (2026-12-14 시나리오 변경). 시작점은 지그 원점(화면 왼쪽 위 모서리)이다.
+# 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
+BOARD_WIDTH_MM = 150.0
+BOARD_HEIGHT_MM = 150.0
 ROBOT_NOT_CONNECTED = "로봇이 아직 연결되지 않아 작업을 보내지 못했어요. 입력값은 기록했어요."
 DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
 KST = ZoneInfo("Asia/Seoul")
@@ -47,9 +48,9 @@ def count_value(value, field):
 def validate_job(data):
     """작업 지시를 검사해 (모드, 방향별 선 개수·간격)으로 바꾼다.
 
-    간격 기준: 횟수 × 간격이 작업 공간을 넘으면 거부한다. 마지막 선이 보드 끝에 딱 맞는 것까지 허용한다.
-    등분 기준: N등분이면 보드 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
-    가로 컷(═)은 보드 세로 길이, 세로 컷(║)은 보드 가로 길이 기준이다.
+    간격 기준: 횟수 × 간격이 작업 공간을 넘으면 거부한다. 마지막 선이 타일 끝에 딱 맞는 것까지 허용한다.
+    등분 기준: N등분이면 타일 안쪽에 선 N-1개를 길이/N 간격으로 긋는다(끝선 없음). N은 1 이상, 1이면 안 자른다.
+    가로 컷(═)은 타일 세로 길이, 세로 컷(║)은 타일 가로 길이 기준이다.
     """
     if not isinstance(data, dict) or data.get("mode") not in ("spacing", "equal"):
         abort(400, description="mode는 spacing 또는 equal이어야 해요.")

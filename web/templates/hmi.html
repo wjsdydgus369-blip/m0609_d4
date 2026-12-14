@@ -15,9 +15,9 @@
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
       <button id="robot-toggle" class="robot-btn" type="button" disabled>로봇 연결</button>
       <div class="board-wrap">
-        <svg id="board" role="img" aria-label="보드 절단선 미리보기"></svg>
+        <svg id="board" role="img" aria-label="타일 절단선 미리보기"></svg>
       </div>
-      <p id="cut-summary" class="cut-summary">보드 크기 확인 중</p>
+      <p id="cut-summary" class="cut-summary">타일 크기 확인 중</p>
     </section>
 
     <aside class="controls" aria-label="작업 입력">
@@ -82,8 +82,8 @@
     <footer class="bottom">
       <ol class="stages" aria-label="진행 과정">
         <li data-stage="ready">준비</li>
-        <li data-stage="horizontal">가로</li>
-        <li data-stage="vertical">세로</li>
+        <li data-stage="cutting">재단</li>
+        <li data-stage="moving">옮기기</li>
         <li data-stage="done">완료</li>
         <li data-stage="aborted" class="abort">중단</li>
       </ol>
