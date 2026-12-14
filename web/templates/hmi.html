@@ -10,7 +10,7 @@
   <script src="{{ url_for('static', filename='hmi.js') }}" defer></script>
 </head>
 <body>
-  <div class="hmi">
+  <div class="hmi" data-mode="coord">
     <section class="preview" aria-label="절단 미리보기">
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
       <a class="nav-btn robot-nav" href="{{ url_for('robot_pose_page') }}">로봇 상태</a>
@@ -24,17 +24,19 @@
     <aside class="controls" aria-label="작업 입력">
       <div class="mode" role="group" aria-label="입력 방식">
         <button type="button" class="mode-btn" data-mode="coord" aria-pressed="true">좌표 입력</button>
-        <button type="button" class="mode-btn" data-mode="touch" aria-pressed="false" disabled title="터치 입력은 준비 중이에요">터치 입력</button>
+        <button type="button" class="mode-btn" data-mode="touch" aria-pressed="false">터치 입력</button>
       </div>
 
       <fieldset class="point" data-point="1" aria-label="첫 번째 점">
         <span class="point-name"><span class="point-dot">1</span>점 1</span>
+        <button type="button" class="point-pick" data-point="1" aria-pressed="false"><span class="point-dot">1</span><span class="point-pick-name">점 1</span><span id="p1-value" class="point-value"></span></button>
         <label class="coord"><span class="axis-name">X</span><input id="p1x" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="첫 번째 점 X (mm)"><span class="unit">mm</span></label>
         <label class="coord"><span class="axis-name">Y</span><input id="p1y" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="첫 번째 점 Y (mm)"><span class="unit">mm</span></label>
       </fieldset>
 
       <fieldset class="point" data-point="2" aria-label="두 번째 점">
         <span class="point-name"><span class="point-dot">2</span>점 2</span>
+        <button type="button" class="point-pick" data-point="2" aria-pressed="false"><span class="point-dot">2</span><span class="point-pick-name">점 2</span><span id="p2-value" class="point-value"></span></button>
         <label class="coord"><span class="axis-name">X</span><input id="p2x" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="두 번째 점 X (mm)"><span class="unit">mm</span></label>
         <label class="coord"><span class="axis-name">Y</span><input id="p2y" type="number" inputmode="decimal" min="0" max="150" step="any" aria-label="두 번째 점 Y (mm)"><span class="unit">mm</span></label>
       </fieldset>

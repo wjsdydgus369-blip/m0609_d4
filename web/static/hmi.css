@@ -123,6 +123,18 @@ button:disabled { cursor: not-allowed; }
 .point { margin: 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; display: grid; grid-template-columns: 62px 1fr 1fr; align-items: center; gap: 6px; min-width: 0; }
 .point-name { font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .point-dot { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--blue); color: #04111f; font-size: 12px; font-weight: 800; }
+/* 터치 입력: 점 줄 전체가 버튼. 누르면 밝아지고, 그 상태에서 타일을 누르면 그 점이 찍힌다. */
+.point-pick { display: none; grid-column: 1 / -1; grid-template-columns: auto auto 1fr; align-items: center; gap: 8px; height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); font-size: 15px; font-weight: 800; text-align: left; }
+.point-value { justify-self: end; color: var(--muted); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.point-pick[aria-pressed="true"] { background: #1c3a5e; border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue), 0 0 14px rgba(59, 130, 246, .45); }
+.point-pick[aria-pressed="true"] .point-value { color: var(--text); }
+.hmi[data-mode="touch"] .point-name, .hmi[data-mode="touch"] .coord { display: none; }
+.hmi[data-mode="touch"] .point-pick { display: grid; }
+.point-pick.nudge { animation: point-nudge .5s ease-in-out 2; }
+@keyframes point-nudge { 50% { border-color: var(--amber); box-shadow: 0 0 0 2px var(--amber); } }
+.hmi[data-mode="touch"] #board { cursor: crosshair; touch-action: none; }
+#board .point.picking { fill: #fff; stroke: var(--blue); stroke-width: 3; }
+#board .point.picking + .point-label { fill: var(--blue); }
 .coord { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px; height: 40px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); min-width: 0; }
 .coord.invalid { border-color: var(--amber); }
 .axis-name { color: var(--muted); font-weight: 800; font-size: 14px; }

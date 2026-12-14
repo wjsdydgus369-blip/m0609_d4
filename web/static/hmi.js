@@ -3,11 +3,11 @@
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
-const state = { board: null, robotConnected: false, robotBusy: false, stage: "ready", queue: [] };
+const state = { board: null, robotConnected: false, robotBusy: false, stage: "ready", queue: [], mode: "coord", picking: null };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
 const POINT_INPUTS = [["p1x", "p1y"], ["p2x", "p2y"]];
-const GRID_MM = 10;          // 미리보기 격자 간격
+const GRID_MM = 10;          // 미리보기 격자 간격 = 터치 입력이 붙는 간격 (사용자 결정)
 const TICK_MM = 50;          // 눈금 숫자 간격
 // 대기열 작업 상태: 작업자가 누르는 칸이 아니라 로봇 진행에 따라 바뀌는 표시다. 로봇 연동 전에는 모두 waiting.
 const STATUS_TEXT = { waiting: "대기", running: "작업 중", done: "완료" };
@@ -64,7 +64,8 @@ function drawBoard(pending) {
   if (pending.line) el("line", { class: "pending", ...pending.line });
   pending.points.forEach((point, i) => {
     if (!point) return;
-    el("circle", { class: "point", cx: point.x, cy: point.y, r: fontSize * 0.6 });
+    const picking = state.mode === "touch" && state.picking === i + 1;
+    el("circle", { class: picking ? "point picking" : "point", cx: point.x, cy: point.y, r: fontSize * 0.6 });
     el("text", { class: "point-label", x: point.x, y: point.y + fontSize * 0.33, "text-anchor": "middle", "font-size": fontSize * 0.9 }, String(i + 1));
   });
 }
@@ -154,7 +155,15 @@ function render() {
     : pending.line ? `길이 ${fmt(lineLength(pending.line))} mm` : "";
   byId("add").disabled = !pending.line || queueLocked();
   byId("start").disabled = state.queue.length === 0 || queueLocked();
+  pending.points.forEach((point, i) => {
+    byId(`p${i + 1}-value`).textContent = point ? `(${fmt(point.x)}, ${fmt(point.y)}) mm` : "누르고 타일 찍기";
+  });
+  for (const button of document.querySelectorAll(".point-pick")) {
+    button.setAttribute("aria-pressed", String(state.picking === Number(button.dataset.point)));
+  }
   byId("cut-summary").textContent = !state.board ? ""
+    : state.mode === "touch" && !state.picking ? "점 1이나 점 2 버튼을 누른 뒤 타일을 누르세요. 10 mm 격자점에 찍혀요."
+    : state.mode === "touch" ? `타일을 누르면 점 ${state.picking}이 찍혀요 (10 mm 격자점).`
     : state.queue.length ? `대기열 ${state.queue.length}개: 작업마다 재단 → 옮기기를 반복하고, 다 끝나면 완료해요.`
     : "좌표 (X, Y)는 지그 원점(왼쪽 위)에서 mm 단위예요.";
   saveState();
@@ -166,8 +175,57 @@ function addJob() {
   if (!line || queueLocked()) return;
   state.queue.push({ ...line, status: "waiting" });
   for (const id of POINT_INPUTS.flat()) byId(id).value = "";
+  state.picking = null;
   render();
-  byId("p1x").focus({ preventScroll: true });
+  if (state.mode === "coord") byId("p1x").focus({ preventScroll: true });
+}
+
+// 입력 방식: 좌표 입력(숫자) / 터치 입력(점 버튼 → 타일 누르기). 두 방식은 같은 점 값을 쓴다.
+function setMode(mode) {
+  state.mode = mode;
+  state.picking = null;
+  document.querySelector(".hmi").dataset.mode = mode;
+  for (const button of document.querySelectorAll(".mode-btn")) {
+    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  }
+  render();
+}
+
+// 점 버튼: 누르면 그 점을 찍을 준비(밝아짐), 다시 누르면 해제.
+function togglePicking(point) {
+  state.picking = state.picking === point ? null : point;
+  render();
+}
+
+// 점을 고르지 않고 타일을 눌렀을 때: 가운데 팝업은 타일을 10초 가리므로 쓰지 않고,
+// 타일 아래 안내를 주황색으로 바꾸고 점 버튼을 깜빡인다.
+function nudgePointButtons() {
+  const summary = byId("cut-summary");
+  summary.classList.add("warn");
+  setTimeout(() => summary.classList.remove("warn"), 1500);
+  for (const button of document.querySelectorAll(".point-pick")) {
+    button.classList.remove("nudge");
+    void button.offsetWidth;
+    button.classList.add("nudge");
+  }
+}
+
+// 타일을 누른 화면 위치 → 타일 mm 좌표 → 가장 가까운 10 mm 격자점.
+function boardTap(event) {
+  if (state.mode !== "touch" || !state.board) return;
+  if (!state.picking) { nudgePointButtons(); return; }
+  const svg = byId("board");
+  const matrix = svg.getScreenCTM();
+  if (!matrix) return;
+  const at = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+  const W = state.board.board_width_mm, H = state.board.board_height_mm;
+  const margin = GRID_MM / 2;   // 타일 가장자리 바로 바깥을 눌러도 모서리 격자점으로 받아 준다
+  if (at.x < -margin || at.y < -margin || at.x > W + margin || at.y > H + margin) return;
+  const snap = (v, max) => Math.min(max, Math.max(0, Math.round(v / GRID_MM) * GRID_MM));
+  const [xId, yId] = POINT_INPUTS[state.picking - 1];
+  byId(xId).value = String(snap(at.x, W));
+  byId(yId).value = String(snap(at.y, H));
+  render();
 }
 
 function removeJob(index) {
@@ -180,7 +238,7 @@ function removeJob(index) {
 const SAVE_KEY = "hmi-queue";
 function saveState() {
   const points = Object.fromEntries(POINT_INPUTS.flat().map((id) => [id, byId(id).value]));
-  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ points, queue: state.queue }));
+  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue }));
 }
 function restoreState() {
   sessionStorage.removeItem("hmi-inputs");   // 예전 간격·등분 입력값
@@ -192,6 +250,11 @@ function restoreState() {
     }
     const valid = (job) => job && ["x1", "y1", "x2", "y2"].every((k) => Number.isFinite(job[k])) && job.status in STATUS_TEXT;
     state.queue = Array.isArray(saved.queue) ? saved.queue.filter(valid) : [];
+    if (saved.mode === "touch" || saved.mode === "coord") {
+      state.mode = saved.mode;
+      document.querySelector(".hmi").dataset.mode = saved.mode;
+      for (const button of document.querySelectorAll(".mode-btn")) button.setAttribute("aria-pressed", String(button.dataset.mode === saved.mode));
+    }
   } catch {
     sessionStorage.removeItem(SAVE_KEY);
   }
@@ -288,6 +351,13 @@ for (const id of POINT_INPUTS.flat()) {
   byId(id).addEventListener("keydown", (event) => { if (event.key === "Enter" && !byId("add").disabled) addJob(); });
 }
 byId("add").addEventListener("click", addJob);
+for (const button of document.querySelectorAll(".mode-btn")) {
+  button.addEventListener("click", () => { if (state.mode !== button.dataset.mode) setMode(button.dataset.mode); });
+}
+for (const button of document.querySelectorAll(".point-pick")) {
+  button.addEventListener("click", () => togglePicking(Number(button.dataset.point)));
+}
+byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
 byId("robot-toggle").addEventListener("click", toggleRobot);
 byId("estop").addEventListener("click", emergencyStop);
