@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DB 설계 초안 — 두 점 선 · 대기열 · 로봇 실행 기록</title>
+<!-- 이 파일은 "DB 설계.md"에서 만든다. 내용은 .md를 고친 뒤 다시 만든다. -->
+<style>
+  :root { --text: #1d2329; --muted: #5d6874; --line: #d7dde3; --bg: #ffffff; --soft: #f4f6f8; --accent: #2563c9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Noto Sans KR", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  .meta { color: var(--muted); }
+  code { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); font-weight: 700; }
+  nav.toc { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; margin: 16px 0; }
+  nav.toc ul { margin: 4px 0; padding-left: 0; list-style: none; columns: 2; }
+  .nw { white-space: nowrap; }
+  a { color: var(--accent); }
+  li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>DB 설계 초안 — 두 점 선 · 대기열 · 로봇 실행 기록</h1>
+<p class="meta">2026-12-14 · 웹·DB 담당 → 로봇팔 담당. <b>초안이고 실제 DB에는 아직 적용하지 않았다.</b> 확인을 받은 뒤 적용한다.</p>
+<p>근거: 로봇팔 담당 문서 「로봇팔 쪽에서 DB에 남기려는 값」(2026-12-14, <code>dev/web</code> 8bf8989 기준)과 지금 <code>web/schema.sql</code>, <code>web/README.md</code>, <code>web/docs/통신 명세서.html</code>.</p>
+<nav class="toc"><b>목차</b><ul><li><a href="#s1">1. 목적과 원칙</a></li><li><a href="#s2">2. 언제 받나</a></li><li><a href="#s3">3. 테이블</a></li><li><a href="#s4">4. 받는 주소 (로봇 스크립트 → 웹 서버, HTTP)</a></li><li><a href="#s5">5. 로봇팔 문서와 다르게 한 부분</a></li><li><a href="#s6">6. 로봇 쪽에 물어볼 것</a></li><li><a href="#s7">7. 적용 순서 (확인을 받은 뒤)</a></li></ul></nav>
+<h2 id="s1">1. 목적과 원칙</h2>
+<p>DB는 아래 세 질문에 답할 수 있어야 한다 (로봇팔 문서 1절).</p>
+<ol>
+<li><b>왜 멈췄나</b> — 정상 절차(접촉을 찾아 멈춤)인지, 한계 초과(칼 걸림·판에 박힘)인지, 사람이 멈췄는지.</li>
+<li><b>같은 조건이면 같은 결과가 나오나</b> — 선마다 조건, 로봇이 실제로 겪은 것, 사람이 잰 결과를 나란히.</li>
+<li><b>그때 로봇은 무엇을 기준으로 움직였나</b> — 그 당시 보정값.</li>
+</ol>
+<p>지키는 것 (로봇팔 문서 2절 그대로):</p>
+<ul>
+<li><b>있는 값만 넣는다.</b> 아직 안 나오는 값은 NULL. 예시·시험용 가짜 행은 실제 DB에 넣지 않는다(시험은 임시 DB).</li>
+<li><b>받은 값을 바꾸지 않는다.</b> 부호, 절댓값, 좌표계를 바꿔 저장하지 않는다. 받은 숫자 그대로 넣는다.</li>
+<li><b>로봇 <code>ok</code>(끝까지 동작함) ≠ 잘렸다.</b> 잘렸는지는 사람이 잰 결과(<code>cut_measurements</code>)만 안다.</li>
+<li><b>여기 없는 값은 만들지 않고 묻는다.</b></li>
+</ul>
+<p>공통 약속: 길이 mm, 각도 도, 힘 N, 모멘트 N·m, 속도 mm/s, 상대 시간 초. 벽시계 시각은 UTC 문자열 <code>2026-12-14T09:17:05.123Z</code>(기존 <code>created_at</code>과 같음). 좌표는 열 이름으로 구분한다: 화면 좌표 <code>x1_mm</code>…, 지그 좌표 <code>jig_x1_mm</code>…, 베이스 좌표는 위치·힘 열 전부.</p>
+<h2 id="s2">2. 언제 받나</h2>
+<h3>① 사람이 누를 때 (웹이 만든다)</h3>
+<table><thead><tr><th class="nw">시점</th><th>저장하는 값</th><th class="nw">테이블</th></tr></thead><tbody>
+<tr><td>HMI "작업 시작"</td><td>묶음 1줄(타일 크기, 시각) + 선마다 화면 좌표·지그 좌표·순서</td><td><code>cut_batches</code>, <code>cut_lines</code></td></tr>
+<tr><td>측정 입력 저장</td><td>잘린 정도, 깊이, 메모</td><td><code>cut_measurements</code></td></tr>
+<tr><td>비상정지·중단 누름</td><td>누른 시각, 그때 진행 중이던 묶음·선</td><td><code>events</code></td></tr>
+</tbody></table>
+<h3>② 실행 하나가 끝날 때 한꺼번에 (로봇 스크립트가 보낸다)</h3>
+<table><thead><tr><th class="nw">시점</th><th>저장하는 값</th><th class="nw">테이블</th></tr></thead><tbody>
+<tr><td>선 하나 실행 끝 (성공·중단 모두)</td><td>조건, 칼날 회전 값, 결과, 접촉 높이·힘, 시각</td><td><code>cut_runs</code></td></tr>
+<tr><td>같은 요청 안에</td><td>그 실행 동안의 샘플 전부 → 서버가 20 Hz로 골라서 저장 (3-4)</td><td><code>run_samples</code></td></tr>
+<tr><td>같은 요청 안에</td><td>그 실행에서 생긴 정지·중단·좌표계 등록·칼 집기</td><td><code>events</code></td></tr>
+<tr><td>같은 요청 안에</td><td>그 실행이 쓴 보정값 한 벌 → 직전과 같으면 그 줄을 다시 씀</td><td><code>calibrations</code></td></tr>
+<tr><td>옮기기 한 번 끝</td><td>집기·놓기 위치, 접촉 높이·거리·힘, 기다린 시간, 결과</td><td><code>transfers</code></td></tr>
+</tbody></table>
+<p>로봇팔 문서 6-1대로 <b>"실행이 끝난 뒤 한꺼번에"</b>를 기본으로 한다.</p>
+<h3>③ 생길 때 바로 (웹이 ROS에서 직접 받는다)</h3>
+<table><thead><tr><th class="nw">시점</th><th>저장하는 값</th><th class="nw">받는 곳</th></tr></thead><tbody>
+<tr><td class="nw">로봇 알람</td><td>등급, 그룹, 코드, 메시지 1~3</td><td><code>/dsr01/error</code> 토픽</td></tr>
+<tr><td>로봇 연결 끊김</td><td class="nw">시각</td><td><code>/dsr01/robot_disconnection</code> 토픽</td></tr>
+<tr><td>로봇 신호 끊김 / 다시 들어옴</td><td>시각 (관절 값이 1초 넘게 안 오면 끊김)</td><td><code>/dsr01/joint_states</code> 수신 상태</td></tr>
+</tbody></table>
+<h3>④ 정해진 간격으로 따로 기록 — 하지 않는다</h3>
+<p>웹이 ROS로 읽는 위치·힘은 초당 5번이라 ②의 샘플(초당 약 100번)보다 거칠다. ②가 들어오면 필요 없어서 넣지 않는다(사용자 결정).</p>
+<h2 id="s3">3. 테이블</h2>
+<p>"상태" 칸은 로봇팔 문서 기준: <b>있음</b> = 지금 실제로 나오는 값, <b>자리만</b> = 아직 안 나옴(열만 두고 NULL), <b>웹</b> = 웹이 만드는 값. "비움"이 <b>가능</b>이면 NULL을 허용한다.</p>
+<h3>3-1. <code>cut_batches</code> — "작업 시작" 한 번 (새로 추가)</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td><code>batch_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td class="nw">묶음 번호</td><td class="nw">웹</td></tr>
+<tr><td><code>created_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td>"작업 시작"을 누른 시각 (UTC)</td><td class="nw">웹</td></tr>
+<tr><td><code>board_width_mm</code>, <code>board_height_mm</code></td><td class="nw">REAL</td><td class="nw">불가</td><td>지시 당시 타일 크기 (지금 150 × 150)</td><td class="nw">웹</td></tr>
+<tr><td><code>status</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>queued</code>, <code>running</code>, <code>completed</code>, <code>failed</code>, <code>aborted</code></td><td class="nw">웹</td></tr>
+<tr><td><code>message</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>사람이 읽는 설명</td><td class="nw">웹</td></tr>
+</tbody></table>
+<h3>3-2. <code>cut_lines</code> — 대기열의 선 하나 (지금 <code>cut_jobs</code>를 대신함)</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td><code>line_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td>선 번호. 로봇 스크립트가 결과를 보낼 때 이 번호를 같이 보낸다</td><td class="nw">웹</td></tr>
+<tr><td><code>batch_id</code></td><td>INTEGER → <code>cut_batches</code></td><td class="nw">불가</td><td class="nw">어느 묶음</td><td class="nw">웹</td></tr>
+<tr><td class="nw"><code>seq</code></td><td>INTEGER</td><td class="nw">불가</td><td>묶음 안 순서, 1부터. (<code>batch_id</code>, <code>seq</code>) 중복 불가</td><td class="nw">웹</td></tr>
+<tr><td><code>x1_mm</code>, <code>y1_mm</code>, <code>x2_mm</code>, <code>y2_mm</code></td><td class="nw">REAL</td><td class="nw">불가</td><td>화면 좌표 점 1 → 점 2 (긋는 방향), 0~150</td><td class="nw">웹</td></tr>
+<tr><td><code>jig_x1_mm</code>, <code>jig_y1_mm</code>, <code>jig_x2_mm</code>, <code>jig_y2_mm</code></td><td class="nw">REAL</td><td class="nw">불가</td><td>로봇 스크립트에 넘긴 지그 좌표 그대로. 지금 규칙 (x, −y)</td><td class="nw">웹</td></tr>
+<tr><td><code>status</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>waiting</code>, <code>running</code>, <code>completed</code>, <code>failed</code>, <code>aborted</code> (HMI 대기열 상태 칸과 같은 뜻)</td><td class="nw">웹</td></tr>
+<tr><td><code>message</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td class="nw"></td><td class="nw">웹</td></tr>
+<tr><td><code>created_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td class="nw"></td><td class="nw">웹</td></tr>
+</tbody></table>
+<h3>3-3. <code>cut_runs</code> — 선 하나를 로봇이 한 번 실행한 것</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td><code>run_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td class="nw"></td><td class="nw">웹</td></tr>
+<tr><td><code>line_id</code></td><td>INTEGER → <code>cut_lines</code></td><td class="nw">불가</td><td class="nw">어느 선</td><td class="nw">있음</td></tr>
+<tr><td><code>pass_no</code></td><td>INTEGER</td><td class="nw">불가</td><td>몇 번째 패스, 1부터</td><td class="nw">있음</td></tr>
+<tr><td><code>mode</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>air_follow</code>, <code>cut_height</code>, <code>cut_force</code></td><td class="nw">있음</td></tr>
+<tr><td><code>follow_height_mm</code></td><td class="nw">REAL</td><td class="nw">가능</td><td><code>air_follow</code>일 때 지그 윗면 위 높이</td><td class="nw">있음</td></tr>
+<tr><td><code>target_force_n</code></td><td class="nw">REAL</td><td class="nw">가능</td><td><code>cut_force</code>일 때만</td><td class="nw">있음</td></tr>
+<tr><td><code>speed_mm_s</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>선을 따라가는 명령 속도</td><td class="nw">있음</td></tr>
+<tr><td><code>op_speed_pct</code>, <code>move_speed_pct</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>로봇 속도 비율 (작업 구간, 일반 이동)</td><td class="nw">있음</td></tr>
+<tr><td><code>contact_force_n</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>하강 중 접촉으로 보는 힘</td><td class="nw">있음</td></tr>
+<tr><td><code>side_limit_n</code>, <code>z_limit_n</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>끄는 중 중단 한계</td><td class="nw">있음</td></tr>
+<tr><td><code>max_descent_mm</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>접촉을 찾는 최대 하강 거리</td><td class="nw">있음</td></tr>
+<tr><td><code>tool_name</code>, <code>tcp_name</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>로봇에 선택된 공구·TCP</td><td class="nw">있음</td></tr>
+<tr><td><code>calibration_id</code></td><td>INTEGER → <code>calibrations</code></td><td class="nw">가능</td><td>이 실행이 쓴 보정값</td><td class="nw">있음</td></tr>
+<tr><td><code>blade_target_deg</code>, <code>blade_before_deg</code>, <code>blade_after_deg</code>, <code>blade_rot_deg</code>, <code>blade_err_deg</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>칼날 회전 (화면 ↓ = 0°, 시계 +, <code>blade_direction.py</code> 약속)</td><td class="nw">있음*</td></tr>
+<tr><td><code>c_before</code>, <code>c_after</code>, <code>j6_before</code>, <code>j6_after</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>회전 전·후 자세 c, 6축 각도</td><td class="nw">있음*</td></tr>
+<tr><td><code>result</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>스크립트 문자열 그대로 (<code>ok</code>, <code>no_contact</code>, <code>side_force_limit</code>, …)</td><td class="nw">있음</td></tr>
+<tr><td><code>status</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>ok</code> → <code>completed</code>, 중단 이유 → <code>failed</code>, 사람·비상정지 → <code>aborted</code></td><td class="nw">웹</td></tr>
+<tr><td><code>message</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>사람이 읽는 문장 (<code>air_follow</code> 중단 이유는 지금 여기에 한글 문장 그대로)</td><td class="nw">있음</td></tr>
+<tr><td><code>contact_z_mm</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>접촉 순간 베이스 높이</td><td class="nw">있음</td></tr>
+<tr><td><code>contact_fx</code> … <code>contact_mz</code></td><td>REAL × 6</td><td class="nw">가능</td><td>접촉 순간 힘 6개</td><td class="nw">있음</td></tr>
+<tr><td><code>started_at</code>, <code>ended_at</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>실행 시작·끝 (UTC). <code>run_samples.t_s</code> 0 = <code>started_at</code></td><td class="nw">자리만</td></tr>
+<tr><td><code>received_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td>서버가 이 기록을 받은 시각</td><td class="nw">웹</td></tr>
+</tbody></table>
+<p>* <code>air_follow</code> 스크립트 값, 로봇에서 아직 실행 전.</p>
+<h3>3-4. <code>run_samples</code> — 실행 중 한 순간의 위치와 힘</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td><code>run_id</code></td><td>INTEGER → <code>cut_runs</code></td><td class="nw">불가</td><td class="nw">어느 실행</td><td class="nw">있음</td></tr>
+<tr><td class="nw"><code>t_s</code></td><td class="nw">REAL</td><td class="nw">불가</td><td>실행 시작부터 흐른 초</td><td class="nw">있음</td></tr>
+<tr><td><code>phase</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>air</code>, <code>approach</code>, <code>press</code>, <code>cut</code>, <code>abort</code></td><td class="nw">있음</td></tr>
+<tr><td><code>x</code>, <code>y</code>, <code>z</code>, <code>a</code>, <code>b</code>, <code>c</code></td><td class="nw">REAL</td><td class="nw">불가</td><td>칼끝 위치·자세 (베이스, a·b·c는 ZYZ 오일러각)</td><td class="nw">있음</td></tr>
+<tr><td><code>fx</code>, <code>fy</code>, <code>fz</code>, <code>mx</code>, <code>my</code>, <code>mz</code></td><td class="nw">REAL</td><td class="nw">불가</td><td>외력 (베이스, 받은 부호 그대로)</td><td class="nw">있음</td></tr>
+<tr><td><code>event</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td><code>contact</code>, <code>cut_end</code>, 중단 이유 등</td><td class="nw">있음</td></tr>
+</tbody></table>
+<p><b>서버가 고르는 규칙 (사용자 결정: 20 Hz)</b> — 스크립트는 CSV 내용을 그대로 보내고, 서버가 아래 줄만 남긴다. 평균은 내지 않는다(실제 줄을 고른다).</p>
+<ol>
+<li><code>event</code>가 있는 줄은 전부.</li>
+<li><code>phase</code>가 바뀐 첫 줄 (<code>air</code>, <code>abort</code>처럼 1줄짜리 단계 포함).</li>
+<li><code>t_s</code>를 0.05초 구간으로 나눠, 구간마다 힘 크기 √(fx² + fy² + fz²)가 가장 큰 줄 하나 → 칼이 걸린 순간의 힘 봉우리가 사라지지 않는다.</li>
+</ol>
+<p>용량: 선 하나 약 60초 기준 1,200줄 ≈ 0.18 MB, 선 1,000개 ≈ 180 MB (받은 그대로 100 Hz면 약 900 MB).</p>
+<h3>3-5. <code>transfers</code> — 흡착판으로 자재를 한 번 옮긴 것</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td><code>transfer_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td class="nw"></td><td class="nw">웹</td></tr>
+<tr><td><code>batch_id</code></td><td>INTEGER → <code>cut_batches</code></td><td class="nw">가능</td><td>어느 묶음 뒤 (선인지 묶음인지 미정 → 6절)</td><td class="nw">자리만</td></tr>
+<tr><td><code>pick_pose</code></td><td>TEXT (JSON 6개)</td><td class="nw">가능</td><td>집는 위치 <code>[x, y, z, a, b, c]</code> 베이스</td><td class="nw">자리만</td></tr>
+<tr><td><code>place_pose</code></td><td>TEXT (JSON 6개)</td><td class="nw">가능</td><td class="nw">놓는 위치</td><td class="nw">있음</td></tr>
+<tr><td><code>contact_force_n</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>접촉으로 보는 힘</td><td class="nw">있음</td></tr>
+<tr><td><code>pick_contact_z_mm</code>, <code>pick_descent_mm</code>, <code>pick_fx</code>, <code>pick_fy</code>, <code>pick_fz</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>집기: 접촉 높이, 내려간 거리, 접촉 순간 힘</td><td class="nw">있음</td></tr>
+<tr><td><code>place_contact_z_mm</code>, <code>place_descent_mm</code>, <code>place_fx</code>, <code>place_fy</code>, <code>place_fz</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>놓기: 같은 값</td><td class="nw">있음</td></tr>
+<tr><td><code>wait_s</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>놓는 자리에서 기다린 시간</td><td class="nw">있음</td></tr>
+<tr><td><code>result</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td><code>ok</code> 또는 중단 이유 그대로</td><td class="nw">있음</td></tr>
+<tr><td><code>message</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td class="nw"></td><td class="nw">있음</td></tr>
+<tr><td><code>started_at</code>, <code>ended_at</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td class="nw"></td><td class="nw">자리만</td></tr>
+<tr><td><code>received_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td class="nw"></td><td class="nw">웹</td></tr>
+</tbody></table>
+<h3>3-6. <code>events</code> — 일어난 일 하나</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td><code>event_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td class="nw"></td><td class="nw">웹</td></tr>
+<tr><td><code>occurred_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td>일어난 시각 (UTC). 스크립트가 시각을 안 주면 서버가 받은 시각</td><td class="nw">있음/웹</td></tr>
+<tr><td><code>source</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>web</code>, <code>robot_script</code>, <code>ros</code></td><td class="nw">웹</td></tr>
+<tr><td><code>kind</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td class="nw">아래 목록</td><td class="nw">있음/웹</td></tr>
+<tr><td><code>reason</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>정지 이유: <code>contact</code>(정상 절차), <code>side_force_limit</code>, <code>z_force_limit</code>, <code>operator</code> 등</td><td class="nw">있음</td></tr>
+<tr><td><code>success</code></td><td>INTEGER</td><td class="nw">가능</td><td>서비스 응답 성공 1 / 실패 0 (정지 명령, 좌표계 등록, 칼 집기)</td><td class="nw">있음</td></tr>
+<tr><td><code>batch_id</code>, <code>line_id</code>, <code>run_id</code>, <code>transfer_id</code></td><td>INTEGER</td><td class="nw">가능</td><td>어느 작업 중이었는지</td><td class="nw">있음/웹</td></tr>
+<tr><td><code>detail</code></td><td>TEXT (JSON)</td><td class="nw">가능</td><td>종류별 추가 값 (알람 등급·코드·메시지, 중단 순간 위치·힘, 좌표계 등록 검사 결과, 사용자 좌표계 번호)</td><td class="nw">있음</td></tr>
+</tbody></table>
+<p><code>kind</code>: <code>stop_command</code>, <code>script_abort</code>, <code>coord_register</code>, <code>knife_grip</code> (로봇 스크립트) · <code>robot_alarm</code>, <code>robot_disconnected</code>, <code>signal_lost</code>, <code>signal_back</code> (ROS) · <code>estop_pressed</code>, <code>operator_abort</code> (웹).</p>
+<ul>
+<li><b>접촉에 의한 정지(<code>reason = contact</code>)는 오류가 아니다.</b> 분석 화면은 <code>reason</code>으로 정상 절차와 이상 정지를 나눠 센다.</li>
+<li>사용자 좌표계 번호(101, 102, …)는 <code>detail</code>에만 남기고 식별자로 쓰지 않는다.</li>
+</ul>
+<h3>3-7. <code>calibrations</code> — 어느 시점의 보정값 한 벌</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th></tr></thead><tbody>
+<tr><td><code>calibration_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td class="nw"></td></tr>
+<tr><td><code>created_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td>이 값이 처음 들어온 시각</td></tr>
+<tr><td><code>values_json</code></td><td>TEXT (JSON)</td><td class="nw">불가</td><td>아래 값 한 벌 통째로, 받은 그대로</td></tr>
+<tr><td><code>memo</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td>무엇을 왜 다시 쟀는지</td></tr>
+</tbody></table>
+<p><code>values_json</code>에 들어갈 값 (로봇팔 문서 4-6): 매트 윗면 높이, 지그 윗면 높이, 좌표축 세 점, 지그1 원점, 지그2 원점, 자재 한 변, 놓는 위치, 칼 집는 자세(관절 6개), TCP 이름.</p>
+<p>스크립트는 실행 결과를 보낼 때마다 그때 쓴 보정값을 같이 보낸다. 서버는 <b>직전 줄과 내용이 같으면 그 줄 번호를 쓰고, 다르면 새 줄을 추가</b>한다. 스크립트가 번호를 관리할 필요가 없다.</p>
+<h3>3-8. <code>cut_measurements</code> — 사람이 잰 결과 (선 하나에 붙임)</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th></tr></thead><tbody>
+<tr><td><code>line_id</code></td><td>INTEGER PK → <code>cut_lines</code></td><td class="nw">불가</td><td>어느 선 (사용자 결정: 작업이 아니라 선 하나에)</td></tr>
+<tr><td><code>cut_result</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td><code>full</code> 완전 분리 / <code>partial</code> 일부 잘림 / <code>none</code> 안 잘림</td></tr>
+<tr><td><code>depth_mm</code></td><td class="nw">REAL</td><td class="nw">불가</td><td class="nw">0 이상</td></tr>
+<tr><td><code>memo</code></td><td class="nw">TEXT</td><td class="nw">가능</td><td class="nw">500자</td></tr>
+<tr><td><code>measured_at</code>, <code>updated_at</code></td><td class="nw">TEXT</td><td class="nw">불가</td><td>처음 측정, 마지막 수정</td></tr>
+</tbody></table>
+<ul>
+<li>측정 대상 = 실행 중 <b><code>mode</code>가 <code>air_follow</code>가 아닌 실행이 하나라도 끝난 선</b>. 공중 따라가기만 한 선은 자르지 않았으므로 빠진다.</li>
+<li>분석할 때는 그 선의 <b>마지막 절단 실행</b>(<code>air_follow</code> 아닌 것 중 <code>pass_no</code>가 가장 큰 것)과 나란히 본다.</li>
+</ul>
+<h2 id="s4">4. 받는 주소 (로봇 스크립트 → 웹 서버, HTTP)</h2>
+<p>서버: <code>http://172.24.1.190:5000</code> (이 노트북의 Flask). 모두 JSON. 성공하면 <code>201</code>과 새 번호를 돌려준다.</p>
+<h3><code>POST /api/robot/runs</code> — 선 실행 하나가 끝났을 때</h3>
+<pre><code>{
+  "line_id": "&lt;cut_lines.line_id&gt;",
+  "pass_no": 1,
+  "mode": "cut_height",
+  "conditions": {
+    "follow_height_mm": null, "target_force_n": null, "speed_mm_s": 5,
+    "op_speed_pct": 35, "move_speed_pct": 50, "contact_force_n": 8,
+    "side_limit_n": 40, "z_limit_n": 40, "max_descent_mm": 45,
+    "tool_name": "Tool Weight", "tcp_name": "knife_tmp"
+  },
+  "blade": {
+    "target_deg": null, "before_deg": null, "after_deg": null, "rot_deg": null, "err_deg": null,
+    "c_before": null, "c_after": null, "j6_before": null, "j6_after": null
+  },
+  "result": "ok",
+  "message": null,
+  "contact": { "z_mm": null, "force": null },
+  "started_at": null,
+  "ended_at": null,
+  "calibration": { "...": "4-6 값 한 벌" },
+  "samples": {
+    "columns": ["t_s", "phase", "x", "y", "z", "a", "b", "c", "fx", "fy", "fz", "mx", "my", "mz", "event"],
+    "rows": ["&lt;CSV 한 줄씩, columns 순서대로&gt;"]
+  },
+  "events": [
+    { "occurred_at": null, "kind": "stop_command", "reason": "contact", "success": true, "detail": {} }
+  ]
+}</code></pre>
+<p><code>conditions</code>의 숫자는 로봇팔 문서 4-2의 "지금 쓰는 값"을 옮긴 것이고, <code>&lt;…&gt;</code>는 실제 값이 들어갈 자리다. 모르는 값은 <code>null</code>로 보낸다. 샘플은 CSV 내용을 줄 그대로 보내면 서버가 3-4 규칙으로 고른다(한 번에 약 8천 줄 ≈ 1 MB).</p>
+<h3><code>POST /api/robot/transfers</code> — 옮기기 한 번이 끝났을 때</h3>
+<p>3-5의 값을 같은 방식으로 보낸다 (<code>pick</code> / <code>place</code> 묶음 + <code>result</code> + <code>events</code>).</p>
+<h3>웹이 만드는 쪽 (참고)</h3>
+<ul>
+<li><code>POST /api/batches</code> — HMI "작업 시작". 대기열을 묶음 1개 + 선 N개로 저장하고 <code>line_id</code> 목록을 돌려준다.</li>
+<li>선을 로봇 스크립트에 넘기는 방법은 아직 없다(6절 1번).</li>
+</ul>
+<h2 id="s5">5. 로봇팔 문서와 다르게 한 부분</h2>
+<table><thead><tr><th class="nw">무엇</th><th>로봇팔 문서</th><th class="nw">이 초안</th><th class="nw">이유</th></tr></thead><tbody>
+<tr><td class="nw">묶음</td><td>선 작업 안의 "묶음" 값</td><td><code>cut_batches</code> 테이블을 따로 둠</td><td>타일 크기·시작 시각·묶음 전체 상태를 한 번만 저장하고, HMI 진행 단계(준비 → 재단 → 옮기기 → 완료)를 묶음 단위로 보여 주려고</td></tr>
+<tr><td class="nw">타일 크기</td><td class="nw">선 작업에</td><td class="nw">묶음에</td><td>같은 묶음의 선은 같은 타일</td></tr>
+<tr><td>샘플 줄이기</td><td>"20 Hz로 맞춰도 됨, 평균 말고 골라서, event 행 필수"</td><td>서버가 0.05초 구간마다 <b>힘이 가장 큰 줄</b> + event 행 + 단계 바뀐 첫 줄</td><td>구간 첫 줄만 고르면 짧은 힘 봉우리를 놓칠 수 있어서. 스크립트는 줄이지 않고 다 보내면 됨</td></tr>
+<tr><td>보정값 번호</td><td>실행이 보정값 줄을 가리킴</td><td>같음. 단, 스크립트는 값만 보내고 서버가 같은 값이면 기존 줄을 씀</td><td>스크립트가 번호를 관리하지 않아도 되게</td></tr>
+<tr><td>옮기기의 6개 위치</td><td class="nw">값 6개</td><td>JSON 한 칸 (<code>pick_pose</code>, <code>place_pose</code>)</td><td>분석에서 위치 하나하나로 거르지 않아서. 접촉 높이·힘은 따로 열로 둠</td></tr>
+<tr><td><code>received_at</code></td><td class="nw">없음</td><td>실행·옮기기에 추가</td><td><code>started_at</code>이 아직 "자리만"이라, 그동안 대략의 시각을 알려고</td></tr>
+<tr><td>실행 중 요약값(힘 최대·평균)</td><td class="nw">그쪽 판단</td><td>저장하지 않음</td><td>샘플에서 <code>phase = 'cut'</code> 줄로 언제든 계산 가능</td></tr>
+</tbody></table>
+<h2 id="s6">6. 로봇 쪽에 물어볼 것</h2>
+<ol>
+<li><b>선을 로봇 스크립트에 넘기는 방법.</b> 스크립트가 <code>line_id</code>를 알아야 결과를 보낼 수 있다. 웹이 HTTP로 대기열을 내주면(<code>GET</code>) 스크립트가 가져가는 방식이 괜찮은지.</li>
+<li><b>스크립트가 HTTP로 보낼 수 있는지.</b> ms-08에서 <code>http://172.24.1.190:5000</code>으로 <code>POST</code> (같은 Wi-Fi).</li>
+<li><b>"자리만" 중 먼저 필요한 것: <code>started_at</code>, <code>ended_at</code>(UTC).</b> 이벤트·알람과 시간을 맞추려면 이 둘이 가장 먼저 필요하다.</li>
+<li><code>air_follow</code> 중단 이유를 코드 값으로 바꾸는 시점.</li>
+<li>옮기기는 선 하나 뒤인지, 묶음(타일 하나) 뒤인지.</li>
+<li>옛 CSV 14개(12-11~13, 옛 배치·옛 좌표)를 DB에 넣을지. 웹 쪽 의견: 지금 지그 좌표와 맞지 않아 넣지 않는 것을 제안.</li>
+</ol>
+<h2 id="s7">7. 적용 순서 (확인을 받은 뒤)</h2>
+<ol>
+<li>지금 DB 백업 (<code>instance/backups/</code>). 지금 <code>cut_jobs</code>, <code>cut_measurements</code>는 0건.</li>
+<li><code>schema.sql</code>을 이 구조로 바꾸고 새 DB 생성.</li>
+<li>HMI "작업 시작" → <code>POST /api/batches</code>, 사용 이력 페이지를 묶음·선 기준으로.</li>
+<li><code>POST /api/robot/runs</code>, <code>/api/robot/transfers</code> 받는 주소 + 샘플 고르기.</li>
+<li>ROS 이벤트(알람·연결 끊김·신호 끊김) 기록.</li>
+</ol>
+</main>
+</body>
+</html>

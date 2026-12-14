@@ -24,6 +24,10 @@ python3 -m venv .venv
 
 다른 조원 PC에서 조회해야 하면 서버 PC의 Wi-Fi IPv4 주소를 확인하고 Flask의 `--host <서버_PC_IP>`로 그 주소에 바인딩한다. 조원은 `http://<서버_PC_IP>:5000`으로 접속한다. 이 방식은 인증을 추가하지 않은 실습용이므로 신뢰하는 실습망에서만 사용한다.
 
+## DB 설계 초안 (두 점 선 · 대기열 · 로봇 실행 기록)
+
+[`docs/DB 설계.md`](<docs/DB 설계.md>) / [`docs/DB 설계.html`](<docs/DB 설계.html>) — 로봇팔 담당 문서 「로봇팔 쪽에서 DB에 남기려는 값」에 대한 답. **초안이고 실제 DB에는 아직 적용하지 않았다.** 테이블 8개(`cut_batches`, `cut_lines`, `cut_runs`, `run_samples`, `transfers`, `events`, `calibrations`, `cut_measurements`), 언제 받는지(사람이 누를 때 / 실행이 끝날 때 한꺼번에 / ROS 이벤트), 실행 중 샘플은 서버가 20 Hz로 고름(0.05초마다 힘이 가장 큰 줄 + 사건 줄 + 단계 바뀐 첫 줄), 측정 결과는 선 하나에 붙임. HTML은 `.md`를 고친 뒤 `cd docs && python3 md2html.py "DB 설계.md" "DB 설계.html"`로 다시 만든다.
+
 ## 개발자 페이지 (노트북, `/analysis`)
 
 2026-12-14 사용자 시안으로 예전 "데이터 분석" 화면을 대체했다(예전 화면 코드는 git 기록에 있다). 웹은 로봇을 읽기만 한다.
