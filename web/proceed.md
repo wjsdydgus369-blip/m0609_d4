@@ -212,6 +212,11 @@
     - systemd 서비스에 ROS 환경 추가: `ROS_DOMAIN_ID=80`, `RMW_IMPLEMENTATION=rmw_fastrtps_cpp`, `ROS_DISCOVERY_SERVER=172.24.0.149:11811`, ExecStart를 `bash -c 'source … && exec …'`로 (원래 파일은 scratchpad에 백업).
     - 시험: 이 노트북에서 임시 discovery server(`127.0.0.1:11888`, 도메인 81) + 가짜 로봇 노드(관절 0/0/90/0/90/0도, 위치 고정값)로 전체 경로 확인 → 관절 도 변환 정확, 100 Hz, 위치 서비스 응답, 가짜 로봇 끄면 1초 뒤 "끊김". 실제 서버는 ROS 불러오기 성공, 실제 로봇 값은 discovery server 기기가 꺼져 있어 아직 확인 못 함.
 
+25. **통신 명세서 (`docs/ros-communication-spec.html`)**
+    - 장치 5개(태블릿, 분석 노트북, 드라이버 노트북 + discovery server, 컨트롤러(컨트롤 박스), 로봇팔)와 RG2 컴퓨트 박스의 역할·주소, 연결별 매체·방식·포트·주기, ROS 공통 설정과 장치별 실행 명령, 우리가 쓰는 ROS 신호, 드라이버가 주는 신호(실측 주기), HTTP API, SQLite, 켜는 순서·주의, 확인 필요·미구현 목록. 구성도는 SVG.
+    - 확인 정도를 실측 / 소스 / 확인 필요 / 미구현으로 표시. 새로 확인: RG2는 Modbus TCP `192.168.1.1:502`, 컨트롤러는 DRFL 라이브러리(`dsr_hw_interface2.cpp`).
+    - 확인 필요로 남김: 드라이버 노트북 유선 IP, 그 PC의 `~/.bashrc`, Wi-Fi·discovery 경유 주기, `/dsr01/error` 실제 수신.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
@@ -222,6 +227,7 @@
 | 서비스에서 ROS 불러오기 실패 `No module named 'yaml'` (venv에 넣어도 다음엔 `numpy`) | 가상환경은 시스템 파이썬 패키지를 안 보는데 ROS(rclpy)는 Ubuntu 시스템 yaml·numpy를 씀 | venv에 따로 설치하지 않고(ROS가 빌드된 버전과 어긋날 수 있음) 서비스에서 `PYTHONPATH`에 `/usr/lib/python3/dist-packages` 추가 |
 | 로봇 상태 페이지 아래 표가 길게 늘어남 | 숨긴 오류 줄(`hidden`)이 그리드 칸에서 빠져 칸이 한 줄씩 밀림 | 각 영역에 `grid-row`를 직접 지정 |
 | 스크린샷용 geckodriver를 끌 때 `PermissionError` | snap 권한 (예전과 같은 문제) | 그대로 둠, 재부팅하면 사라짐 |
+| 명세서 스크린샷이 500 오류 | snap 파이어폭스는 `/tmp` 아래 파일(`file://`)을 못 엶 | 임시 로컬 웹 서버(`127.0.0.1:8765`)로 열어 확인 후 종료 |
 
 ### 다음에 할 일 / 미정
 

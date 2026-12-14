@@ -2,7 +2,7 @@
 
 작업자용 HMI 화면(`/hmi`, 갤럭시 탭 S7+ 가로)과 사용 이력(`/hmi/logs`), 로봇 상태(`/hmi/robot`), 작업 기록 API를 제공한다. 유지보수용 데이터 분석 화면(`/analysis`, 노트북)은 지금 **작업 분석**만 있고, 로봇팔 분석은 로봇 데이터 연결 후 추가한다.
 
-로봇은 ROS 2 Jazzy로 제어하며, 이 서버와 ROS의 연결은 토픽이 정해진 뒤 붙인다. 두산 드라이버가 주는 토픽·서비스·주기는 [`docs/dsr-ros-interface.md`](docs/dsr-ros-interface.md)에 정리했다. 작업 지시 한 건이 SQLite `cut_jobs` 한 줄로 저장된다.
+로봇은 ROS 2 Jazzy로 제어하며, 이 서버와 ROS의 연결은 토픽이 정해진 뒤 붙인다. 두산 드라이버가 주는 토픽·서비스·주기는 [`docs/dsr-ros-interface.md`](docs/dsr-ros-interface.md)에 정리했다. 장치(태블릿·이 노트북·드라이버 노트북·컨트롤러·로봇팔) 사이의 통신 전체는 [`docs/ros-communication-spec.html`](docs/ros-communication-spec.html)(브라우저로 열기)에 정리했다. 작업 지시 한 건이 SQLite `cut_jobs` 한 줄로 저장된다.
 
 ## 서버 실행
 
