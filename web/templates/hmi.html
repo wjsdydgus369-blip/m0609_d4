@@ -15,6 +15,16 @@
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
       <a class="nav-btn robot-nav" href="{{ url_for('robot_pose_page') }}">로봇 상태</a>
       <button id="robot-toggle" class="robot-btn" type="button" disabled>로봇 연결</button>
+      <figure id="blade" class="blade" aria-label="칼날 방향">
+        <svg viewBox="-50 -50 100 100" aria-hidden="true">
+          <circle class="blade-dial" r="46"></circle>
+          <g id="blade-arrow" class="blade-arrow off">
+            <line x1="0" y1="-30" x2="0" y2="30"></line>
+            <path d="M -9 19 L 0 33 L 9 19 Z"></path>
+          </g>
+        </svg>
+        <figcaption><span>칼날 방향</span><b id="blade-angle"></b></figcaption>
+      </figure>
       <div class="board-wrap">
         <svg id="board" role="img" aria-label="타일 절단선 미리보기"></svg>
       </div>

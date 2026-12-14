@@ -330,6 +330,38 @@ async function toggleRobot() {
   }
 }
 
+// 칼날 방향: J6(도) → 화면 회전각. 기준(app.py): ↓일 때 J6(홈 0°), J6가 커지면 시계 방향인지.
+// 화살표 그림은 ↓가 0°이고, SVG rotate는 화면 시계 방향이 +다.
+// 기준이 없거나, 로봇 값이 없거나 1초 넘게 끊기면 화살표를 숨긴다(빈 원, 사용자 결정).
+const BLADE_POLL_MS = 200;
+const BLADE_STALE_S = 1;
+const wrap180 = (deg) => ((deg + 180) % 360 + 360) % 360 - 180;
+function bladeRotation(j6) {
+  const down = state.board?.blade_j6_down_deg, clockwise = state.board?.blade_j6_plus_clockwise;
+  if (!Number.isFinite(down) || typeof clockwise !== "boolean" || !Number.isFinite(j6)) return null;
+  return (clockwise ? 1 : -1) * wrap180(j6 - down);
+}
+function showBlade(rotation) {
+  const arrow = byId("blade-arrow");
+  // SVG 요소는 hidden 속성(.hidden)이 듣지 않아서 class로 숨긴다.
+  arrow.classList.toggle("off", rotation === null);
+  if (rotation === null) { byId("blade-angle").textContent = ""; return; }
+  arrow.setAttribute("transform", `rotate(${rotation.toFixed(1)})`);
+  // 타일 좌표(X→, Y↓) 기준 각도: → 0°, ↓ 90° (자르는 선 방향과 같은 기준)
+  const tileDeg = ((90 + rotation) % 360 + 360) % 360;
+  byId("blade-angle").textContent = `${tileDeg.toFixed(0)}°`;
+}
+async function pollBlade() {
+  let rotation = null;
+  try {
+    const pose = await api("/api/robot/pose");
+    const j6 = pose.joints_deg?.find((j) => j.name === "joint_6");
+    if (j6 && pose.joints_age_s !== null && pose.joints_age_s <= BLADE_STALE_S) rotation = bladeRotation(j6.deg);
+  } catch { /* 서버·ROS 문제면 빈 원 */ }
+  showBlade(rotation);
+  setTimeout(pollBlade, BLADE_POLL_MS);
+}
+
 async function loadConfig() {
   try {
     state.board = await api("/api/hmi/config");
@@ -368,5 +400,6 @@ byId("estop").addEventListener("click", emergencyStop);
 setStage("ready");
 restoreState();
 void loadConfig();
+void pollBlade();
 void pollStatus();
 setInterval(pollStatus, 2000);
