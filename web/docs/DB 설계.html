@@ -139,7 +139,7 @@
 <h3>3-5. <code>transfers</code> — 흡착판으로 자재를 한 번 옮긴 것</h3>
 <table><thead><tr><th class="nw">열</th><th class="nw">타입</th><th class="nw">비움</th><th class="nw">뜻</th><th class="nw">상태</th></tr></thead><tbody>
 <tr><td><code>transfer_id</code></td><td>INTEGER PK</td><td class="nw">불가</td><td class="nw"></td><td class="nw">웹</td></tr>
-<tr><td><code>batch_id</code></td><td>INTEGER → <code>cut_batches</code></td><td class="nw">가능</td><td>어느 묶음 뒤 (선인지 묶음인지 미정 → 6절)</td><td class="nw">자리만</td></tr>
+<tr><td><code>line_id</code></td><td>INTEGER → <code>cut_lines</code></td><td class="nw">가능</td><td>어느 선을 자른 뒤 옮겼는지. 옮기기는 <b>선 하나마다</b> 한 번 (HMI 흐름: 대기열만큼 재단 → 옮기기 반복)</td><td class="nw">자리만</td></tr>
 <tr><td><code>pick_pose</code></td><td>TEXT (JSON 6개)</td><td class="nw">가능</td><td>집는 위치 <code>[x, y, z, a, b, c]</code> 베이스</td><td class="nw">자리만</td></tr>
 <tr><td><code>place_pose</code></td><td>TEXT (JSON 6개)</td><td class="nw">가능</td><td class="nw">놓는 위치</td><td class="nw">있음</td></tr>
 <tr><td><code>contact_force_n</code></td><td class="nw">REAL</td><td class="nw">가능</td><td>접촉으로 보는 힘</td><td class="nw">있음</td></tr>
@@ -225,7 +225,8 @@
 <h3>웹이 만드는 쪽 (참고)</h3>
 <ul>
 <li><code>POST /api/batches</code> — HMI "작업 시작". 대기열을 묶음 1개 + 선 N개로 저장하고 <code>line_id</code> 목록을 돌려준다.</li>
-<li>선을 로봇 스크립트에 넘기는 방법은 아직 없다(6절 1번).</li>
+<li><b>선 넘기기는 웹 쪽에서 만든다</b>: 서버가 자를 선 목록(<code>line_id</code>, 순서, 지그 좌표)을 HTTP로 내주는 주소를 만들고, 로봇 스크립트는 그걸 가져가서 결과를 보낼 때 <code>line_id</code>를 같이 보낸다(로봇 스크립트 수정 필요). 주소 형식은 만들 때 이 문서에 추가한다.</li>
+<li>로봇 스크립트(ms-08)에서 이 서버로 HTTP를 보낼 수 있다고 <b>가정</b>한다(아직 확인 안 함).</li>
 </ul>
 <h2 id="s5">5. 로봇팔 문서와 다르게 한 부분</h2>
 <table><thead><tr><th class="nw">무엇</th><th>로봇팔 문서</th><th class="nw">이 초안</th><th class="nw">이유</th></tr></thead><tbody>
@@ -239,19 +240,21 @@
 </tbody></table>
 <h2 id="s6">6. 로봇 쪽에 물어볼 것</h2>
 <ol>
-<li><b>선을 로봇 스크립트에 넘기는 방법.</b> 스크립트가 <code>line_id</code>를 알아야 결과를 보낼 수 있다. 웹이 HTTP로 대기열을 내주면(<code>GET</code>) 스크립트가 가져가는 방식이 괜찮은지.</li>
-<li><b>스크립트가 HTTP로 보낼 수 있는지.</b> ms-08에서 <code>http://172.24.1.190:5000</code>으로 <code>POST</code> (같은 Wi-Fi).</li>
-<li><b>"자리만" 중 먼저 필요한 것: <code>started_at</code>, <code>ended_at</code>(UTC).</b> 이벤트·알람과 시간을 맞추려면 이 둘이 가장 먼저 필요하다.</li>
-<li><code>air_follow</code> 중단 이유를 코드 값으로 바꾸는 시점.</li>
-<li>옮기기는 선 하나 뒤인지, 묶음(타일 하나) 뒤인지.</li>
-<li>옛 CSV 14개(12-11~13, 옛 배치·옛 좌표)를 DB에 넣을지. 웹 쪽 의견: 지금 지그 좌표와 맞지 않아 넣지 않는 것을 제안.</li>
+<li><b><code>started_at</code>, <code>ended_at</code>(UTC)을 먼저 내 줄 수 있는지.</b> "자리만" 값 중 가장 먼저 필요하다. 로봇 알람은 벽시계 시각으로 기록되는데, 실행 기록에 시각이 없으면 알람이 어느 선을 자르던 중에 났는지 맞출 수 없다.</li>
+<li><b><code>air_follow</code> 중단 이유를 코드 값으로 바꾸는 시점.</b> 그 전까지는 <code>message</code>에 한글 문장 그대로 넣는다.</li>
 </ol>
+<p>웹 쪽에서 정한 것 (로봇팔 문서 6절 항목):</p>
+<ul>
+<li>값을 넘기는 방법: 실행이 끝나면 스크립트가 HTTP로 한 번에 보낸다(4절). 선 목록은 웹이 내주고 스크립트가 가져간다(4절).</li>
+<li>옮기기: 선 하나마다 한 번(3-5).</li>
+<li>옛 CSV 14개를 넣을지: 사용자가 정한다(아직 정하지 않음).</li>
+</ul>
 <h2 id="s7">7. 적용 순서 (확인을 받은 뒤)</h2>
 <ol>
 <li>지금 DB 백업 (<code>instance/backups/</code>). 지금 <code>cut_jobs</code>, <code>cut_measurements</code>는 0건.</li>
 <li><code>schema.sql</code>을 이 구조로 바꾸고 새 DB 생성.</li>
 <li>HMI "작업 시작" → <code>POST /api/batches</code>, 사용 이력 페이지를 묶음·선 기준으로.</li>
-<li><code>POST /api/robot/runs</code>, <code>/api/robot/transfers</code> 받는 주소 + 샘플 고르기.</li>
+<li>선 목록을 내주는 주소, <code>POST /api/robot/runs</code>, <code>/api/robot/transfers</code> 받는 주소 + 샘플 고르기. 그 전에 ms-08에서 <code>curl -s http://172.24.1.190:5000/health</code>로 연결 확인.</li>
 <li>ROS 이벤트(알람·연결 끊김·신호 끊김) 기록.</li>
 </ol>
 </main>
