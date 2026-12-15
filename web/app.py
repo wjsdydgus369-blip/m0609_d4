@@ -5,14 +5,16 @@ import math
 import os
 from pathlib import Path
 import sqlite3
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+from datetime import datetime
 
-from flask import Flask, abort, g, jsonify, render_template, request
+from flask import Flask, abort, g, render_template, request
 from werkzeug.exceptions import HTTPException
 
 
-JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
+LINE_STATUSES = ("waiting", "running", "completed", "failed", "aborted")
+TILE_TYPES = ("A", "B", "C", "D", "E", "F", "G")
+ORDER_PER_TYPE_MAX, ORDER_TOTAL_MIN, ORDER_TOTAL_MAX = 5, 2, 8   # 주문서 규칙 (사용자 결정)
+BATCH_LINES_MAX = 100
 
 # 작업 공간 = 15cm 정사각형 바닥 타일 (2026-12-14 시나리오 변경). 시작점은 지그 원점(화면 왼쪽 위 모서리)이다.
 # 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
@@ -20,13 +22,9 @@ BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
 TILE_TYPES_PATH = Path(__file__).with_name("tile.json")   # 타일 종류 A~G와 자르는 선 (mm, 왼쪽 위 원점, Y ↓)
 ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
-KST = ZoneInfo("Asia/Seoul")
 
-# 사람이 절단 결과를 잴 수 있는 작업 = 로봇이 실제로 움직이고 끝난 작업
-MEASURABLE_STATUSES = ("completed", "failed", "aborted")
 CUT_RESULTS = ("full", "partial", "none")
 MEMO_MAX = 500
-ANALYSIS_PERIODS = {"today": 1, "7d": 7, "30d": 30, "all": None}
 
 
 def number_value(value, field):
@@ -41,20 +39,31 @@ def number_value(value, field):
     return number
 
 
-def migrate_cut_jobs(connection):
-    """옛 cut_jobs(CHECK 제약에 등분 모드나 실패 상태가 없음)를 기존 기록을 유지한 채 새 구조로 옮긴다.
+def replace_old_tables(connection, backup_dir):
+    """옛 표 cut_jobs(간격·등분 모드)와 그 측정값 표를 새 구조(묶음·선)로 바꾼다 (2026-12-15, 사용자 결정).
 
-    SQLite는 CHECK 제약을 바꿀 수 없어서 테이블을 새로 만들고 기록을 복사한다.
+    지우기 전에 DB 전체를 backup_dir에 백업한다. 옛 cut_measurements는 job_id 열로 알아본다.
     """
-    row = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cut_jobs'").fetchone()
-    if row is None or ("'equal'" in row[0] and "'failed'" in row[0]):
-        return
+    has_jobs = connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cut_jobs'").fetchone()
+    old_measure = any(row[1] == "job_id" for row in connection.execute("PRAGMA table_info(cut_measurements)"))
+    if not has_jobs and not old_measure:
+        return None
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = backup_dir / f"cutting-before-new-schema-{datetime.now().strftime('%Y%m%d-%H%M%S')}.db"
+    with sqlite3.connect(backup_path) as backup:
+        connection.backup(backup)
+    backup.close()
     with connection:
-        connection.execute("ALTER TABLE cut_jobs RENAME TO cut_jobs_old")
-        schema = (Path(__file__).parent / "schema.sql").read_text(encoding="utf-8")
-        connection.execute(schema[schema.index("CREATE TABLE IF NOT EXISTS cut_jobs"):].strip().rstrip(";"))
-        connection.execute("INSERT INTO cut_jobs SELECT * FROM cut_jobs_old")
-        connection.execute("DROP TABLE cut_jobs_old")
+        connection.execute("DROP TABLE IF EXISTS cut_measurements")
+        connection.execute("DROP TABLE IF EXISTS cut_jobs")
+    return backup_path
+
+
+def coord_value(value, field):
+    number = number_value(value, field)
+    if not 0 <= number <= BOARD_WIDTH_MM:
+        abort(400, description=f"{field}는 0~{BOARD_WIDTH_MM:g} mm 사이여야 해요.")
+    return number
 
 
 def validate_measurement(data):
@@ -76,26 +85,6 @@ def validate_measurement(data):
     return data["cut_result"], depth, memo
 
 
-def utc_iso(moment):
-    """DB created_at과 같은 꼴(UTC, 밀리초, Z)이라 문자열 비교로 기간을 거를 수 있다."""
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
-
-
-def kst_date(created_at):
-    return datetime.fromisoformat(created_at.replace("Z", "+00:00")).astimezone(KST).date()
-
-
-def period_start(period):
-    """기간 시작 시각(UTC 문자열). 오늘·7일·30일은 한국 날짜 기준 자정부터, 전체는 None."""
-    if period not in ANALYSIS_PERIODS:
-        abort(400, description="기간은 today, 7d, 30d, all 중 하나여야 해요.")
-    days = ANALYSIS_PERIODS[period]
-    if days is None:
-        return None
-    today = datetime.now(KST).replace(hour=0, minute=0, second=0, microsecond=0)
-    return utc_iso(today - timedelta(days=days - 1))
-
-
 _blade = None
 
 
@@ -115,11 +104,13 @@ def create_app():
     db_path = Path(os.environ.get("CUTTING_DB_PATH") or Path(app.instance_path) / "cutting.db")
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    app.config["DB_PATH"] = str(db_path)   # safe_arm_link(로봇 스크립트 지켜보기)도 같은 DB에 쓴다
 
     def database():
         if "db" not in g:
             g.db = sqlite3.connect(db_path, timeout=5)
             g.db.row_factory = sqlite3.Row
+            g.db.execute("PRAGMA foreign_keys = ON")
         return g.db
 
     @app.teardown_appcontext
@@ -130,7 +121,7 @@ def create_app():
 
     with app.app_context():
         schema = Path(app.root_path) / "schema.sql"
-        migrate_cut_jobs(database())
+        replace_old_tables(database(), db_path.parent / "backups")
         database().executescript(schema.read_text(encoding="utf-8"))
 
     @app.errorhandler(HTTPException)
@@ -150,92 +141,109 @@ def create_app():
         # 개발자 페이지 (노트북): 조그 · 시스템. 예전 작업 분석 화면을 대체했다(2026-12-14, 사용자 결정).
         return render_template("dev.html")
 
-    @app.get("/api/analysis/jobs")
-    def analysis_jobs():
-        """기간 안 작업의 결과별 개수, 날짜별(한국 날짜) 결과 개수, 실패·중단 작업 목록."""
-        period = request.args.get("period", "7d")
-        start = period_start(period)
-        clause, params = ("WHERE created_at >= ?", [start]) if start else ("", [])
-        connection = database()
-        rows = connection.execute(
-            f"SELECT created_at, status FROM cut_jobs {clause} ORDER BY created_at", params
-        ).fetchall()
-        summary = {status: 0 for status in JOB_STATUSES}
-        by_day = {}
-        for row in rows:
-            summary[row["status"]] += 1
-            day = kst_date(row["created_at"])
-            by_day.setdefault(day, {status: 0 for status in JOB_STATUSES})[row["status"]] += 1
-        # 작업이 없던 날도 0으로 채워 날짜 축이 끊기지 않게 한다.
-        today = datetime.now(KST).date()
-        if start:
-            first = today - timedelta(days=ANALYSIS_PERIODS[period] - 1)
-        else:
-            first = min(by_day, default=today)
-        daily = []
-        day = first
-        while day <= max(today, max(by_day, default=today)):
-            daily.append({"date": day.isoformat(), **by_day.get(day, {status: 0 for status in JOB_STATUSES})})
-            day += timedelta(days=1)
-        unmeasured = connection.execute(
-            "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status, message "
-            f"FROM cut_jobs {clause}{' AND' if clause else 'WHERE'} status IN ('completed', 'failed', 'aborted') "
-            "AND job_id NOT IN (SELECT job_id FROM cut_measurements) ORDER BY job_id DESC LIMIT 200",
-            params,
-        ).fetchall()
-        measured = connection.execute(
-            "SELECT m.cut_result, count(*) AS n FROM cut_measurements m JOIN cut_jobs j USING (job_id) "
-            f"{clause.replace('created_at', 'j.created_at')} GROUP BY m.cut_result",
-            params,
-        ).fetchall()
-        problems = connection.execute(
-            "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status, message "
-            f"FROM cut_jobs {clause}{' AND' if clause else 'WHERE'} status IN ('failed', 'aborted') "
-            "ORDER BY job_id DESC LIMIT 200",
-            params,
-        ).fetchall()
-        return {
-            "period": period,
-            "total": len(rows),
-            "summary": summary,
-            "daily": daily,
-            "problems": [dict(row) for row in problems],
-            "unmeasured": [dict(row) for row in unmeasured],
-            "cut_results": {result: 0 for result in CUT_RESULTS} | {row["cut_result"]: row["n"] for row in measured},
-        }
-
-    @app.get("/api/jobs/<int:job_id>")
-    def job_detail(job_id):
-        connection = database()
-        row = connection.execute("SELECT * FROM cut_jobs WHERE job_id = ?", (job_id,)).fetchone()
+    def line_or_404(connection, line_id):
+        row = connection.execute("SELECT * FROM cut_lines WHERE line_id = ?", (line_id,)).fetchone()
         if row is None:
-            abort(404, description=f"#{job_id} 작업 기록이 없어요.")
+            abort(404, description=f"#{line_id} 선 기록이 없어요.")
+        return row
+
+    def measurable(connection, line_id):
+        # 사람이 잴 수 있는 선 = 로봇이 실제로 자른 실행(cut_runs)이 끝난 선. 공중 따라가기는 cut_runs에 안 들어간다.
+        return connection.execute("SELECT 1 FROM cut_runs WHERE line_id = ? LIMIT 1", (line_id,)).fetchone() is not None
+
+    @app.post("/api/batches")
+    def create_batch():
+        """HMI "작업 시작": 대기열을 묶음 1개 + 선 N개로 저장하고 선 번호를 돌려준다.
+        받는 값: {lines: [{x1, y1, x2, y2}, ...]} (화면 좌표 mm). 지그 좌표는 지금 규칙 (x, -y)로 같이 남긴다."""
+        data = request.get_json(silent=True)
+        lines = data.get("lines") if isinstance(data, dict) else None
+        if not isinstance(lines, list) or not 1 <= len(lines) <= BATCH_LINES_MAX:
+            abort(400, description=f"선을 1~{BATCH_LINES_MAX}개 보내야 해요.")
+        points = []
+        for number, line in enumerate(lines, 1):
+            if not isinstance(line, dict) or set(line) - {"x1", "y1", "x2", "y2"} or len(line) != 4:
+                abort(400, description=f"{number}번 선: x1, y1, x2, y2만 보내야 해요.")
+            x1, y1, x2, y2 = (coord_value(line[key], f"{number}번 선 {key}") for key in ("x1", "y1", "x2", "y2"))
+            if (x1, y1) == (x2, y2):
+                abort(400, description=f"{number}번 선: 두 점이 같아요.")
+            points.append((x1, y1, x2, y2))
+        with database() as connection:
+            batch_id = connection.execute(
+                "INSERT INTO cut_batches (board_width_mm, board_height_mm, status) VALUES (?, ?, 'queued')",
+                (BOARD_WIDTH_MM, BOARD_HEIGHT_MM)).lastrowid
+            saved = []
+            for seq, (x1, y1, x2, y2) in enumerate(points, 1):
+                line_id = connection.execute(
+                    "INSERT INTO cut_lines (batch_id, seq, x1_mm, y1_mm, x2_mm, y2_mm, jig_x1_mm, jig_y1_mm, jig_x2_mm, jig_y2_mm) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (batch_id, seq, x1, y1, x2, y2, x1, -y1, x2, -y2)).lastrowid
+                saved.append({"line_id": line_id, "seq": seq})
+        return {"batch_id": batch_id, "lines": saved}, 201
+
+    @app.get("/api/lines/<int:line_id>")
+    def line_detail(line_id):
+        connection = database()
+        row = line_or_404(connection, line_id)
         measurement = connection.execute(
-            "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE job_id = ?", (job_id,)
+            "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE line_id = ?", (line_id,)
         ).fetchone()
-        return {**dict(row), "measurable": row["status"] in MEASURABLE_STATUSES,
+        return {**dict(row), "measurable": measurable(connection, line_id),
                 "measurement": dict(measurement) if measurement else None}
 
-    @app.put("/api/jobs/<int:job_id>/measurement")
-    def save_measurement(job_id):
+    @app.put("/api/lines/<int:line_id>/measurement")
+    def save_measurement(line_id):
         """사람이 잰 절단 결과 저장. 처음이면 새로 넣고, 있으면 고치고 updated_at을 바꾼다."""
         cut_result, depth, memo = validate_measurement(request.get_json(silent=True))
         with database() as connection:
-            row = connection.execute("SELECT status FROM cut_jobs WHERE job_id = ?", (job_id,)).fetchone()
-            if row is None:
-                abort(404, description=f"#{job_id} 작업 기록이 없어요.")
-            if row["status"] not in MEASURABLE_STATUSES:
-                abort(409, description="로봇이 실제로 움직인 작업(성공·실패·중단)만 측정값을 넣을 수 있어요.")
+            line_or_404(connection, line_id)
+            if not measurable(connection, line_id):
+                abort(409, description="로봇이 실제로 자른 선만 측정값을 넣을 수 있어요(공중 따라가기는 안 돼요).")
             connection.execute(
-                "INSERT INTO cut_measurements (job_id, cut_result, depth_mm, memo) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(job_id) DO UPDATE SET cut_result = excluded.cut_result, depth_mm = excluded.depth_mm, "
+                "INSERT INTO cut_measurements (line_id, cut_result, depth_mm, memo) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(line_id) DO UPDATE SET cut_result = excluded.cut_result, depth_mm = excluded.depth_mm, "
                 "memo = excluded.memo, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-                (job_id, cut_result, depth, memo),
+                (line_id, cut_result, depth, memo),
             )
             saved = connection.execute(
-                "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE job_id = ?", (job_id,)
+                "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE line_id = ?", (line_id,)
             ).fetchone()
         return dict(saved)
+
+    @app.post("/api/orders")
+    def create_order():
+        """주문서 "확인": {counts: {A: n, ...}} (모양마다 0~5, 전체 2~8). 주문번호를 붙이고 그때 tile.json 선을 같이 남긴다."""
+        data = request.get_json(silent=True)
+        counts = data.get("counts") if isinstance(data, dict) else None
+        if not isinstance(counts, dict) or set(counts) - set(TILE_TYPES):
+            abort(400, description="counts에는 모양 A~G만 넣을 수 있어요.")
+        if any(type(n) is not int or not 0 <= n <= ORDER_PER_TYPE_MAX for n in counts.values()):
+            abort(400, description=f"모양마다 0~{ORDER_PER_TYPE_MAX}개여야 해요.")
+        total = sum(counts.values())
+        if not ORDER_TOTAL_MIN <= total <= ORDER_TOTAL_MAX:
+            abort(400, description=f"전체 {ORDER_TOTAL_MIN}~{ORDER_TOTAL_MAX}장이어야 해요.")
+        try:
+            types = json.loads(TILE_TYPES_PATH.read_text(encoding="utf-8"))["types"]
+        except (OSError, ValueError, KeyError):
+            abort(500, description="tile.json을 읽지 못했어요.")
+        with database() as connection:
+            order_id = connection.execute("INSERT INTO orders (total_tiles) VALUES (?)", (total,)).lastrowid
+            for tile_type in TILE_TYPES:
+                if counts.get(tile_type):
+                    connection.execute(
+                        "INSERT INTO order_items (order_id, tile_type, count, cuts_json) VALUES (?, ?, ?, ?)",
+                        (order_id, tile_type, counts[tile_type], json.dumps(types[tile_type]["cuts"])))
+            row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        return dict(row), 201
+
+    @app.get("/api/orders/<int:order_id>")
+    def order_detail(order_id):
+        connection = database()
+        row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        if row is None:
+            abort(404, description=f"#{order_id} 주문이 없어요.")
+        items = connection.execute("SELECT tile_type, count FROM order_items WHERE order_id = ? ORDER BY tile_type",
+                                   (order_id,)).fetchall()
+        return {**dict(row), "items": [dict(item) for item in items]}
 
     @app.get("/api/hmi/config")
     def hmi_config():
@@ -289,46 +297,50 @@ def create_app():
         snapshot["blade_error"] = blade().error
         return snapshot
 
-    @app.get("/api/jobs")
-    def list_jobs():
-        """작업 기록 최신순 목록. status(결과)와 job_id(번호, 정확히 일치)로 거를 수 있다."""
+    @app.get("/api/lines")
+    def list_lines():
+        """선 기록 최신순 목록(로그 페이지). status(결과)와 line_id(번호, 정확히 일치)로 거를 수 있다."""
         try:
             limit = int(request.args.get("limit", 50))
             offset = int(request.args.get("offset", 0))
-            job_id = request.args.get("job_id")
-            job_id = None if job_id in (None, "") else int(job_id)
+            line_id = request.args.get("line_id")
+            line_id = None if line_id in (None, "") else int(line_id)
         except ValueError:
-            abort(400, description="limit, offset, job_id는 정수여야 해요.")
+            abort(400, description="limit, offset, line_id는 정수여야 해요.")
         if not 1 <= limit <= 200 or not 0 <= offset <= 2**63 - 1:
             abort(400, description="limit은 1~200, offset은 0 이상이어야 해요.")
         status = request.args.get("status") or None
-        if status is not None and status not in JOB_STATUSES:
+        if status is not None and status not in LINE_STATUSES:
             abort(400, description="status가 올바르지 않아요.")
         where, params = [], []
         if status:
             where.append("status = ?")
             params.append(status)
-        if job_id is not None:
-            if not 0 <= job_id <= 2**63 - 1:
+        if line_id is not None:
+            if not 0 <= line_id <= 2**63 - 1:
                 abort(400, description="번호가 올바르지 않아요.")
-            where.append("job_id = ?")
-            params.append(job_id)
+            where.append("line_id = ?")
+            params.append(line_id)
         clause = (" WHERE " + " AND ".join(where)) if where else ""
         connection = database()
         rows = connection.execute(
-            "SELECT job_id, created_at, mode, h_count, h_spacing_mm, v_count, v_spacing_mm, status "
-            f"FROM cut_jobs{clause} ORDER BY job_id DESC LIMIT ? OFFSET ?",
+            "SELECT line_id, batch_id, seq, x1_mm, y1_mm, x2_mm, y2_mm, status, message, created_at, started_at, ended_at "
+            f"FROM cut_lines{clause} ORDER BY line_id DESC LIMIT ? OFFSET ?",
             (*params, limit, offset),
         ).fetchall()
-        total = connection.execute(f"SELECT count(*) FROM cut_jobs{clause}", params).fetchone()[0]
-        return {"jobs": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+        total = connection.execute(f"SELECT count(*) FROM cut_lines{clause}", params).fetchone()[0]
+        return {"lines": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
 
-    @app.post("/api/jobs/reset")
-    def reset_jobs():
-        """작업 기록 전체 삭제. 지우기 전에 DB 전체를 instance/backups/에 날짜·시각 이름으로 백업한다."""
+    @app.post("/api/logs/reset")
+    def reset_logs():
+        """작업 기록 전체 삭제(묶음·선·실행·샘플·옮기기·측정·이벤트). 주문서와 보정값은 남긴다.
+        지우기 전에 DB 전체를 instance/backups/에 날짜·시각 이름으로 백업한다."""
         if request.get_json(silent=True) != {"confirm": True}:
             abort(400, description="초기화하려면 confirm: true를 보내야 해요.")
-        backup_dir = Path(app.instance_path) / "backups"
+        from safe_arm_link import is_running
+        if is_running():
+            abort(409, description="로봇이 움직이는 중에는 기록을 지울 수 없어요.")
+        backup_dir = db_path.parent / "backups"   # DB 파일 옆 backups/ (기본: instance/backups)
         backup_dir.mkdir(parents=True, exist_ok=True)
         backup_path = backup_dir / f"cutting-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"
         connection = database()
@@ -336,9 +348,11 @@ def create_app():
             connection.backup(backup)
         backup.close()
         with connection:
-            connection.execute("DELETE FROM cut_measurements")
-            deleted = connection.execute("DELETE FROM cut_jobs").rowcount
-            connection.execute("DELETE FROM sqlite_sequence WHERE name = 'cut_jobs'")
+            deleted = connection.execute("SELECT count(*) FROM cut_lines").fetchone()[0]
+            connection.execute("DELETE FROM events")
+            connection.execute("DELETE FROM cut_batches")   # 선·실행·샘플·옮기기·측정은 따라 지워진다(ON DELETE CASCADE)
+            connection.execute("DELETE FROM sqlite_sequence WHERE name IN "
+                               "('cut_batches', 'cut_lines', 'cut_runs', 'transfers', 'events')")
         return {"deleted": deleted, "backup": backup_path.name}
 
     @app.post("/api/estop")
@@ -346,10 +360,15 @@ def create_app():
         """화면 비상정지: 로봇에 정지(move_stop) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지.
         스크립트를 끝내는 사이에 나간 동작 명령까지 멈추려고 정지를 두 번 보낸다. 물리 비상정지를 대신하지 않는다."""
         from robot_monitor import monitor
-        from safe_arm_link import stop_script
+        from safe_arm_link import current_line_id, stop_script
+        import records
+        line_id = current_line_id()   # 끝내기 전에 어느 선이 돌고 있었는지 기억
         first_ok, first_error = monitor.move_stop()
-        script_stopped = stop_script()
+        script_stopped = stop_script()   # 진행 중이던 선은 지켜보는 스레드가 aborted로 기록한다
         second_ok, second_error = monitor.move_stop() if script_stopped else (first_ok, first_error)
+        records.add_event(app.config["DB_PATH"], "web", "estop_pressed", reason="operator",
+                          success=first_ok or second_ok, line_id=line_id,
+                          detail={"script_stopped": script_stopped, "error": None if (first_ok or second_ok) else first_error})
         if not (first_ok or second_ok):
             done = " 실행 중이던 로봇 스크립트는 끝냈어요." if script_stopped else ""
             abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({first_error}).{done} 물리 비상정지 버튼을 누르세요.")
@@ -357,7 +376,7 @@ def create_app():
 
     @app.get("/health")
     def health():
-        database().execute("SELECT 1 FROM cut_jobs LIMIT 1").fetchone()
+        database().execute("SELECT 1 FROM cut_lines LIMIT 1").fetchone()
         return {"status": "ok"}
 
     return app

@@ -2,15 +2,14 @@
 
 const byId = (id) => document.getElementById(id);
 const BATCH = 50;
-const MODES = { spacing: "간격 기준", equal: "등분 기준" };
 const RESULTS = {
   completed: ["성공", "ok"],
   failed: ["실패", "fail"],
   aborted: ["중단", "abort"],
   running: ["진행 중", "run"],
-  not_sent: ["미전송", "idle"],
+  waiting: ["대기", "idle"],
 };
-const state = { status: "", jobId: "", loaded: 0, total: 0, loading: false, done: false, version: 0 };
+const state = { status: "", lineId: "", loaded: 0, total: 0, loading: false, done: false, version: 0 };
 const fmt = (n) => Number(n.toFixed(2)).toString();
 const timeParts = new Intl.DateTimeFormat("ko-KR", {
   timeZone: "Asia/Seoul", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -33,30 +32,28 @@ function formatTime(iso) {
   return `${part.month}/${part.day} ${part.hour}:${part.minute}`;
 }
 
-// 입력한 그대로: 간격 "가로 50mm × 3번", 등분 "가로 3등분" (DB의 선 개수 = 등분 수 - 1)
-function describe(job) {
-  const axis = (label, count, spacing) => job.mode === "equal"
-    ? `${label} ${count + 1}등분`
-    : count ? `${label} ${fmt(spacing)}mm × ${count}번` : `${label} 0번`;
-  return `${axis("가로", job.h_count, job.h_spacing_mm)} · ${axis("세로", job.v_count, job.v_spacing_mm)}`;
+// 화면 좌표(mm, 왼쪽 위 원점) 점 1 → 점 2
+function describe(line) {
+  return `(${fmt(line.x1_mm)}, ${fmt(line.y1_mm)}) → (${fmt(line.x2_mm)}, ${fmt(line.y2_mm)})`;
 }
 
-function addRow(body, job) {
+function addRow(body, line) {
   const row = body.insertRow();
   const cell = (text, className) => {
     const td = row.insertCell();
     td.textContent = text;
     if (className) td.className = className;
   };
-  cell(`#${job.job_id}`, "num");
-  const [label, tone] = RESULTS[job.status] || [job.status, "idle"];
+  cell(`#${line.line_id}`, "num");
+  const [label, tone] = RESULTS[line.status] || [line.status, "idle"];
   const badge = document.createElement("span");
   badge.className = `badge ${tone}`;
   badge.textContent = label;
   row.insertCell().append(badge);
-  cell(MODES[job.mode] || job.mode);
-  cell(describe(job), "desc");
-  cell(formatTime(job.created_at), "time");
+  cell(`#${line.batch_id} · ${line.seq}번째`);
+  cell(describe(line), "desc");
+  if (line.message) row.cells[3].title = line.message;
+  cell(formatTime(line.started_at || line.created_at), "time");
 }
 
 function emptyRow(text) {
@@ -85,18 +82,18 @@ async function loadMore() {
   const version = state.version;
   const query = new URLSearchParams({ limit: BATCH, offset: state.loaded });
   if (state.status) query.set("status", state.status);
-  if (state.jobId) query.set("job_id", state.jobId);
+  if (state.lineId) query.set("line_id", state.lineId);
   try {
-    const data = await api(`/api/jobs?${query}`);
+    const data = await api(`/api/lines?${query}`);
     if (version !== state.version) return;
     const body = byId("rows");
     if (state.loaded === 0) body.replaceChildren();
-    for (const job of data.jobs) addRow(body, job);
-    state.loaded += data.jobs.length;
+    for (const line of data.lines) addRow(body, line);
+    state.loaded += data.lines.length;
     state.total = data.total;
-    state.done = state.loaded >= data.total || data.jobs.length === 0;
-    if (data.total === 0) emptyRow(state.status || state.jobId ? "조건에 맞는 기록이 없어요." : "아직 기록이 없어요.");
-    byId("total").textContent = state.status || state.jobId ? `조회 결과 ${data.total}건` : `전체 ${data.total}건`;
+    state.done = state.loaded >= data.total || data.lines.length === 0;
+    if (data.total === 0) emptyRow(state.status || state.lineId ? "조건에 맞는 기록이 없어요." : "아직 기록이 없어요.");
+    byId("total").textContent = state.status || state.lineId ? `조회 결과 ${data.total}건` : `전체 ${data.total}건`;
   } catch (error) {
     if (version === state.version) {
       showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 잠시 후 다시 시도하세요.", "bad");
@@ -164,7 +161,7 @@ async function resetLogs() {
   const button = byId("reset");
   button.disabled = true;
   try {
-    const result = await api("/api/jobs/reset", {
+    const result = await api("/api/logs/reset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ confirm: true }),
@@ -190,7 +187,7 @@ byId("search-id").addEventListener("input", (event) => {
   const value = event.target.value.trim();
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
-    state.jobId = /^\d+$/.test(value) ? value : "";
+    state.lineId = /^\d+$/.test(value) ? value : "";
     reload();
   }, 250);
 });

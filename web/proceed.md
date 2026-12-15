@@ -371,6 +371,17 @@
     - 확인(로봇 안 움직임): 서비스 환경에 SAFE_ARM_DIR 들어감, `line_follow.py` 있음, 서버 파이썬으로 rclpy·DR_init·positions import 됨(MATERIAL 150, OVERRUN 10, LEAD_IN 10), follow-line 상태 idle.
     - 아직: 실제 로봇으로 "작업 시작"·화면 비상정지 시험. 그때 TP에서 공구·TCP `knife_tmp` 선택 필요(스크립트가 확인).
 
+51. **DB 새로 만들기 (로봇팔 검토 「빼거나 줄일 것」 반영 + 사용자 결정)**
+    - 사용자 결정: 공중 따라가기는 `cut_runs`에 안 넣음(선 상태로만), 옛 `cut_jobs`는 백업 후 없애고 교체, 범위 = 표 + HMI 작업 기록, 주문서도 DB에 저장.
+    - `schema.sql` 새로: `orders`, `order_items`, `cut_batches`, `cut_lines`(+`started_at`, `ended_at`), `cut_runs`(검토 1절 열 뺌, `mode`는 `cut_height`만), `run_samples`(`press` 뺌), `transfers`, `events`(`coord_register`·`knife_grip` 뺌), `calibrations`, `cut_measurements`(선 기준).
+    - 서버가 켜질 때 옛 표가 있으면 DB 전체를 `instance/backups/cutting-before-new-schema-<시각>.db`로 백업하고 없앤다(옛 기록 0건이었음).
+    - 새 주소: `POST /api/orders`, `GET /api/orders/<id>`, `POST /api/batches`, `GET /api/lines`, `GET /api/lines/<id>`, `PUT /api/lines/<id>/measurement`, `POST /api/logs/reset`. 없앤 주소: `/api/jobs…`, `/api/analysis/jobs`.
+    - HMI "작업 시작": 대기열을 먼저 묶음·선으로 저장 → 선마다 `line_id`를 follow-line에 같이 보냄. 서버(`safe_arm_link.py` + `records.py`)가 스크립트 끝날 때 선 상태 기록: 0 → completed, 화면 비상정지 → aborted, 그 밖 → failed(로그 마지막 줄). 화면 비상정지는 `events`에 `estop_pressed`(진행 중이던 묶음·선 포함).
+    - 주문서 "확인" → `POST /api/orders`, 화면의 주문번호 = DB `order_id`(탭마다 1부터 세던 것 없앰). 사용 이력 페이지는 선 기준(번호·결과·묶음·선 좌표·시작 시간, 필터 "미전송" → "대기").
+    - 로봇 → 웹 결과 받는 주소(`/api/robot/runs` 등)는 만들지 않음 — (가) HTTP / (나) 파일 읽기를 로봇팔 쪽과 정한 뒤.
+    - 문서: `docs/DB 설계.md`·`.html`, `README.md`, `docs/통신 명세서.html`.
+    - 확인(임시 DB 사본 + 가짜 로봇 스크립트, Flask 테스트 클라이언트, 로봇 안 움직임): 옛 표 백업·교체, 주문 저장·규칙 위반 400, 묶음 저장·지그 좌표 (x, −y), 성공/실패/비상정지 → completed/failed/aborted + 묶음 상태, 이미 실행한 선·좌표 다른 선 거절, 실행 중 초기화 409, 비상정지 이벤트에 묶음 1·선 3, 자른 실행 없는 선 측정 409. 실제 서버 재시작 → 새 표 11개, 백업 파일 생김, `/health`·페이지 200.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
@@ -396,6 +407,8 @@
 | 시험 서버가 안 켜짐 (`No module named flask`) | 시스템 python3에는 Flask가 없음. 서비스는 `web/.venv/bin/python`으로 띄운다 | 시험할 때도 `.venv/bin/python -m flask`로 띄움 |
 | Firefox `--screenshot`으로 캡처가 안 만들어짐 | snap Firefox는 /tmp 아래에 파일을 못 씀 | geckodriver(WebDriver)로 캡처를 받아 직접 저장 |
 | 구조도 선·글자가 겹침 | draw.io 자동 경로가 상자 사이를 지나감 | 상자 배치를 바꾸고 선마다 나가는·들어가는 점(exit/entry)을 지정 |
+| 시험이 실제 `instance/backups/`에 백업 파일을 만듦 | 백업 폴더를 DB 경로가 아니라 Flask instance 폴더 기준으로 잡음 | 백업 폴더 = DB 파일 옆 `backups/`로 바꾸고 시험이 만든 파일 2개 지움 |
+| 비상정지 이벤트에 선 번호가 비어 있음 | 스크립트를 끝낸 뒤에 "지금 도는 선"을 물어봄 | 끝내기 전에 선 번호를 먼저 기억 |
 
 ### 다음에 할 일 / 미정
 

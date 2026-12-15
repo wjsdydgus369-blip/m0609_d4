@@ -24,7 +24,7 @@
             <button type="button" class="chip ok" data-status="completed" aria-pressed="false">성공</button>
             <button type="button" class="chip fail" data-status="failed" aria-pressed="false">실패</button>
             <button type="button" class="chip abort" data-status="aborted" aria-pressed="false">중단</button>
-            <button type="button" class="chip idle" data-status="not_sent" aria-pressed="false">미전송</button>
+            <button type="button" class="chip idle" data-status="waiting" aria-pressed="false">대기</button>
           </div>
         </div>
         <button id="reset" class="reset-btn" type="button">로그 초기화</button>
@@ -35,7 +35,7 @@
           <table class="logs-table">
             <colgroup><col class="c-num"><col class="c-result"><col class="c-mode"><col><col class="c-time"></colgroup>
             <thead>
-              <tr><th scope="col">번호</th><th scope="col">결과</th><th scope="col">기준</th><th scope="col">작업 내용</th><th scope="col">작업 시간</th></tr>
+              <tr><th scope="col">번호</th><th scope="col">결과</th><th scope="col">묶음</th><th scope="col">선 (mm)</th><th scope="col">시작 시간</th></tr>
             </thead>
             <tbody id="rows"><tr><td colspan="5" class="logs-empty">불러오는 중…</td></tr></tbody>
           </table>

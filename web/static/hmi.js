@@ -268,12 +268,24 @@ function restoreState() {
 async function startJobs() {
   if (!state.queue.length || queueLocked()) return;
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  for (const job of state.queue) {
+  const jobs = state.queue.slice();
+  byId("start").disabled = true;
+  // 작업 기록: 대기열 전체를 묶음 1개로 DB에 먼저 남기고, 선마다 받은 번호(line_id)로 로봇에 넘긴다.
+  try {
+    const batch = await api("/api/batches", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lines: jobs.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })) }) });
+    batch.lines.forEach(({ line_id: lineId }, index) => { jobs[index].lineId = lineId; });
+  } catch (error) {
+    render();
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 작업을 시작하지 않았어요.", "bad");
+    return;
+  }
+  for (const job of jobs) {
     job.status = "running";
     render();
     try {
       await api("/api/robot/follow-line", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ x1: job.x1, y1: job.y1, x2: job.x2, y2: job.y2 }) });
+        body: JSON.stringify({ x1: job.x1, y1: job.y1, x2: job.x2, y2: job.y2, line_id: job.lineId }) });
       let result = { state: "running", lines: [] };
       while (result.state === "running") {
         await wait(1000);

@@ -6,9 +6,10 @@
 //   ② 주문서: 주문번호·시각·모양별 개수·자를 선·합계.
 //   ③ 기계 작업: 주문을 타일 1장씩 풀어 차례로 보여 준다. 목록은 모두 "대기"(작업 보내기 연결 전).
 //      로봇 연결 여부와 칼날 방향만 실제 값이다.
-// 저장하지 않는다(사용자 결정). 같은 탭에서는 새로고침해도 유지(sessionStorage). 주문번호는 이 탭 안에서 1부터.
+// "확인"하면 서버 DB(orders, order_items)에 저장하고 서버가 준 주문번호를 쓴다(2026-12-15, 사용자 결정).
+// 같은 탭에서는 새로고침해도 화면이 유지된다(sessionStorage).
 const TOTAL_MIN = 2, TOTAL_MAX = 8, PER_TYPE_MAX = 5;
-const KEY_DRAFT = "hmi-order-draft", KEY_ORDER = "hmi-order", KEY_NO = "hmi-order-no", KEY_TAB = "hmi-order-tab";
+const KEY_DRAFT = "hmi-order-draft", KEY_ORDER = "hmi-order", KEY_TAB = "hmi-order-tab";
 const STATUS_POLL_MS = 1000, BLADE_POLL_MS = 200, BLADE_STALE_S = 1;
 const SVG = "http://www.w3.org/2000/svg";
 const byId = (id) => document.getElementById(id);
@@ -16,8 +17,8 @@ let tiles = null;      // tile.json types: { A: { cuts: [...] }, ... }
 let draft = null;      // ①에서 만든(아직 확인 전) 개수
 let order = null;      // 확인한 주문
 
-async function api(path) {
-  const response = await fetch(path, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+async function api(path, options = {}) {
+  const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(5000) });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
   return body;
@@ -168,11 +169,20 @@ function makeDraft() {
   renderPick();
 }
 
-function confirmDraft() {
+async function confirmDraft() {
   if (!draft) return;
-  const no = Number(sessionStorage.getItem(KEY_NO) || 0) + 1;
-  sessionStorage.setItem(KEY_NO, String(no));
-  order = { ...draft, no, confirmed_at: new Date().toISOString() };
+  const button = byId("order-ok");
+  button.disabled = true;
+  let saved;
+  try {
+    saved = await api("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ counts: draft.counts }) });
+  } catch (error) {
+    renderPick();
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 주문을 저장하지 않았어요.", "bad");
+    return;
+  }
+  order = { ...draft, no: saved.order_id, confirmed_at: saved.created_at };
   sessionStorage.setItem(KEY_ORDER, JSON.stringify(order));
   renderPick();
   renderSheet();

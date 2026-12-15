@@ -374,15 +374,14 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
       <tr><td class="mono">GET /api/hmi/config</td><td>태블릿</td><td>재료(타일) 크기 150 × 150 mm</td><td>처음 한 번</td><td></td></tr>
       <tr><td class="mono">GET /api/status</td><td>태블릿</td><td>로봇 연결 여부 (관절값을 1초 안에 받았으면 연결됨, 버튼 없이 자동), 진행 단계 (<code>ready</code>, <code>cutting</code>, <code>moving</code>, <code>done</code>, <code>aborted</code>)</td><td class="num">1초마다</td><td>진행 단계는 지금 항상 <code>ready</code> <span class="tag no">미구현</span></td></tr>
       <tr><td class="mono">GET /api/robot/pose</td><td>태블릿</td><td>관절 6개(도), 칼끝 위치, 받는 곳별 수신 상태, 칼날 방향(<span class="mono">blade_screen_deg</span>: 관절 6개 순기구학으로 위에서 본 방향, 홈 = ↓ = 0)</td><td class="num">0.2초마다</td><td></td></tr>
-      <tr><td class="mono">(작업 지시)</td><td>태블릿</td><td>두 점 좌표로 자를 선, 작업 여러 개 대기열</td><td>누를 때</td><td>다시 만드는 중 (예전 간격·등분 API 삭제) <span class="tag no">미구현</span></td></tr>
+      <tr><td class="mono">POST /api/batches</td><td>태블릿</td><td>작업 시작: 대기열을 묶음 1개 + 선 N개로 저장, 선 번호 돌려줌</td><td>누를 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/orders</td><td>태블릿</td><td>주문서 "확인": 모양별 개수 저장, 주문번호 돌려줌</td><td>누를 때</td><td></td></tr>
       <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음): 로봇에 <span class="mono">motion/move_stop</span>(stop_mode 1) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지</td><td>누를 때</td><td>정지 서비스가 없으면 503</td></tr>
-      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2}</span>를 safe_arm <span class="mono">line_follow.py</span>로 실행 (지그 위 5 mm 공중, 좌표는 (x, −y)로 넘김)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
+      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2, line_id}</span>를 safe_arm <span class="mono">line_follow.py</span>로 실행 (지그 위 5 mm 공중, 좌표는 (x, −y)로 넘김)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
       <tr><td class="mono">GET /api/robot/follow-line</td><td>태블릿</td><td>실행 상태 <span class="mono">idle·running·done·failed·stopped</span> + 로그 마지막 12줄</td><td class="num">1초마다 (실행 중)</td><td></td></tr>
-      <tr><td class="mono">GET /api/jobs</td><td>태블릿</td><td>사용 이력 목록 (50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
-      <tr><td class="mono">POST /api/jobs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제</td><td>누를 때</td><td></td></tr>
-      <tr><td class="mono">GET /api/analysis/jobs</td><td>노트북</td><td>기간별 결과 개수, 날짜별 개수, 실패·중단·미측정 목록</td><td class="num">30초마다</td><td></td></tr>
-      <tr><td class="mono">GET /api/jobs/&lt;id&gt;</td><td>노트북</td><td>작업 한 건 전체 + 측정값</td><td>누를 때</td><td></td></tr>
-      <tr><td class="mono">PUT /api/jobs/&lt;id&gt;/measurement</td><td>노트북</td><td>잘린 정도·깊이·메모 저장</td><td>누를 때</td><td></td></tr>
+      <tr><td class="mono">GET /api/lines</td><td>태블릿</td><td>사용 이력 목록 (선 기준, 50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/logs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김)</td><td>누를 때</td><td></td></tr>
+      <tr><td class="mono">GET /api/lines/&lt;id&gt;, PUT …/measurement</td><td>—</td><td>선 한 개 + 측정값 / 측정값 저장 (자른 선만)</td><td>—</td><td>쓰는 화면 없음</td></tr>
       <tr><td class="mono">GET /health</td><td>서비스</td><td>서버 살아 있는지</td><td>켤 때</td><td></td></tr>
     </tbody>
   </table>
@@ -393,11 +392,15 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
   <table>
     <thead><tr><th>테이블</th><th>한 줄 = </th><th>주요 열</th><th>누가 쓰나</th></tr></thead>
     <tbody>
-      <tr><td class="mono">cut_jobs</td><td>작업 지시 한 건</td><td>입력 방식, 재료 크기, 가로·세로 횟수·간격, 상태(<code>not_sent</code>·<code>running</code>·<code>completed</code>·<code>failed</code>·<code>aborted</code>), 원인 메시지, 시각</td><td>태블릿 작업 지시</td></tr>
-      <tr><td class="mono">cut_measurements</td><td>작업 한 건의 절단 결과 측정</td><td>잘린 정도(<code>full</code>·<code>partial</code>·<code>none</code>), 깊이 mm, 메모</td><td>노트북 분석 화면</td></tr>
+      <tr><td class="mono">orders, order_items</td><td>주문서 한 건 / 모양 한 줄</td><td>주문번호, 시각, 전체 장수 / 모양, 개수, 그때 tile.json 선</td><td>태블릿 주문서 "확인"</td></tr>
+      <tr><td class="mono">cut_batches</td><td>"작업 시작" 한 번</td><td>타일 크기, 상태, 시각</td><td>태블릿 작업 시작</td></tr>
+      <tr><td class="mono">cut_lines</td><td>대기열의 선 하나</td><td>화면 좌표, 지그 좌표, 순서, 상태(<code>waiting</code>·<code>running</code>·<code>completed</code>·<code>failed</code>·<code>aborted</code>), 메시지, 시작·끝 시각</td><td>태블릿 작업 시작, 서버(로봇 스크립트 끝날 때)</td></tr>
+      <tr><td class="mono">events</td><td>일어난 일 하나</td><td>종류(지금은 <code>estop_pressed</code>만), 시각, 진행 중이던 묶음·선</td><td>서버</td></tr>
+      <tr><td class="mono">cut_measurements</td><td>선 하나의 절단 결과 측정</td><td>잘린 정도(<code>full</code>·<code>partial</code>·<code>none</code>), 깊이 mm, 메모</td><td>(쓰는 화면 없음)</td></tr>
+      <tr><td class="mono">cut_runs, run_samples, transfers, calibrations</td><td>재단 실행 / 순간 위치·힘 / 옮기기 / 보정값</td><td>열만 있음 (<code>docs/DB 설계.md</code>)</td><td><span class="tag no">미구현</span> 로봇 → 웹 넘기는 방식 미정</td></tr>
     </tbody>
   </table>
-  <p><span class="tag no">미구현</span> 로봇 데이터(관절·위치·힘) 기록은 아직 없다. 정해 둔 기록 주기: 작업 중 20 Hz, 대기 중 1 Hz, 알람·상태 변화·연결 끊김은 생길 때 바로.</p>
+  <p>공중 따라가기(지금 HMI "작업 시작")는 재단 실행(<code>cut_runs</code>)에 넣지 않고 선 상태로만 남긴다.</p>
 
   <!-- 9 -->
   <h2 id="startup">9. 켜는 순서와 주의</h2>
