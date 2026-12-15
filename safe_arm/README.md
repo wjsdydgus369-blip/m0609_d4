@@ -1,6 +1,6 @@
 # safe_arm — 폼보드 재단 로봇
 
-Doosan M0609 + OnRobot RG2(칼 쥠)로 폼보드를 자르는 로봇팔(그리퍼) 코드. UI 코드는 2026-12-14에 뺐고 `ui/` 폴더만 비워 두었다.
+Doosan M0609 + OnRobot RG2(칼 쥠)로 폼보드를 자르는 로봇팔(그리퍼) 코드. UI(웹 HMI)는 팀 dev/web에 있고, 웹이 cutter/logic/line_cut.py를 실행한다.
 모든 실행은 통합 실행 파일 **`safe_arm.sh`** 하나로 하고, PC마다 다른 값은 **`config.env`** 에만 둔다.
 
 ---
@@ -13,15 +13,11 @@ Doosan M0609 + OnRobot RG2(칼 쥠)로 폼보드를 자르는 로봇팔(그리�
 │   ├── safe_arm.sh              통합 실행 파일
 │   ├── config.env               환경 설정 (PC마다 고치는 곳)
 │   ├── README.md
-│   ├── ui/                      UI 자리 (비어 있음: screen/ server/ robot_link/ data/ 폴더만)
 │   ├── arm/                     로봇팔 (ROS2 워크스페이스)
 │   │   └── src/
-│   │       ├── cutter/cutter/ui_comm/     UI 쪽 통신 (비어 있음 · 설계 승인 대기)
 │   │       ├── cutter/cutter/logic/       재단 실행 코드: line_cut.py(실행부, 웹 HMI가 실행) + 모듈 safety·frame·blade·contact·cut_pass·record·mat_state, 값 params·materials·positions
 │   │       ├── cutter/test/               시험 코드: cut_force_dsr.py(힘 측정), place_pad.py, line_follow.py(공중 선 따라가기), jig_tour.py(공중 위치 확인)
-│   │       ├── cutter/cutter/robot_comm/  내부 통신 (비어 있음 · 설계 승인 대기)
-│   │       ├── cutter/logs/               절단 기록 CSV
-│   │       └── cutter_msgs/               UI ↔ 로봇팔 메시지 (비어 있음)
+│   │       └── cutter/logs/               재단 기록 CSV, 웹 실행 로그, mat_state.json
 └── ws_dsr/                      두산 드라이버 워크스페이스 (별도 설치, 2장)
 ```
 
