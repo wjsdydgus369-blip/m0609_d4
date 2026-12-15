@@ -99,6 +99,11 @@ HMI 왼쪽 위 "로봇 상태" 버튼(로그 페이지 버튼 아래)으로 이�
 - 구현: `robot_monitor.py` — Flask 프로세스 안에서 ROS 2 노드(`hmi_robot_monitor`)를 백그라운드 스레드로 돌린다. 처음 `/api/robot/pose`를 부를 때 시작한다.
 
 **ROS 환경**: 로봇 드라이버는 다른 기기(discovery server `172.24.0.149:11811`, 로봇과 유선 연결)에서 돌고, 이 서버는 discovery server를 통해 토픽을 받는다. 서버를 띄울 때 ROS 환경이 있어야 한다.
+- **실시간 3D 로봇 모습 (12-15)**: 두산 공식 로봇 모양(`dsr_description2`의 `m0609.urdf` + `meshes/m0609_white/*.dae`, Apache 2.0)을 실제 관절값으로 움직인다. 티칭 펜던트 화면을 가져온 게 아니라 두산이 ROS용으로 공개한 같은 모델이다.
+  - 관절값은 `/api/robot/joints/stream`(SSE, 초당 20번)으로 받고 그 사이를 부드럽게 이어 그린다. 손가락으로 돌리기·두 손가락 확대, "처음 시점 / 위에서 / 지그 가까이" 버튼.
+  - 칼(주황 막대): 플랜지에서 칼끝 (1.5, −10.5, 211.2) mm. 팀원 `positions.py`의 관절값 + TP 위치 두 쌍(JIG_CENTER, JIG2, 둘 다 공중)에서 거꾸로 계산, 두 점이 0.5 mm 안에서 맞음. TP 등록값은 아님.
+  - 자재 150 mm 네모와 빨간 점(자재 원점) = safe_arm `positions.py`의 `MATERIAL_POINT`, `PHI`, `JIG_Z`를 그때그때 읽는다(숫자 복사 안 함).
+  - 파일: `robot_model.py`(모델·지그 값), `static/hmi_robot_3d.js`, `static/vendor/three/`(three.js 0.169.0, MIT, npm 무결성 확인 후 그대로 넣음). 태블릿은 인터넷 없이 이 서버에서 받는다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -119,6 +124,9 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/robot/pose` | 로봇 관절 6개(도), 칼끝 위치(베이스 기준), 받는 곳별 수신 상태 (읽기 전용) |
 | `POST /api/orders` | 주문서 "확인" `{counts: {A: 2, …}}` (모양마다 0~5, 전체 2~8) → 주문 저장, 주문번호(`order_id`) 돌려줌 |
 | `GET /api/orders/<order_id>` | 주문 한 건과 모양별 개수 |
+| `GET /api/robot/joints/stream` | 관절 6개(도)를 초당 20번 계속 보냄(SSE, 연결 하나 최대 5분, 끊기면 브라우저가 다시 붙음). 로봇 상태 페이지 3D 그림용 |
+| `GET /api/robot/model` | 3D 그림용 로봇 관절 구조·모양 파일 이름(m0609.urdf), 칼끝 위치, 지그 자리(positions.py) |
+| `GET /robot-model/mesh/<이름>` | 두산 로봇 모양 파일(.dae), `MF0609_숫자_숫자.dae`만 |
 | `POST /api/batches` | HMI "작업 시작" `{lines: [{x1, y1, x2, y2}, …]}` → 묶음 1개 + 선 N개 저장, `{batch_id, lines: [{line_id, seq}]}` |
 | `GET /api/lines?limit=50&offset=0&status=&line_id=` | 선 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
 | `GET /api/lines/<line_id>` | 선 한 개 + `measurable`(실제로 자른 선인지) + `measurement` |

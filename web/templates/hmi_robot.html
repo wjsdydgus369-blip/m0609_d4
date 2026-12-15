@@ -7,6 +7,8 @@
   <title>로봇 상태 · m0609_d4</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
   <script src="{{ url_for('static', filename='hmi_robot.js') }}" defer></script>
+  <script type="importmap">{"imports": {"three": "{{ url_for('static', filename='vendor/three/three.module.js') }}"}}</script>
+  <script type="module" src="{{ url_for('static', filename='hmi_robot_3d.js') }}"></script>
 </head>
 <body>
   <div class="hmi robot">
@@ -20,6 +22,23 @@
       <p id="ros-error" class="robot-error" hidden></p>
 
       <div class="robot-cards">
+        <article class="robot-card robot-view" aria-labelledby="view-title">
+          <div class="robot-card-head">
+            <h2 id="view-title">실시간 로봇 모습 <span class="unit">실제 관절값으로 움직임</span></h2>
+            <span id="view-state" class="link">모델 불러오는 중</span>
+          </div>
+          <div id="robot-3d" class="robot-3d" role="img" aria-label="로봇 3D 모습. 손가락으로 돌리고 두 손가락으로 확대">
+            <div class="view-buttons">
+              <button type="button" data-view="front">처음 시점</button>
+              <button type="button" data-view="top">위에서</button>
+              <button type="button" data-view="jig">지그 가까이</button>
+            </div>
+            <p class="view-legend"><i class="lg-knife"></i>칼(끝까지 막대) <i class="lg-tile"></i>지그 위 자재 150 mm</p>
+            <p id="view-error" class="view-error" hidden></p>
+          </div>
+        </article>
+
+        <div class="robot-side">
         <article class="robot-card" aria-labelledby="joints-title">
           <div class="robot-card-head">
             <h2 id="joints-title">관절 각도 <span class="unit">도(°)</span></h2>
@@ -41,6 +60,7 @@
             <div><dt>A</dt><dd>–</dd></div><div><dt>B</dt><dd>–</dd></div><div><dt>C</dt><dd>–</dd></div>
           </dl>
         </article>
+        </div>
       </div>
 
       <footer class="robot-foot">
@@ -52,6 +72,7 @@
           </tbody>
         </table>
         <p id="ros-env" class="robot-env"></p>
+        <p class="robot-env">로봇 모양: 두산 dsr_description2 (Apache 2.0) · 화면: three.js (MIT)</p>
       </footer>
     </section>
   </div>

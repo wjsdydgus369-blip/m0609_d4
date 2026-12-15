@@ -7,7 +7,9 @@ from pathlib import Path
 import sqlite3
 from datetime import datetime
 
-from flask import Flask, abort, g, render_template, request
+import time
+
+from flask import Flask, Response, abort, g, render_template, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 
@@ -96,6 +98,7 @@ def blade():
         _blade = BladeDirection()
     return _blade
 
+JOINT_STREAM_HZ = 20   # 로봇 상태 페이지 3D 그림 갱신 (관절 토픽은 약 110 Hz로 들어옴)
 
 def create_app():
     app = Flask(__name__)
@@ -355,6 +358,45 @@ def create_app():
             connection.execute("DELETE FROM cut_batches")   # 선·실행·샘플·옮기기·측정은 따라 지워진다(ON DELETE CASCADE)
             connection.execute("DELETE FROM sqlite_sequence WHERE name IN "
                                "('cut_batches', 'cut_lines', 'cut_runs', 'transfers', 'events')")
+    # ── 로봇 상태 페이지 3D 그림 (읽기 전용) ──
+    @app.get("/api/robot/model")
+    def robot_model_info():
+        """3D 그림용 로봇 모양·관절 구조(m0609.urdf), 칼끝 위치, 지그 자리(positions.py)."""
+        import robot_model
+        model = robot_model.load_model()
+        model["jig"], model["jig_error"] = robot_model.load_jig()
+        return model
+
+    @app.get("/robot-model/mesh/<name>")
+    def robot_mesh(name):
+        """두산 공식 로봇 모양 파일(.dae). 이름 규칙에 맞는 것만 보낸다."""
+        import robot_model
+        folder = robot_model.mesh_dir()
+        if folder is None or not robot_model.MESH_NAME.fullmatch(name):
+            abort(404)
+        response = send_from_directory(folder, name, mimetype="model/vnd.collada+xml")
+        response.cache_control.max_age = 86400
+        return response
+
+    @app.get("/api/robot/joints/stream")
+    def robot_joint_stream():
+        """관절 6개(도)를 초당 JOINT_STREAM_HZ번 계속 보낸다(SSE). 연결 하나는 최대 5분, 끊기면 브라우저가 다시 붙는다."""
+        from robot_monitor import monitor
+        monitor.ensure_started()
+
+        def events():
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                snapshot = monitor.snapshot()
+                joints = snapshot["joints_deg"]
+                data = {"deg": [round(j["deg"], 3) for j in joints] if joints else None,
+                        "age_s": snapshot["joints_age_s"]}
+                yield f"data: {json.dumps(data)}\n\n"
+                time.sleep(1 / JOINT_STREAM_HZ)
+
+        return Response(events(), mimetype="text/event-stream",
+                        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
         return {"deleted": deleted, "backup": backup_path.name}
 
     @app.post("/api/estop")

@@ -374,6 +374,8 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
       <tr><td class="mono">GET /api/hmi/config</td><td>태블릿</td><td>재료(타일) 크기 150 × 150 mm</td><td>처음 한 번</td><td></td></tr>
       <tr><td class="mono">GET /api/status</td><td>태블릿</td><td>로봇 연결 여부 (관절값을 1초 안에 받았으면 연결됨, 버튼 없이 자동), 진행 단계 (<code>ready</code>, <code>cutting</code>, <code>moving</code>, <code>done</code>, <code>aborted</code>)</td><td class="num">1초마다</td><td>진행 단계는 지금 항상 <code>ready</code> <span class="tag no">미구현</span></td></tr>
       <tr><td class="mono">GET /api/robot/pose</td><td>태블릿</td><td>관절 6개(도), 칼끝 위치, 받는 곳별 수신 상태, 칼날 방향(<span class="mono">blade_screen_deg</span>: 관절 6개 순기구학으로 위에서 본 방향, 홈 = ↓ = 0)</td><td class="num">0.2초마다</td><td></td></tr>
+      <tr><td class="mono">GET /api/robot/joints/stream</td><td>태블릿</td><td>로봇 상태 페이지 3D 그림: 관절 6개(도)를 계속 보냄(SSE)</td><td class="num">초당 20번</td><td>읽기 전용</td></tr>
+      <tr><td class="mono">GET /api/robot/model</td><td>태블릿</td><td>3D 그림용 로봇 구조(m0609.urdf), 칼끝 위치, 지그 자리</td><td>페이지 열 때</td><td></td></tr>
       <tr><td class="mono">POST /api/batches</td><td>태블릿</td><td>작업 시작: 대기열을 묶음 1개 + 선 N개로 저장, 선 번호 돌려줌</td><td>누를 때</td><td></td></tr>
       <tr><td class="mono">POST /api/orders</td><td>태블릿</td><td>주문서 "확인": 모양별 개수 저장, 주문번호 돌려줌</td><td>누를 때</td><td></td></tr>
       <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음): 로봇에 <span class="mono">motion/move_stop</span>(stop_mode 1) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지</td><td>누를 때</td><td>정지 서비스가 없으면 503</td></tr>
