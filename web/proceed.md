@@ -365,6 +365,12 @@
     - 서버 기본 경로(`~/ws_cobot_pjt/safe_arm`)는 일부러 피함 → `SAFE_ARM_DIR`를 넣기 전까지 HMI "작업 시작"은 503(로봇 안 움직임).
     - 파이썬 파일 문법 확인만 함(실행 안 함). `config.env`의 `WS_DSR`은 `$HOME/ws_cobot_pjt/ws_dsr`라 이 노트북 경로와 다름(`safe_arm.sh`를 쓸 때만 영향, 웹 연동은 서버의 ROS 환경을 씀).
 
+50. **5000 서버에 safe_arm 연결 (사용자 승인)**
+    - `~/.config/systemd/user/hyopdong-flask.service`에 `Environment=SAFE_ARM_DIR=%h/rokey_ws/ws_cobot_pjt/safe_arm` 추가 → daemon-reload·재시작. 이전 파일은 스크래치에 백업.
+    - 이제 HMI "작업 시작" = 실제 로봇이 지그 위 5 mm 공중에서 선을 따라감. 화면 비상정지로 멈출 수 있음(물리 비상정지가 기본).
+    - 확인(로봇 안 움직임): 서비스 환경에 SAFE_ARM_DIR 들어감, `line_follow.py` 있음, 서버 파이썬으로 rclpy·DR_init·positions import 됨(MATERIAL 150, OVERRUN 10, LEAD_IN 10), follow-line 상태 idle.
+    - 아직: 실제 로봇으로 "작업 시작"·화면 비상정지 시험. 그때 TP에서 공구·TCP `knife_tmp` 선택 필요(스크립트가 확인).
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
