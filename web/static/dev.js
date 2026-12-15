@@ -163,7 +163,7 @@ function renderSupply(name) {
 async function emergencyStop() {
   try {
     await api("/api/estop", { method: "POST" });
-    toast("비상정지 신호를 보냈어요.");
+    toast("로봇에 정지 신호를 보냈어요.");
   } catch (error) {
     toast(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", true);
   }

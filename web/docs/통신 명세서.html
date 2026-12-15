@@ -375,7 +375,9 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
       <tr><td class="mono">GET /api/status</td><td>태블릿</td><td>로봇 연결 여부 (관절값을 1초 안에 받았으면 연결됨, 버튼 없이 자동), 진행 단계 (<code>ready</code>, <code>cutting</code>, <code>moving</code>, <code>done</code>, <code>aborted</code>)</td><td class="num">1초마다</td><td>진행 단계는 지금 항상 <code>ready</code> <span class="tag no">미구현</span></td></tr>
       <tr><td class="mono">GET /api/robot/pose</td><td>태블릿</td><td>관절 6개(도), 칼끝 위치, 받는 곳별 수신 상태, 칼날 방향(<span class="mono">blade_screen_deg</span>: 관절 6개 순기구학으로 위에서 본 방향, 홈 = ↓ = 0)</td><td class="num">0.2초마다</td><td></td></tr>
       <tr><td class="mono">(작업 지시)</td><td>태블릿</td><td>두 점 좌표로 자를 선, 작업 여러 개 대기열</td><td>누를 때</td><td>다시 만드는 중 (예전 간격·등분 API 삭제) <span class="tag no">미구현</span></td></tr>
-      <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음)</td><td>누를 때</td><td>503 <span class="tag no">미구현</span></td></tr>
+      <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음): 로봇에 <span class="mono">motion/move_stop</span>(stop_mode 1) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지</td><td>누를 때</td><td>정지 서비스가 없으면 503</td></tr>
+      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2}</span>를 safe_arm <span class="mono">line_follow.py</span>로 실행 (지그 위 5 mm 공중, 좌표는 (x, −y)로 넘김)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
+      <tr><td class="mono">GET /api/robot/follow-line</td><td>태블릿</td><td>실행 상태 <span class="mono">idle·running·done·failed·stopped</span> + 로그 마지막 12줄</td><td class="num">1초마다 (실행 중)</td><td></td></tr>
       <tr><td class="mono">GET /api/jobs</td><td>태블릿</td><td>사용 이력 목록 (50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
       <tr><td class="mono">POST /api/jobs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제</td><td>누를 때</td><td></td></tr>
       <tr><td class="mono">GET /api/analysis/jobs</td><td>노트북</td><td>기간별 결과 개수, 날짜별 개수, 실패·중단·미측정 목록</td><td class="num">30초마다</td><td></td></tr>

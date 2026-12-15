@@ -279,6 +279,7 @@ async function startJobs() {
         await wait(1000);
         result = await api("/api/robot/follow-line");
       }
+      if (result.state === "stopped") throw Object.assign(new Error("비상정지로 작업을 멈췄어요."), { status: 500 });
       if (result.state !== "done") throw Object.assign(new Error(result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."), { status: 500 });
       job.status = "done";
       render();
@@ -360,7 +361,7 @@ async function loadConfig() {
 async function emergencyStop() {
   try {
     await api("/api/estop", { method: "POST" });
-    showMessage("비상정지 신호를 보냈어요.", "bad");
+    showMessage("로봇에 정지 신호를 보냈어요.", "bad");
   } catch (error) {
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", "bad");
   }

@@ -30,7 +30,7 @@ python3 -m venv .venv
 
 ## 개발자 페이지 (노트북, `/analysis`)
 
-2026-12-14 사용자 시안으로 예전 "데이터 분석" 화면을 대체했다(예전 화면 코드는 git 기록에 있다). 웹은 로봇을 읽기만 한다.
+2026-12-14 사용자 시안으로 예전 "데이터 분석" 화면을 대체했다(예전 화면 코드는 git 기록에 있다). 이 페이지는 로봇을 읽기만 한다(비상정지 버튼 제외).
 
 - 위쪽: 제목 "개발자 페이지"와 **비상정지** 버튼만. 비상정지는 `POST /api/estop`(지금은 로봇 미연결이라 503 → 아래 알림에 "물리 비상정지 버튼을 누르세요").
 - 왼쪽 메뉴: **조그**, **시스템**. 아래에 **제어권** 칸(개발자 / "제어권 반환"). 제어권 반환 버튼은 조그 기능을 만들 때 연결한다(지금은 꺼짐).
@@ -67,7 +67,7 @@ python3 -m venv .venv
 - 재료는 **15cm 정사각형 바닥 타일**이다(2026-12-14 시나리오 변경). 크기는 `app.py`의 `BOARD_WIDTH_MM`, `BOARD_HEIGHT_MM` = **150 × 150 mm** (변수 이름은 DB 열과 맞추려고 그대로 둠). 이전 작업 기록은 당시 크기(300 × 200)를 그대로 갖고 있다.
 - 진행 단계는 **준비 → 재단 → 옮기기(흡착판으로 옮겨 누르기) → 완료**, 그리고 중단.
 - **로봇 연결은 자동**이다(버튼 없음). 관절값 신호(`/dsr01/joint_states`)를 최근 1초 안에 받았으면 아래 상태줄에 "로봇 연결됨", 끊기면 "로봇 미연결". 신호를 받는다는 뜻일 뿐 웹이 로봇을 움직이지는 않는다.
-- 비상정지는 아직 503("준비 전")을 돌려준다. 태블릿 비상정지는 보조용이며 물리 비상정지가 따로 있다.
+- 비상정지 버튼은 로봇에 정지(`move_stop`)를 보내고 실행 중인 로봇 스크립트를 끝낸다. 물리 비상정지가 기본이다. 태블릿 비상정지는 보조용이며 물리 비상정지가 따로 있다.
 
 ### 사용 이력 페이지 (`/hmi/logs`)
 
@@ -122,5 +122,8 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/jobs/<job_id>` | 작업 기록 한 건 전체 (원인 메시지, 재료 크기 포함) + `measurable`(측정 가능 여부), `measurement`(측정값 또는 null). 없으면 404 |
 | `PUT /api/jobs/<job_id>/measurement` | 측정값 저장·수정 `{cut_result: "full"\|"partial"\|"none", depth_mm, memo}`. 미전송·진행 중 작업은 409 |
 | `GET /api/analysis/jobs?period=7d` | 분석용 집계. `period`는 `today`, `7d`, `30d`, `all`. 결과별 개수(`summary`), 날짜별 개수(`daily`, 빈 날은 0), 실패·중단 목록(`problems`), 측정 안 한 작업(`unmeasured`, 각 최근 200건), 잘린 정도별 측정 개수(`cut_results`) |
+| `POST /api/robot/follow-line` | `{x1, y1, x2, y2}` (HMI 좌표 mm) — 선 하나를 safe_arm `line_follow.py`로 실행(지그 위 5 mm 공중 따라가기). 400 형식·범위, 409 실행 중, 503 스크립트 없음. 자세한 것: `docs/safe_arm_연동.md` |
+| `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 |
+| `POST /api/estop` | 화면 비상정지: 로봇에 `move_stop`(Quick stop) → 실행 중 스크립트 끝내기 → 한 번 더 `move_stop`. 정지 서비스가 없으면 503 |
 | `POST /api/jobs/reset` | `{confirm: true}` — 백업 후 작업 기록과 측정값 전체 삭제 |
 | `POST /api/estop` | 비상정지 (로봇 미연결 시 503) |

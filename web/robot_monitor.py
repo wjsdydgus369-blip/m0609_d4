@@ -1,6 +1,7 @@
-"""로봇 현재 자세 읽기 (읽기 전용).
+"""로봇 현재 자세 읽기 + 화면 비상정지.
 
-Flask 프로세스 안에서 ROS 2 노드 하나를 백그라운드 스레드로 돌린다. 로봇에 명령은 보내지 않는다.
+Flask 프로세스 안에서 ROS 2 노드 하나를 백그라운드 스레드로 돌린다.
+로봇에 보내는 명령은 비상정지(motion/move_stop) 하나뿐이다. 움직이는 명령은 safe_arm 로봇 스크립트가 보낸다(safe_arm_link.py).
 - 관절: /dsr01/joint_states (sensor_msgs/JointState). 두산 드라이버는 라디안으로 낸다(dsr_hw_interface2.cpp deg2rad).
   같은 토픽에 발행자가 2개(로봇 100 Hz + 그리퍼 합친 10 Hz)라 joint_1~joint_6 이름으로 골라 쓴다.
 - 칼끝(TCP) 위치: 위치 토픽이 없어서(실시간 토픽 꺼짐) 읽기 서비스 get_current_posx(ref=0, 베이스 기준)를
@@ -25,6 +26,8 @@ POSX_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_current_posx"
 ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
 FORCE_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_tool_force"
 DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/get_ctrl_box_digital_output"
+STOP_SERVICE = f"/{NAMESPACE}/dsr_controller2/motion/move_stop"
+STOP_MODE_QUICK = 1     # DR_QSTOP: Quick stop (Stop Category 2). safe_arm.sh stop·cut_force_dsr와 같은 값
 GRIPPER_OUTPUTS = (1, 2)  # 디지털 출력 1 = 쥐기, 2 = 놓기 (사용자 2026-12-14)
 POSE_POLL_S = 0.2        # 칼끝 위치·힘 읽기 주기(초). 서비스 응답 평균 1~3 ms (2026-12-11 측정)
 DO_POLL_S = 0.5          # 그리퍼 출력 읽기 주기(초)
@@ -50,6 +53,7 @@ class RobotMonitor:
         self.outputs = {}             # {출력 번호: 원래 값}
         self.outputs_at = None
         self.outputs_ready = False
+        self._stop_client = None      # motion/move_stop 클라이언트 (노드가 뜬 뒤 생김)
 
     def ensure_started(self):
         with self._lock:
@@ -64,7 +68,7 @@ class RobotMonitor:
             from rclpy.executors import SingleThreadedExecutor
             from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
-            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce
+            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop
         except ImportError as error:
             self.error = f"ROS 2 환경을 불러오지 못했어요 ({error}). 서버를 ROS 환경으로 실행해야 해요."
             return
@@ -109,11 +113,35 @@ class RobotMonitor:
 
             node.create_timer(POSE_POLL_S, poll_force)
             node.create_timer(DO_POLL_S, poll_outputs)
+            self._stop_request = MoveStop.Request
+            self._stop_client = node.create_client(MoveStop, STOP_SERVICE)
             executor = SingleThreadedExecutor()
             executor.add_node(node)
             executor.spin()
         except Exception as error:  # ROS 쪽 오류가 웹 서버를 멈추지 않게 한다
             self.error = f"ROS 노드 오류: {error}"
+
+    def move_stop(self, timeout_s=2.0):
+        """로봇에 정지(move_stop, Quick stop)를 보낸다. (성공 여부, 실패 이유)를 돌려준다. 다른 스레드(Flask)에서 부른다."""
+        self.ensure_started()
+        deadline = time.monotonic() + timeout_s
+        while self._stop_client is None and self.error is None and time.monotonic() < deadline:
+            time.sleep(0.05)     # 서버를 막 켰을 때: 노드가 뜰 때까지 잠깐 기다림
+        client = self._stop_client
+        if client is None:
+            return False, self.error or "ROS 노드가 아직 준비되지 않았어요"
+        if not client.wait_for_service(timeout_sec=max(0.0, deadline - time.monotonic())):
+            return False, "로봇 드라이버의 정지 서비스가 보이지 않아요"
+        done = threading.Event()
+        future = client.call_async(self._stop_request(stop_mode=STOP_MODE_QUICK))
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(max(0.1, deadline - time.monotonic())):
+            return False, "정지 서비스가 제때 답하지 않았어요"
+        try:
+            ok = bool(future.result().success)
+        except Exception as error:
+            return False, f"정지 서비스 오류: {error}"
+        return ok, None if ok else "로봇이 정지 요청을 거절했어요"
 
     def _on_joints(self, msg):
         values = dict(zip(msg.name, msg.position))

@@ -349,6 +349,17 @@
     - 근거: 로컬 web/ 코드·README·통신 명세서·DB 설계 + dev/arm 9d000b5(positions.py, safe_arm.sh, config.env, 스크립트). 하드웨어 배치는 positions.py 좌표를 1 mm = 1 px로 그림. 확인 안 된 것은 노란 메모, 계획은 회색 점선.
     - 확인: diagrams.net 뷰어(헤드리스 Firefox, 데이터는 URL # 뒤라 서버로 안 감)로 4페이지 렌더링 → 겹침 고쳐 다시 확인.
 
+48. **팀원 커밋 26866e6 합치기 + 화면 비상정지 (사용자 결정)**
+    - 팀원 커밋은 DB가 아니라 로봇 명령 연결이었음: `POST/GET /api/robot/follow-line`(safe_arm `line_follow.py` 실행, 지그 위 5 mm 공중), HMI "작업 시작" 구현.
+    - 순서(사용자 지시): 내 작업 먼저 커밋(60aa2f1) → `git pull --no-rebase`로 합침(3241449, 충돌 없음).
+    - **규칙 변경(사용자 결정)**: "웹은 로봇을 읽기만" → 웹이 safe_arm 로봇 스크립트를 실행해 로봇에 명령을 보낼 수 있음(팀원 방식).
+    - **화면 비상정지 구현**: `POST /api/estop` = `move_stop`(stop_mode 1 Quick stop, safe_arm.sh stop과 같은 값) → 실행 중 스크립트 terminate(2초 뒤 kill) → 끝낸 게 있으면 `move_stop` 한 번 더. 정지 서비스가 없으면 503 + 물리 비상정지 안내(스크립트는 그래도 끝냄). follow-line 상태에 `stopped` 추가, HMI는 "비상정지로 작업을 멈췄어요".
+    - 정지 신호는 `robot_monitor.py` 노드가 보냄(`move_stop()` 메서드 추가).
+    - 사용자: 같은 Wi-Fi 누구나 부를 수 있는 점(3번)은 신경 안 씀, 드라이버 없을 때 스크립트가 계속 기다리는 문제(4번)는 나중에.
+    - 팀원 문서 `docs/safe_arm_연동.md`를 실제 코드 기준으로 고침: `/api/robot/connect` 없음, `stopped`, 화면 비상정지, setup·web·LEAD_IN은 dev/arm 2e8cce1 기준.
+    - 확인(시험 서버 127.0.0.1:5055, 도메인 81, 이 PC 안에서만, 가짜 정지 서비스 + 60초 기다리는 가짜 스크립트): 정지 서비스 없음 → 503 + 스크립트 끝냄·상태 stopped / 있음 → 200, 스크립트 끝냄 / 실행 중 없음 → 200. 가짜 서비스가 stop_mode 1을 3번 받음(2+1). 테스트 프로세스 모두 끔.
+    - 아직: 이 노트북에 safe_arm 폴더·`SAFE_ARM_DIR` 없음 → 지금 "작업 시작"은 503. 실제 로봇으로 화면 비상정지 시험 안 함.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |

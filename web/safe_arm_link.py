@@ -3,7 +3,7 @@
 - 지금은 자르지 않는다: safe_arm의 test/line_follow.py가 지그 윗면 몇 mm 위에서 칼날을 선 방향으로 돌린 뒤 따라간다.
 - 좌표: HMI 화면은 원점 = 자재 왼쪽 위 모서리, X 오른쪽, Y 아래. safe_arm 자재 좌표는 자재가 +X, -Y 쪽이라 (x, -y)로 넘긴다.
   (safe_arm이 지그 원점 + 보정값으로 바꿔 움직인다, 2026-12-15)
-- 한 번에 하나만 돈다. 정지는 물리 비상정지 버튼(화면 비상정지는 아직 로봇에 연결 전).
+- 한 번에 하나만 돈다. 화면 비상정지(POST /api/estop)는 stop_script()로 이 스크립트를 끝내고 로봇에 move_stop을 보낸다.
 """
 
 import os
@@ -20,7 +20,7 @@ FOLLOW_HEIGHT_MM = 5.0       # 지그 윗면 위 높이 (사용자 결정 2026-1
 TILE_MM = 150.0
 
 bp = Blueprint("safe_arm_link", __name__)
-run = {"process": None, "log": None, "line": None}
+run = {"process": None, "log": None, "line": None, "stopped": False}
 
 
 @bp.post("/api/robot/follow-line")
@@ -44,6 +44,7 @@ def follow_line():
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     run["log"] = LOG_DIR / f"line_follow_{os.getpid()}_{len(list(LOG_DIR.glob('line_follow_*.log'))) + 1:03d}.log"
     run["line"] = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
+    run["stopped"] = False
     run["process"] = subprocess.Popen(
         [sys.executable, "-u", str(SCRIPT), str(x1), str(-y1), str(x2), str(-y2), str(FOLLOW_HEIGHT_MM)],
         stdout=open(run["log"], "w"), stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
@@ -56,5 +57,21 @@ def follow_line_status():
         return {"state": "idle", "line": None, "lines": []}
     code = run["process"].poll()
     lines = [t for t in run["log"].read_text(errors="replace").splitlines() if t and not t.startswith("_")]
-    return {"state": "running" if code is None else ("done" if code == 0 else "failed"),
+    state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
+    return {"state": state,
             "line": run["line"], "lines": lines[-12:]}
+
+
+def stop_script(wait_s=2.0):
+    """실행 중인 로봇 스크립트를 끝낸다(다음 동작 명령을 못 보내게). 끝낸 게 있으면 True."""
+    process = run["process"]
+    if process is None or process.poll() is not None:
+        return False
+    run["stopped"] = True
+    process.terminate()
+    try:
+        process.wait(timeout=wait_s)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+    return True

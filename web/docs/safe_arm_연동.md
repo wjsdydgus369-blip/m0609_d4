@@ -1,11 +1,12 @@
 # 5000 서버에 로봇 명령 연결하기 (safe_arm 연동)
 
 - 작성: 2026-12-15, 로봇팔(그리퍼) 담당
-- 기준 코드: dev/web 8bf8989 ("통신 명세서")
+- 커밋: dev/web 26866e6 (부모 8a1433f) · 로봇 스크립트는 dev/arm 2e8cce1 이후 `safe_arm/`
+- 고침: 2026-12-15 웹 담당 — 실제 코드에 맞춰 고치고, 화면 비상정지 추가 내용을 넣음 (아래 "바뀐 점")
 - 받는 사람: 웹·HMI 담당
 
 ## 한 줄 요약
-5000 서버는 지금 로봇을 읽기만 한다. 아래 3곳을 넣으면 HMI 대기열의 선을 로봇이 따라가게 된다. **기존 API, DB, 화면, 모니터 노드, 포트, IP 설정은 바꾸지 않는다.**
+HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 스크립트로 넘겨 로봇이 따라가게 한다(웹 → 로봇 명령은 이 길 하나, 2026-12-15 사용자 결정). DB는 바꾸지 않는다.
 
 ## 역할 나눔 (2026-12-15 결정)
 
@@ -34,7 +35,7 @@
     - 받는 값: `{x1, y1, x2, y2}` (HMI 대기열과 같은 형식, mm, 0~150)
     - 하는 일: safe_arm의 `arm/src/cutter/test/line_follow.py`를 별도 프로세스로 실행한다.
   - `GET /api/robot/follow-line`
-    - 돌려주는 값: `{state: idle|running|done|failed, line, lines}`. `lines`는 로그 마지막 12줄이다.
+    - 돌려주는 값: `{state: idle|running|done|failed|stopped, line, lines}`. `lines`는 로그 마지막 12줄이다. `stopped` = 화면 비상정지로 끝냄.
 - 오류 응답:
   - 400: 숫자가 아님 / 점이 0~150 밖 / 두 점이 같음
   - 409: 이미 실행 중
@@ -62,23 +63,36 @@
   1. 대기열의 선을 하나씩 `POST /api/robot/follow-line`으로 보낸다.
   2. 1초마다 `GET`으로 상태를 확인하고, 작업 status를 `running` → `done`으로 바꾼다.
   3. 실패하면 그 작업을 `waiting`으로 되돌리고, 로그 마지막 줄을 메시지로 띄운 뒤 멈춘다.
-- **바꾸지 않은 것:** 대기열 형식, 다른 함수, `/api/robot/connect`(지금도 503), `robotConnected` 표시
+- **바꾸지 않은 것:** 대기열 형식, 다른 함수, `robotConnected` 표시(관절값 신호로 자동, 연결 버튼과 `/api/robot/connect`는 12-15에 지움)
+- 화면 비상정지로 멈추면 `stopped` → "비상정지로 작업을 멈췄어요" 안내 후 그 작업을 `waiting`으로 되돌리고 멈춘다.
 - **왜:** 화면 버튼과 대기열 설계는 그대로 두고, 비워 둔 연결 지점만 채우기 위해서다.
 
 ## 5000 노트북에 필요한 준비 (코드 밖)
 1. safe_arm 받기: m0609_d4의 `dev/arm` 브랜치에서 `safe_arm/` 폴더
 2. 두산 드라이버 워크스페이스 `ws_dsr` 빌드 (safe_arm/README.md 2장)
-3. `./safe_arm.sh setup`: ROS 경로, ws_dsr, 도메인 80, rmw_fastrtps_cpp, 디스커버리 서버 172.24.0.149:11811, 웹 폴더, 포트 5000
+3. `./safe_arm.sh setup`: ROS_SETUP, WS_DSR, ROS_DOMAIN_ID, RMW_IMPLEMENTATION, DISCOVERY_SERVER, ROBOT_IP, WEB_DIR, WEB_PORT를 물어보고 확인한 뒤 config.env에 저장 (dev/arm 2e8cce1)
 4. 서버 실행 환경에 두 가지가 있어야 한다.
    - ROS + ws_dsr을 source한 환경
    - `SAFE_ARM_DIR=<safe_arm 경로>`
-   - systemd로 띄운다면 서비스 파일의 ExecStart에 `source <ws_dsr>/install/setup.bash`와 `export SAFE_ARM_DIR=…`를 추가한다. 또는 `./safe_arm.sh web <웹 폴더> 5000`으로 띄운다.
+   - 5000 노트북은 systemd 서비스(`hyopdong-flask`)로 띄우고 이미 ws_dsr을 source한다. `SAFE_ARM_DIR`만 서비스 파일에 더하면 된다(아직 안 함 — safe_arm 폴더가 이 노트북에 없음).
+   - `./safe_arm.sh web <웹 폴더> [포트]`도 있다(기본 포트 5055, `0.0.0.0`으로 띄움). 5000 노트북에서는 systemd 서비스와 포트가 겹치지 않게 주의.
 5. TP에서 공구와 TCP `knife_tmp` 선택
 
 ## 지금 동작 범위와 주의
 - **자르지 않는다.** 지그 윗면 위 5mm 공중에서 칼날을 선 방향으로 돌리고, 선을 따라간다.
   - 시작점 10mm 앞에서 내려가고(LEAD_IN), 끝점보다 10mm 더 간다(OVERRUN).
-- 정지는 물리 비상정지 버튼이다. 화면의 비상정지는 아직 로봇에 연결하지 않았다.
-- 12-15 시험(5055)에서 확인한 것:
+- **정지**: 물리 비상정지 버튼이 기본이다. 화면 비상정지(`POST /api/estop`, 웹 담당 12-15 추가)도 동작한다:
+  1. 로봇에 `motion/move_stop` (stop_mode 1 = Quick stop, `safe_arm.sh stop`과 같은 값)
+  2. 실행 중인 로봇 스크립트를 끝냄(terminate, 2초 안에 안 끝나면 kill) — 다음 동작 명령을 못 보내게
+  3. 스크립트를 끝냈으면 `move_stop`을 한 번 더 (그 사이에 나간 명령까지 멈추게)
+  - 정지 서비스가 안 보이면 503 + "물리 비상정지 버튼을 누르세요". 스크립트는 그래도 끝낸다.
+  - 정지 신호는 `robot_monitor.py`의 ROS 노드(`hmi_robot_monitor`)가 보낸다. 웹이 로봇에 직접 보내는 명령은 이것 하나다.
+- 12-15 시험(5055, 로봇팔 담당 보고)에서 확인한 것:
   - 도착 오차 0.1mm 안, 칼날 방향 오차 0.03° 안
   - 400·409 응답 확인
+
+## 바뀐 점 (2026-12-15, 웹 담당)
+- 규칙 변경(사용자 결정): 전에는 "웹은 로봇을 읽기만"이었지만, 이제 웹 → safe_arm 로봇 스크립트 실행으로 로봇 명령을 보낸다.
+- 화면 비상정지 구현(위 "정지"), `follow-line` 상태에 `stopped` 추가.
+- 고친 설명: `/api/robot/connect`는 지금 없음(로봇 연결은 관절값 신호로 자동). `safe_arm.sh setup`·`web`은 dev/arm 2e8cce1에 있음. `LEAD_IN`(= OVERRUN 10 mm)은 dev/arm 2e8cce1의 `positions.py`·`line_follow.py`에 있음.
+- 아직 안 한 것: 이 노트북(5000)에 safe_arm 폴더·`SAFE_ARM_DIR` 설정. 없으면 "작업 시작"은 503(스크립트 없음)으로 멈춘다.

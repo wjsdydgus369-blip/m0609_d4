@@ -343,7 +343,17 @@ def create_app():
 
     @app.post("/api/estop")
     def emergency_stop():
-        abort(503, description="로봇이 연결되지 않아 비상정지 신호를 보내지 못했어요. 물리 비상정지 버튼을 누르세요.")
+        """화면 비상정지: 로봇에 정지(move_stop) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지.
+        스크립트를 끝내는 사이에 나간 동작 명령까지 멈추려고 정지를 두 번 보낸다. 물리 비상정지를 대신하지 않는다."""
+        from robot_monitor import monitor
+        from safe_arm_link import stop_script
+        first_ok, first_error = monitor.move_stop()
+        script_stopped = stop_script()
+        second_ok, second_error = monitor.move_stop() if script_stopped else (first_ok, first_error)
+        if not (first_ok or second_ok):
+            done = " 실행 중이던 로봇 스크립트는 끝냈어요." if script_stopped else ""
+            abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({first_error}).{done} 물리 비상정지 버튼을 누르세요.")
+        return {"robot_stopped": True, "script_stopped": script_stopped}
 
     @app.get("/health")
     def health():
