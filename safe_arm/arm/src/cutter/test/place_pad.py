@@ -23,6 +23,7 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 
 # TP 사진 값 (BASE 표시). 08 = 처음(집기), 07 = 이후(놓기)
 P_PICK = [429.74, -29.98, 110.05, 179.29, 179.08, 179.83]    # 14508.jpg
+# ⚠ positions.py의 P_PLACE(585.50, -169.92, 135.84)와 다르다. 어느 쪽이 맞는지 미확인
 P_PLACE = [552.83, -202.15, 107.77, 170.57, 179.01, 171.25]  # 14507.jpg
 TOOL_NAME = "Tool Weight"
 ABOVE = 50.0          # 집기·놓기 전 위에서 접근하는 높이 / 접촉 후 들어 올리는 높이 (mm)
@@ -35,8 +36,8 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--tcp", default="knife_tmp", help="사진을 찍을 때 TP에서 선택돼 있던 TCP 이름")
 ap.add_argument("--force", type=float, default=10.0, help="접촉으로 볼 |Fz| N")
 ap.add_argument("--wait", type=float, default=15.0, help="놓기 위치에서 기다리는 시간 s")
-ap.add_argument("--op-speed", type=int, default=35, help="하강(작업) 속도 비율 %")
-ap.add_argument("--move-speed", type=int, default=50, help="이동 속도 비율 %")
+ap.add_argument("--op-speed", type=int, default=35, help="하강(작업) 속도 비율 %%")
+ap.add_argument("--move-speed", type=int, default=50, help="이동 속도 비율 %%")
 a = ap.parse_args()
 
 rclpy.init()

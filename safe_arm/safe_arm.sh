@@ -3,8 +3,9 @@
 #   setup               PC가 바뀌면 먼저: 이 PC의 경로·ROS 설정을 입력받아 확인 후 config.env에 저장
 #   check               ROS2·드라이버·로봇 연결 점검 (움직이지 않음)
 #   driver real|virtual 두산 드라이버 실행 (real = 실제 로봇, virtual = 에뮬레이터)
-#   cut  [옵션]         절단      (logic/cut_force_dsr.py, 예: cut --frame --no-force --dx 0 --dy 150)
-#   pad  [옵션]         흡착판 집기·옮기기 (logic/place_pad.py)
+#   cut x1 y1 x2 y2 [패스] [연장] [--thick=]  두 점 실제 재단 (cutter/logic/line_cut.py, 예: cut 70 0 150 -70 2 --thick=5)
+#   force [옵션]        힘 측정 시험 (test/cut_force_dsr.py, 옛 좌표 주의)
+#   pad  [옵션]         흡착판 집기·옮기기 시험 (test/place_pad.py)
 #   tour [지그 1|2] [높이]  지그 좌표계 등록 + 자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5)
 #   stop                로봇 정지 (move_stop만 보냄)
 #   web [웹 폴더] [포트] 팀 웹 서버(HMI)를 이 PC의 ROS 설정으로 실행하고 태블릿 주소를 알려 줌
@@ -31,6 +32,7 @@ if [ "${1:-}" != "setup" ]; then
   fi
 fi
 LOGIC="$HERE/arm/src/cutter/cutter/logic"
+TESTS="$HERE/arm/src/cutter/test"
 LOGS="$HERE/arm/src/cutter/logs"
 CMD="${1:-help}"; shift || true
 
@@ -106,9 +108,10 @@ PY
     MODE="${1:-real}"
     if [ "$MODE" = "real" ]; then H="$ROBOT_IP"; else H="127.0.0.1"; fi
     exec ros2 launch m0609_rg2_bringup bringup.launch.py mode:="$MODE" host:="$H" port:="$ROBOT_PORT" model:="$ROBOT_MODEL" ;;
-  cut)  cd "$LOGS"; exec python3 -u "$LOGIC/cut_force_dsr.py" "$@" ;;
-  pad)  cd "$LOGS"; exec python3 -u "$LOGIC/place_pad.py" "$@" ;;
-  tour) cd "$LOGS"; exec python3 -u "$LOGIC/../../test/jig_tour.py" "$@" ;;
+  cut)  cd "$LOGS"; exec python3 -u "$LOGIC/line_cut.py" "$@" ;;
+  force) cd "$LOGS"; exec python3 -u "$TESTS/cut_force_dsr.py" "$@" ;;
+  pad)  cd "$LOGS"; exec python3 -u "$TESTS/place_pad.py" "$@" ;;
+  tour) cd "$LOGS"; exec python3 -u "$TESTS/jig_tour.py" "$@" ;;
   stop)
     timeout 10 python3 - <<'PY'
 import rclpy

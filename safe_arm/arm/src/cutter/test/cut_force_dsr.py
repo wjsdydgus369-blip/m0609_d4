@@ -32,13 +32,16 @@ DSR_ROBOT2 반환값 (dsr_common2/imp/DSR_ROBOT2.py 소스로 확인)
 import argparse
 import csv
 import math
+import os
+import sys
 import time
 from datetime import datetime
 
 import rclpy
 import DR_init
 from dsr_msgs2.srv import MoveStop
-from positions import OVERRUN, OVERRUN_MAX   # 끝점 연장 기본값 (같은 logic 폴더)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))   # positions.py
+from positions import OVERRUN, OVERRUN_MAX   # 끝점 연장 기본값 (cutter/logic)
 
 ROBOT_ID = "dsr01"
 ROBOT_MODEL = "m0609"
@@ -46,6 +49,8 @@ DR_init.__dsr__id = ROBOT_ID
 DR_init.__dsr__model = ROBOT_MODEL
 
 # ───────── 여기만 고친다 ─────────
+# ⚠ 아래 P_START, FRAME_X1~3, BOARD_TOP_Z는 2026-12-13 타공판 시절 값이다. 지금 매트·지그(positions.py)와 다르다.
+#   이 파일을 다시 쓰려면 --here로 P_START를 새로 찍고, --frame은 쓰지 않는다(옛 좌표계).
 P_START = [394.50, -109.86, 76.00, 174.00, 179.66, 174.29]   # 2026-12-13 지그 좌표 (70, -150) = 지그 원점 [323.76, 39.79] + 타공판 기울기 0.284도, z = 직전 접촉 65.67 + 약 10mm, 자세는 직전값. 직전 [458.61, -54.43, 66.08, 174.00, 179.66, 174.29] (knife_tmp, --here). 그 이전(GripperDA_v2 기준) [368.47, -75.45, 99.70, 24.03, -179.19, 23.22]
 SIDE_LIMIT = 40.0      # 수평 힘이 이 값(N)을 넘으면 칼 걸림으로 보고 중단
 Z_LIMIT = 40.0         # 끄는 중 Z 힘이 이 값(N)을 넘으면 판에 박힌 것으로 보고 중단 (--no-force 추가 때 함께 넣음)
