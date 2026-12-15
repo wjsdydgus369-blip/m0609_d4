@@ -360,6 +360,11 @@
     - 확인(시험 서버 127.0.0.1:5055, 도메인 81, 이 PC 안에서만, 가짜 정지 서비스 + 60초 기다리는 가짜 스크립트): 정지 서비스 없음 → 503 + 스크립트 끝냄·상태 stopped / 있음 → 200, 스크립트 끝냄 / 실행 중 없음 → 200. 가짜 서비스가 stop_mode 1을 3번 받음(2+1). 테스트 프로세스 모두 끔.
     - 아직: 이 노트북에 safe_arm 폴더·`SAFE_ARM_DIR` 없음 → 지금 "작업 시작"은 503. 실제 로봇으로 화면 비상정지 시험 안 함.
 
+49. **safe_arm 폴더 받기 (dev/arm 30df4ce)**
+    - `git archive origin/dev/arm safe_arm`으로 `~/rokey_ws/ws_cobot_pjt/safe_arm`에 풀었다(ws_dsr 옆, git 저장소 아님, 받은 커밋은 `.from_dev_arm_commit`).
+    - 서버 기본 경로(`~/ws_cobot_pjt/safe_arm`)는 일부러 피함 → `SAFE_ARM_DIR`를 넣기 전까지 HMI "작업 시작"은 503(로봇 안 움직임).
+    - 파이썬 파일 문법 확인만 함(실행 안 함). `config.env`의 `WS_DSR`은 `$HOME/ws_cobot_pjt/ws_dsr`라 이 노트북 경로와 다름(`safe_arm.sh`를 쓸 때만 영향, 웹 연동은 서버의 ROS 환경을 씀).
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
