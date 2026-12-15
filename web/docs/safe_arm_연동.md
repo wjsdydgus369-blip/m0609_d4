@@ -6,7 +6,7 @@
 - 받는 사람: 웹·HMI 담당
 
 ## 한 줄 요약
-HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 스크립트로 넘겨 로봇이 따라가게 한다(웹 → 로봇 명령은 이 길 하나, 2026-12-15 사용자 결정). DB는 바꾸지 않는다.
+HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 스크립트로 넘겨 로봇이 따라가게 한다(웹 → 로봇 명령은 이 길 하나, 2026-12-15 사용자 결정). 선마다 결과(완료·실패·비상정지 중단)와 시각을 DB `cut_lines`에 남긴다(12-15 오후 추가).
 
 ## 역할 나눔 (2026-12-15 결정)
 
@@ -32,13 +32,14 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 **무엇을 하나**
 - Flask Blueprint 하나에 API 2개가 있다.
   - `POST /api/robot/follow-line`
-    - 받는 값: `{x1, y1, x2, y2}` (HMI 대기열과 같은 형식, mm, 0~150)
+    - 받는 값: `{x1, y1, x2, y2, line_id}` (HMI 대기열과 같은 형식, mm, 0~150). `line_id`는 HMI가 작업 시작 때 `POST /api/batches`로 받은 선 번호(없어도 동작, 그때는 DB 기록 안 함)
     - 하는 일: safe_arm의 `arm/src/cutter/test/line_follow.py`를 별도 프로세스로 실행한다.
   - `GET /api/robot/follow-line`
     - 돌려주는 값: `{state: idle|running|done|failed|stopped, line, lines}`. `lines`는 로그 마지막 12줄이다. `stopped` = 화면 비상정지로 끝냄.
 - 오류 응답:
   - 400: 숫자가 아님 / 점이 0~150 밖 / 두 점이 같음
-  - 409: 이미 실행 중
+  - 409: 이미 실행 중 / 이미 실행한 선
+  - 404·400: `line_id`가 DB에 없음 / 좌표가 저장된 값과 다름
   - 503: safe_arm 스크립트가 없음
 - 좌표 변환: HMI 화면(Y 아래)을 safe_arm 자재 좌표(Y 위)로 바꿔 `(x, −y)`로 넘긴다.
 - 로그: `safe_arm/arm/src/cutter/logs/line_follow_<서버PID>_<번호>.log`
@@ -95,4 +96,6 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 - 규칙 변경(사용자 결정): 전에는 "웹은 로봇을 읽기만"이었지만, 이제 웹 → safe_arm 로봇 스크립트 실행으로 로봇 명령을 보낸다.
 - 화면 비상정지 구현(위 "정지"), `follow-line` 상태에 `stopped` 추가.
 - 고친 설명: `/api/robot/connect`는 지금 없음(로봇 연결은 관절값 신호로 자동). `safe_arm.sh setup`·`web`은 dev/arm 2e8cce1에 있음. `LEAD_IN`(= OVERRUN 10 mm)은 dev/arm 2e8cce1의 `positions.py`·`line_follow.py`에 있음.
-- 아직 안 한 것: 이 노트북(5000)에 safe_arm 폴더·`SAFE_ARM_DIR` 설정. 없으면 "작업 시작"은 503(스크립트 없음)으로 멈춘다.
+- 12-15 오후: 이 노트북(5000)에 safe_arm 폴더(dev/arm 30df4ce)와 `SAFE_ARM_DIR` 설정 완료(systemd 서비스).
+- 12-15 오후: DB 기록 추가 — 작업 시작 → 묶음·선 저장, `follow-line`에 `line_id`, 스크립트가 끝나면 서버가 선 상태를 기록(종료 코드 0 → completed, 화면 비상정지 → aborted, 그 밖 → failed + 로그 마지막 줄). 공중 따라가기는 재단 기록(`cut_runs`)에 넣지 않는다. 자세한 것: `docs/DB_표_목록.md`.
+- 아직: 실제 로봇으로 "작업 시작"·화면 비상정지 시험.
