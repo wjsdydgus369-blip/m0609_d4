@@ -372,11 +372,9 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
       <tr><td class="mono">GET /hmi, /hmi/logs, /hmi/robot</td><td>태블릿</td><td>작업 · 사용 이력 · 로봇 상태 화면</td><td>—</td><td></td></tr>
       <tr><td class="mono">GET /analysis</td><td>노트북</td><td>데이터 분석 화면</td><td>—</td><td></td></tr>
       <tr><td class="mono">GET /api/hmi/config</td><td>태블릿</td><td>재료(타일) 크기 150 × 150 mm</td><td>처음 한 번</td><td></td></tr>
-      <tr><td class="mono">GET /api/status</td><td>태블릿</td><td>로봇 연결 여부, 진행 단계 (<code>ready</code>, <code>cutting</code>, <code>moving</code>, <code>done</code>, <code>aborted</code>)</td><td class="num">2초마다</td><td>지금은 항상 <code>ready</code> <span class="tag no">미구현</span></td></tr>
+      <tr><td class="mono">GET /api/status</td><td>태블릿</td><td>로봇 연결 여부 (관절값을 1초 안에 받았으면 연결됨, 버튼 없이 자동), 진행 단계 (<code>ready</code>, <code>cutting</code>, <code>moving</code>, <code>done</code>, <code>aborted</code>)</td><td class="num">1초마다</td><td>진행 단계는 지금 항상 <code>ready</code> <span class="tag no">미구현</span></td></tr>
       <tr><td class="mono">GET /api/robot/pose</td><td>태블릿</td><td>관절 6개(도), 칼끝 위치, 받는 곳별 수신 상태, 칼날 방향(<span class="mono">blade_screen_deg</span>: 관절 6개 순기구학으로 위에서 본 방향, 홈 = ↓ = 0)</td><td class="num">0.2초마다</td><td></td></tr>
       <tr><td class="mono">(작업 지시)</td><td>태블릿</td><td>두 점 좌표로 자를 선, 작업 여러 개 대기열</td><td>누를 때</td><td>다시 만드는 중 (예전 간격·등분 API 삭제) <span class="tag no">미구현</span></td></tr>
-      <tr><td class="mono">POST /api/robot/connect</td><td>태블릿</td><td>로봇 연결</td><td>누를 때</td><td>503 "준비 전" <span class="tag no">미구현</span></td></tr>
-      <tr><td class="mono">POST /api/robot/disconnect</td><td>태블릿</td><td>로봇 연결 해제 (진행 중 작업은 실패로 기록)</td><td>누를 때</td><td></td></tr>
       <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음)</td><td>누를 때</td><td>503 <span class="tag no">미구현</span></td></tr>
       <tr><td class="mono">GET /api/jobs</td><td>태블릿</td><td>사용 이력 목록 (50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
       <tr><td class="mono">POST /api/jobs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제</td><td>누를 때</td><td></td></tr>

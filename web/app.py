@@ -17,7 +17,7 @@ JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
 # 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
 BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
-DISCONNECTED_DURING_JOB = "작업 중 로봇 연결을 해제해 작업을 중단했어요."
+ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 KST = ZoneInfo("Asia/Seoul")
 
 # 사람이 절단 결과를 잴 수 있는 작업 = 로봇이 실제로 움직이고 끝난 작업
@@ -237,30 +237,15 @@ def create_app():
     def hmi_config():
         return {"board_width_mm": BOARD_WIDTH_MM, "board_height_mm": BOARD_HEIGHT_MM}
 
-    # 로봇 연결 상태. ROS 2 연결 기능을 붙이기 전이라 항상 미연결이다.
-    robot = {"connected": False}
-
+    # 로봇 연결 상태는 버튼 없이 자동: 관절값 신호를 최근 ROBOT_SIGNAL_MAX_AGE_S초 안에 받았으면 연결됨.
+    # 신호를 받는다는 뜻일 뿐, 웹이 로봇을 움직일 수 있다는 뜻은 아니다.
     @app.get("/api/status")
     def robot_status():
-        # ROS 2 연결 전이므로 진행 단계는 항상 준비다.
-        return {"robot_connected": robot["connected"], "stage": "ready"}
-
-    @app.post("/api/robot/connect")
-    def robot_connect():
-        # TODO(ROS): 이 노트북의 ROS 2 노드로 discovery server에 붙고 로봇 응답을 확인한 뒤 connected = True.
-        abort(503, description="로봇 연결 기능은 아직 준비 전이에요. ROS 토픽이 정해지면 연결할 수 있어요.")
-
-    @app.post("/api/robot/disconnect")
-    def robot_disconnect():
-        """연결 해제. 진행 중인 작업이 있으면 중단시키고 그 작업을 실패로 기록한다."""
-        # TODO(ROS): 진행 중인 작업이 있으면 로봇에 정지 신호를 보낸 뒤 ROS 노드를 내린다.
-        with database() as connection:
-            failed = connection.execute(
-                "UPDATE cut_jobs SET status = 'failed', message = ? WHERE status = 'running'",
-                (DISCONNECTED_DURING_JOB,),
-            ).rowcount
-        robot["connected"] = False
-        return {"robot_connected": False, "failed_jobs": failed}
+        from robot_monitor import monitor
+        monitor.ensure_started()
+        age = monitor.snapshot()["joints_age_s"]
+        # 작업 보내기를 붙이기 전이므로 진행 단계는 항상 준비다.
+        return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": "ready"}
 
     @app.get("/hmi/logs")
     def operator_logs():

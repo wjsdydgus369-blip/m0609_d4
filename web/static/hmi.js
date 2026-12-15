@@ -3,7 +3,7 @@
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
-const state = { board: null, robotConnected: false, robotBusy: false, stage: "ready", queue: [], mode: "coord", picking: null };
+const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
 const POINT_INPUTS = [["p1x", "p1y"], ["p2x", "p2y"]];
@@ -292,41 +292,9 @@ async function pollStatus() {
     setLink("server-link", true, "서버 연결됨", "");
     setLink("robot-link", status.robot_connected, "로봇 연결됨", "로봇 미연결");
     setStage(status.stage);
-    renderRobotButton(true);
   } catch {
     setLink("server-link", false, "", "서버 연결 끊김");
     setLink("robot-link", false, "", "로봇 상태 모름");
-    renderRobotButton(false);
-  }
-}
-
-// 연결돼 있으면 "로봇 연결 해제", 아니면 "로봇 연결"
-function renderRobotButton(serverOk) {
-  const button = byId("robot-toggle");
-  button.textContent = state.robotConnected ? "로봇 연결 해제" : "로봇 연결";
-  button.classList.toggle("connected", state.robotConnected);
-  button.disabled = !serverOk || state.robotBusy;
-}
-
-async function toggleRobot() {
-  const working = state.stage === "cutting" || state.stage === "moving";
-  if (state.robotConnected && working
-    && !confirm("작업 중이에요. 연결을 해제하면 작업을 중단하고 실패로 기록해요.\n정말 해제할까요?")) return;
-  state.robotBusy = true;
-  renderRobotButton(true);
-  try {
-    if (state.robotConnected) {
-      const result = await api("/api/robot/disconnect", { method: "POST" });
-      showMessage(result.failed_jobs ? "작업을 중단하고 실패로 기록한 뒤 연결을 해제했어요." : "로봇 연결을 해제했어요.", result.failed_jobs ? "warn" : "");
-    } else {
-      await api("/api/robot/connect", { method: "POST" });
-      showMessage("로봇에 연결했어요.");
-    }
-  } catch (error) {
-    showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
-  } finally {
-    state.robotBusy = false;
-    await pollStatus();
   }
 }
 
@@ -388,7 +356,6 @@ for (const button of document.querySelectorAll(".point-pick")) {
 }
 byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
-byId("robot-toggle").addEventListener("click", toggleRobot);
 byId("estop").addEventListener("click", emergencyStop);
 
 setStage("ready");
@@ -396,4 +363,4 @@ restoreState();
 void loadConfig();
 void pollBlade();
 void pollStatus();
-setInterval(pollStatus, 2000);
+setInterval(pollStatus, 1000);
