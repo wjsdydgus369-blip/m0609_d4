@@ -110,6 +110,8 @@ def blade():
 
 def create_app():
     app = Flask(__name__)
+    from safe_arm_link import bp as safe_arm_bp   # 대기열의 선을 safe_arm 로봇 스크립트로 넘김 (공중 따라가기)
+    app.register_blueprint(safe_arm_bp)
     db_path = Path(os.environ.get("CUTTING_DB_PATH") or Path(app.instance_path) / "cutting.db")
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     db_path.parent.mkdir(parents=True, exist_ok=True)

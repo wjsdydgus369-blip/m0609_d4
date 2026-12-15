@@ -263,10 +263,33 @@ function restoreState() {
   }
 }
 
-function startJobs() {
-  if (!state.queue.length) return;
-  // TODO(ROS): 로봇 연동 후 대기열을 서버로 보내고, 서버가 알려 주는 진행에 따라 각 작업 status를 running → done으로 바꾼다.
-  showMessage(state.robotConnected ? "작업 보내기는 아직 연결되지 않았어요." : "로봇이 연결되지 않아 작업을 시작할 수 없어요.", "warn");
+// 2026-12-14 safe_arm 연결(시험): 대기열의 선을 하나씩 서버(/api/robot/follow-line)로 보내 로봇이 지그 위 공중에서 따라가게 한다.
+// 자르지 않는다. 서버가 알려 주는 상태에 따라 각 작업 status를 running → done으로 바꾼다.
+async function startJobs() {
+  if (!state.queue.length || queueLocked()) return;
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  for (const job of state.queue) {
+    job.status = "running";
+    render();
+    try {
+      await api("/api/robot/follow-line", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ x1: job.x1, y1: job.y1, x2: job.x2, y2: job.y2 }) });
+      let result = { state: "running", lines: [] };
+      while (result.state === "running") {
+        await wait(1000);
+        result = await api("/api/robot/follow-line");
+      }
+      if (result.state !== "done") throw Object.assign(new Error(result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."), { status: 500 });
+      job.status = "done";
+      render();
+    } catch (error) {
+      job.status = "waiting";
+      render();
+      showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
+      return;
+    }
+  }
+  showMessage("대기열의 선을 모두 따라갔어요.");
 }
 
 function setStage(stage) {
