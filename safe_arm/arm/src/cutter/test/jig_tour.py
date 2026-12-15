@@ -9,11 +9,12 @@ import sys, time
 import rclpy, DR_init
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, __import__('os').path.join(__import__('os').path.dirname(__import__('os').path.abspath(__file__)), '..', 'cutter', 'logic'))   # positions.py 위치
-from positions import JIG_FRAME_X1 as FRAME_X1, JIG_FRAME_X2 as FRAME_X2, JIG_FRAME_X3 as FRAME_X3, JIG1_ORIGIN, JIG2_ORIGIN, MATERIAL
+from positions import JIG_FRAME_X1 as FRAME_X1, JIG_FRAME_X2 as FRAME_X2, JIG_FRAME_X3 as FRAME_X3, JIG1_ORIGIN, JIG2_ORIGIN, MATERIAL, MAT_X0, MAT_Y0
 JIG_NO = int(sys.argv[1]) if len(sys.argv) > 1 else 1
 CHECK_Z = float(sys.argv[2]) if len(sys.argv) > 2 else 30.0
 ORIGIN = JIG1_ORIGIN if JIG_NO == 1 else JIG2_ORIGIN
 W = H = MATERIAL
+MX, MY = (MAT_X0, MAT_Y0) if JIG_NO == 1 else (0.0, 0.0)   # 자재 원점의 지그 좌표 (지그1: 지그 중심 원점 기준, 2026-12-15). 지그2는 미정
 AIR_Z = 140.0                  # 점 사이 이동 높이 (base z)
 MOVE_SPEED = 50                # 이동 속도 비율 % (사용자 규칙)
 MOVE_VEL, MOVE_ACC, DESC_VEL = 30, 60, 10
@@ -35,7 +36,7 @@ o = coord_transform(posx([0, 0, 0, 0, 0, 0]), jig, DR_BASE)
 print(f"지그{JIG_NO} 좌표계 ID {jig}, 원점 → base {[round(v, 2) for v in o[:3]]} (기대 {ORIGIN[:3]})")
 for nm, pt in (("X1", FRAME_X1), ("X2", FRAME_X2), ("X3", FRAME_X3)):
     print(f"  {nm} 지그 좌표 = {[round(v, 2) for v in coord_transform(posx(pt), DR_BASE, jig)[:3]]}")
-corner_z = [round(coord_transform(posx([x, y, 0, 0, 0, 0]), jig, DR_BASE)[2], 2) for x, y in ((0, 0), (W, 0), (W, -H), (0, -H))]
+corner_z = [round(coord_transform(posx([x, y, 0, 0, 0, 0]), jig, DR_BASE)[2], 2) for x, y in ((MX, MY), (MX + W, MY), (MX + W, MY - H), (MX, MY - H))]
 print(f"  네 모서리 지그 z 0 → base z {corner_z} (기대 모두 {ORIGIN[2]})")
 if jig < 101 or max(abs(o[i] - ORIGIN[i]) for i in range(3)) > 1.0 or max(abs(z - ORIGIN[2]) for z in corner_z) > 0.5:
     print("중단: 원점 또는 모서리 높이가 기대값과 다름 → 움직이지 않음"); rclpy.shutdown(); sys.exit(1)
@@ -43,7 +44,7 @@ change_operation_speed(MOVE_SPEED)
 cur, _ = get_current_posx(DR_BASE)
 r = movel(posx([0, 0, max(AIR_Z - cur[2], 0), 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
 print(f"상승 z {AIR_Z}: movel {r}")
-for nm, (x, y) in (("원점", (0, 0)), ("X끝", (W, 0)), ("대각", (W, -H)), ("Y끝", (0, -H)), ("원점", (0, 0))):
+for nm, (x, y) in (("지그 중심(지그 원점)", (0, 0)), ("자재 원점", (MX, MY)), ("X끝", (MX + W, MY)), ("대각", (MX + W, MY - H)), ("Y끝", (MX, MY - H)), ("자재 원점", (MX, MY))):
     if r != 0:
         break
     b = coord_transform(posx([x, y, CHECK_Z, 0, 0, 0]), jig, DR_BASE)

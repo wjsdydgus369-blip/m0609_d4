@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """UI에서 찍은 선을 공중에서 따라가기 (2026-12-14). DSR_ROBOT2 함수만, def/class 없음. 자르지 않는다(지그 윗면 H mm 위).
-입력은 지그 좌표(positions.py의 지그1 좌표계: 원점 FRAME_X3, 자재는 +X, -Y 쪽). 팀 HMI 화면 좌표 (sx, sy)는 (sx, -sy).
+입력은 자재 좌표(원점 = 자재 왼쪽 위 모서리 material_point, 자재는 +X, -Y 쪽). 팀 HMI 화면 좌표 (sx, sy)는 (sx, -sy).
+지그 좌표계 원점은 왼쪽 위 지그 중심(jig_custom, 2026-12-15), 자재 원점은 지그 좌표 (MAT_X0, MAT_Y0).
 칼날 방향은 팀원 web/blade_direction.py와 같은 약속(화면 ↓ = 0도, 시계 +, 기준 = 관절 (0,0,90,0,90,0))을 DRL 값으로 계산한다 (2026-12-15 전환).
   공구 x축의 평면 방향 yaw = atan2(sa·cb·cc + ca·sc, ca·cb·cc − sa·sc)  (posx a,b,c = ZYZ, get_current_posx)
   기준 yaw는 fkin(기준 관절)로 구한다. 방향 = −wrap(yaw − 기준 yaw). 칼이 45도 넘게 누우면(−cos b < 0.7) 중단.
@@ -14,7 +15,7 @@ import math, os, sys, time
 import rclpy, DR_init
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))
-from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG_FRAME_X3, JIG1_ORIGIN, MATERIAL, OVERRUN, OVERRUN_MAX
+from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG_FRAME_X3, JIG1_ORIGIN, MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0, LEAD_IN
 X1, Y1, X2, Y2 = (float(v) for v in sys.argv[1:5])
 H = float(sys.argv[5]) if len(sys.argv) > 5 else 5.0
 OV = float(sys.argv[6]) if len(sys.argv) > 6 else OVERRUN   # 끝점 연장 mm (positions.OVERRUN)
@@ -29,7 +30,8 @@ if not (all(0 <= v <= MATERIAL for v in (X1, X2)) and all(-MATERIAL <= v <= 0 fo
 if not 0 <= OV <= OVERRUN_MAX:
     print(f"중단: 끝점 연장 {OV:g}mm가 0~{OVERRUN_MAX:g} 밖"); sys.exit(1)
 L = math.hypot(X2 - X1, Y2 - Y1)
-XE, YE = X2 + OV * (X2 - X1) / L, Y2 + OV * (Y2 - Y1) / L   # 연장한 끝점 (지그 좌표, 선 방향으로 OV mm)
+XE, YE = X2 + OV * (X2 - X1) / L, Y2 + OV * (Y2 - Y1) / L   # 연장한 끝점 (자재 좌표, 선 방향으로 OV mm)
+XS, YS = X1 - LEAD_IN * (X2 - X1) / L, Y1 - LEAD_IN * (Y2 - Y1) / L   # 처음 내리는 위치 (자재 좌표, 선 반대 방향으로 LEAD_IN mm)
 rclpy.init()
 node = rclpy.create_node("line_follow", namespace="dsr01"); DR_init.__dsr__node = node
 from DSR_ROBOT2 import (get_tcp, get_current_posx, get_current_posj, set_user_cart_coord, coord_transform, fkin,
@@ -51,12 +53,14 @@ if isinstance(hk, int):
     print("중단: fkin 실패"); rclpy.shutdown(); sys.exit(1)
 ha, hb, hc = (math.radians(v) for v in hk[3:6])
 home_yaw = math.degrees(math.atan2(math.sin(ha) * math.cos(hb) * math.cos(hc) + math.cos(ha) * math.sin(hc), math.cos(ha) * math.cos(hb) * math.cos(hc) - math.sin(ha) * math.sin(hc)))
-b1 = coord_transform(posx([X1, Y1, H, 0, 0, 0]), jig, DR_BASE)
-b2 = coord_transform(posx([XE, YE, H, 0, 0, 0]), jig, DR_BASE)   # 연장한 끝점으로 간다
+# 2026-12-15: 입력 (x, y)는 자재 원점 기준 → 지그 좌표 = (MAT_X0 + x, MAT_Y0 + y). 지그 원점 = 왼쪽 위 지그 중심
+b1 = coord_transform(posx([MAT_X0 + XS, MAT_Y0 + YS, H, 0, 0, 0]), jig, DR_BASE)   # 처음 내리는 위치 (시작점에서 LEAD_IN 앞)
+b2 = coord_transform(posx([MAT_X0 + XE, MAT_Y0 + YE, H, 0, 0, 0]), jig, DR_BASE)   # 연장한 끝점으로 간다
 phi = math.degrees(math.atan2(JIG_FRAME_X2[1] - JIG_FRAME_X1[1], JIG_FRAME_X2[0] - JIG_FRAME_X1[0]))   # 지그 X축이 베이스 X축에서 돈 각(반시계 +)
 target = math.degrees(math.atan2(X2 - X1, Y2 - Y1)) - phi
-print(f"STAGE 준비: 지그 ({X1:g},{Y1:g})→({X2:g},{Y2:g}) 높이 {H:g}, 좌표계 ID {jig}, 목표 칼날 방향 {target:.1f}도(↓=0, 시계 +)")
-print(f"  끝점 연장 {OV:g}mm: 선 길이 {L:.2f} → {L + OV:.2f}, 연장 끝점 지그 ({XE:.2f},{YE:.2f}), 베이스 {[round(v, 2) for v in b2[:3]]}")
+print(f"STAGE 준비: 자재 ({X1:g},{Y1:g})→({X2:g},{Y2:g}) [지그 원점 기준 +({MAT_X0:.2f},{MAT_Y0:.2f})] 높이 {H:g}, 좌표계 ID {jig}, 목표 칼날 방향 {target:.1f}도(↓=0, 시계 +)")
+print(f"  시작점 앞당김 {LEAD_IN:g}mm: 처음 내리는 위치 자재 ({XS:.2f},{YS:.2f}), 지그 ({MAT_X0 + XS:.2f},{MAT_Y0 + YS:.2f}), 베이스 {[round(v, 2) for v in b1[:3]]}")
+print(f"  끝점 연장 {OV:g}mm: 선 길이 {L:.2f} → {L + OV:.2f}, 연장 끝점 자재 ({XE:.2f},{YE:.2f}), 베이스 {[round(v, 2) for v in b2[:3]]}")
 change_operation_speed(MOVE_SPEED)
 cur, _ = get_current_posx(DR_BASE)
 r = movel(posx([0, 0, max(AIR_Z - cur[2], 0), 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
@@ -70,8 +74,16 @@ pa, pb, pc = (math.radians(v) for v in p[3:6])
 now = None if -math.cos(pb) < MIN_DOWN else -((math.degrees(math.atan2(math.sin(pa) * math.cos(pb) * math.cos(pc) + math.cos(pa) * math.sin(pc), math.cos(pa) * math.cos(pb) * math.cos(pc) - math.sin(pa) * math.sin(pc))) - home_yaw + 180.0) % 360.0 - 180.0)
 if now is None:
     print("중단: 칼날 방향을 계산할 수 없음(칼이 누움)"); rclpy.shutdown(); sys.exit(1)
-rot = (target - now + 180.0) % 360.0 - 180.0
+rot0 = (target - now + 180.0) % 360.0 - 180.0
+# 돌릴 방향 고르기 (2026-12-15): rot0, rot0-360, rot0+360은 칼날이 같은 방향이 된다.
+#   돌린 뒤 J6가 ±J6_LIMIT 안인 것만 남기고, 회전량이 작은 것 → (180도 근처처럼 거의 같으면) J6가 0에 가까워지는 것
+#   (정반대 회전을 늘 -180으로 골라 J6가 한쪽으로 쌓여 한계를 넘던 문제, 12-15 로그 008~010)
+cands = sorted((round(abs(c)), abs(j[5] + c), c) for c in (rot0, rot0 - 360.0, rot0 + 360.0) if abs(j[5] + c) <= J6_LIMIT)   # (회전량, |돌린 뒤 J6|, 후보) 순 정렬
+if not cands:
+    print(f"중단: 어느 방향으로 돌려도 6축 한계를 넘음 (J6 {j[5]:.1f}, 돌릴 양 {rot0:+.1f})"); rclpy.shutdown(); sys.exit(1)
+rot = cands[0][2]
 print(f"STAGE 회전: 지금 {now:.1f}도 → 목표 {target:.1f}도, 돌릴 양 {rot:+.1f}도 (C {p[5]:.2f} → {p[5] + rot:.2f}, J6 {j[5]:.1f} → {j[5] + rot:.1f})")
+print("  방향 후보 " + ", ".join(f"{c:+.1f}(J6 {j[5] + c:.1f}{'' if abs(j[5] + c) <= J6_LIMIT else ' 한계 밖'})" for c in (rot0, rot0 - 360.0, rot0 + 360.0)) + f" → {rot:+.1f} 선택")
 if abs(j[5] + rot) > J6_LIMIT:
     print("중단: 6축 한계를 넘음"); rclpy.shutdown(); sys.exit(1)
 if abs(rot) >= 1.0:
@@ -88,7 +100,8 @@ r = movel(posx([b1[0], b1[1], b1[2] + 20.0] + ori), vel=MOVE_VEL, acc=MOVE_ACC, 
 if r == 0:
     r = movel(posx([b1[0], b1[1], b1[2]] + ori), vel=DESC_VEL, acc=DESC_VEL * 4, ref=DR_BASE)
 p, _ = get_current_posx(DR_BASE)
-print(f"STAGE 하강: movel {r}, 지그 {[round(v, 2) for v in coord_transform(posx(list(p)), DR_BASE, jig)[:3]]}")
+q = coord_transform(posx(list(p)), DR_BASE, jig)
+print(f"STAGE 하강: movel {r}, 자재 {[round(q[0] - MAT_X0, 2), round(q[1] - MAT_Y0, 2), round(q[2], 2)]}, 목표 내리는 위치 ({XS:.2f},{YS:.2f}), 차이 {math.hypot(q[0] - MAT_X0 - XS, q[1] - MAT_Y0 - YS):.2f}mm, 원래 시작점까지 {((X1 - (q[0] - MAT_X0)) * (X2 - X1) + (Y1 - (q[1] - MAT_Y0)) * (Y2 - Y1)) / L:.2f}mm(목표 {LEAD_IN:g})")
 if r == 0:
     wait(1.0)
     change_operation_speed(OP_SPEED)
@@ -97,8 +110,9 @@ if r == 0:
     pa, pb, pc = (math.radians(v) for v in p[3:6])
     now = None if -math.cos(pb) < MIN_DOWN else -((math.degrees(math.atan2(math.sin(pa) * math.cos(pb) * math.cos(pc) + math.cos(pa) * math.sin(pc), math.cos(pa) * math.cos(pb) * math.cos(pc) - math.sin(pa) * math.sin(pc))) - home_yaw + 180.0) % 360.0 - 180.0)
     q = coord_transform(posx(list(p)), DR_BASE, jig)
+    q = [q[0] - MAT_X0, q[1] - MAT_Y0, q[2]]   # 자재 좌표로
     past = ((q[0] - X1) * (X2 - X1) + (q[1] - Y1) * (Y2 - Y1)) / L - L   # 원래 끝점을 선 방향으로 지나간 거리
-    print(f"STAGE 따라가기: movel {r}, 도착 지그 {[round(v, 2) for v in q[:3]]}, 연장 끝점과 차이 {math.hypot(q[0] - XE, q[1] - YE):.2f}mm, 원래 끝점을 지나간 거리 {past:.2f}mm(목표 {OV:g}), 칼날 방향 {now if now is None else round(now, 2)}도")
+    print(f"STAGE 따라가기: movel {r}, 도착 자재 {[round(v, 2) for v in q[:3]]}, 연장 끝점과 차이 {math.hypot(q[0] - XE, q[1] - YE):.2f}mm, 원래 끝점을 지나간 거리 {past:.2f}mm(목표 {OV:g}), 칼날 방향 {now if now is None else round(now, 2)}도")
     wait(1.0)
 change_operation_speed(MOVE_SPEED)
 p, _ = get_current_posx(DR_BASE)

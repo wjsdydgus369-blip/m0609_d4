@@ -3,6 +3,7 @@
 각 스크립트는 시작할 때마다 아래 값으로 set_user_cart_coord(x1, x2, x3, pos)를 불러 좌표계를 등록한다.
 좌표계 ID(101~)는 드라이버를 다시 켜면 사라지고 번호도 바뀌므로 저장하지 않는다.
 """
+import math
 
 # ───────── 매트 축 (2026-12-14 커팅매트, logs/mat_frame_touch_*.log·frame_x3_set_*.log) ─────────
 # 세 점은 칼을 매트까지 내려 찍은 위치. 사용자 X축 = X1→X2, X3 = +Y 쪽.
@@ -21,7 +22,15 @@ JIG_Z = 36.92                  # 지그 윗면 base z. 2026-12-14 순응제어 �
 JIG_FRAME_X1 = FRAME_X1[:2] + [JIG_Z] + FRAME_X1[3:]
 JIG_FRAME_X2 = FRAME_X2[:2] + [JIG_Z] + FRAME_X2[3:]
 JIG_FRAME_X3 = FRAME_X3[:2] + [JIG_Z] + FRAME_X3[3:]
-JIG1_ORIGIN = FRAME_X3[:2] + [JIG_Z] + FRAME_X3[3:]   # 2026-12-14 사용자 지시: FRAME_X3 자리를 지그 원점으로, 높이는 잰 지그 윗면
+# 2026-12-15 사용자 지시: 지그 좌표계 원점 = 왼쪽 위 지그 중심(jig_custom.jpg), 자재 원점 = material_point.jpg. 둘 다 TP BASE, 공중에서 찍음 → z는 JIG_Z
+#   이전(12-14): 원점 = FRAME_X3 [225.63, 55.23] (자재 원점으로 씀)
+JIG_CENTER = [235.13, 48.65, JIG_Z, 84.24, -178.80, 84.12]       # jig_custom.jpg: 왼쪽 위 지그 중심. 관절 [14.17, -16.60, 115.04, -1.11, 81.97, 14.34]
+MATERIAL_POINT = [222.42, 58.38, JIG_Z, 87.35, -178.61, 87.25]   # material_point.jpg: 자재 원점(왼쪽 위 모서리). 관절 [17.50, -17.96, 116.22, -1.29, 82.23, 17.71]
+JIG1_ORIGIN = JIG_CENTER
+# 자재 원점의 지그 좌표 = 지그와 자재 사이 보정값. UI 점 (x, y)는 자재 기준 → 지그 좌표 (MAT_X0 + x, MAT_Y0 + y) (2026-12-15 사용자 확정)
+PHI = math.atan2(FRAME_X2[1] - FRAME_X1[1], FRAME_X2[0] - FRAME_X1[0])
+MAT_X0 = (MATERIAL_POINT[0] - JIG_CENTER[0]) * math.cos(PHI) + (MATERIAL_POINT[1] - JIG_CENTER[1]) * math.sin(PHI)
+MAT_Y0 = -(MATERIAL_POINT[0] - JIG_CENTER[0]) * math.sin(PHI) + (MATERIAL_POINT[1] - JIG_CENTER[1]) * math.cos(PHI)
 # 두 번째 재단 위치 (jig_custom2.jpg, 공중에서 찍음 z 141.26). 지그 윗면 높이는 미확인 → 임시로 지그1과 같은 JIG_Z
 #   관절 [-13.37, 6.74, 94.16, -1.84, 78.98, -12.93]
 JIG2_ORIGIN = [396.67, -109.13, JIG_Z, 80.92, -178.23, 80.87]
@@ -40,3 +49,6 @@ P_TOOL_PICK_J = [0.00, 6.70, 112.41, -0.02, 61.21, 0.00]
 # 지금 10은 공중 시험에서 연장이 보이게 넣은 값. 재단 전에 OVERRUN 0으로 자른 뒤 남은 길이 L을 재서 L + 2로 바꾼다
 OVERRUN = 10.0
 OVERRUN_MAX = 20.0     # 이보다 크면 움직이지 않는다 (오타 방지)
+# ───────── 시작점 앞당김 (2026-12-15 사용자 지시: OVERRUN 값을 따름) ─────────
+# 처음 내리는 위치 = 시작점 − LEAD_IN × 선 방향 단위벡터 (자재 좌표). 지그 쪽 변에서 시작하면 지그 위일 수 있음 → 실제 재단 전 지그 범위 검사 필요(미구현)
+LEAD_IN = OVERRUN

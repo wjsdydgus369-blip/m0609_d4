@@ -1,15 +1,35 @@
 #!/usr/bin/env bash
 # safe_arm 통합 실행 파일. 사용법: ./safe_arm.sh <명령> [인자]
-#   setup               ROS2·드라이버 점검, 기록 폴더 생성
+#   setup               PC가 바뀌면 먼저: 이 PC의 경로·ROS 설정을 입력받아 확인 후 config.env에 저장
 #   check               ROS2·드라이버·로봇 연결 점검 (움직이지 않음)
 #   driver real|virtual 두산 드라이버 실행 (real = 실제 로봇, virtual = 에뮬레이터)
 #   cut  [옵션]         절단      (logic/cut_force_dsr.py, 예: cut --frame --no-force --dx 0 --dy 150)
 #   pad  [옵션]         흡착판 집기·옮기기 (logic/place_pad.py)
 #   tour [지그 1|2] [높이]  지그 좌표계 등록 + 자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5)
 #   stop                로봇 정지 (move_stop만 보냄)
+#   web [웹 폴더] [포트] 팀 웹 서버(HMI)를 이 PC의 ROS 설정으로 실행하고 태블릿 주소를 알려 줌
+# PC가 바뀌어도 바로 실행되게: ROS·드라이버·웹 폴더 경로가 이 PC에 없으면 자동으로 찾아 config.env에 넣는다.
+#   그래도 못 찾으면 터미널에서는 setup 입력을 바로 띄운다.
 set -e
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/config.env"
+CFG="$HERE/config.env"
+# ── 이 PC에 맞추기 (2026-12-15): config.env의 경로가 이 PC에 없으면 찾아서 저장 ──
+if [ "${1:-}" != "setup" ]; then
+  if [ ! -f "$ROS_SETUP" ]; then
+    F=$(ls /opt/ros/jazzy/setup.bash /opt/ros/*/setup.bash 2>/dev/null | head -1)
+    if [ -n "$F" ]; then ROS_SETUP="$F"; sed -i "s|^ROS_SETUP=\"[^\"]*\"|ROS_SETUP=\"$F\"|" "$CFG"; echo "[자동] ROS_SETUP=$F (config.env에 저장)"; fi
+  fi
+  if [ ! -f "$WS_DSR/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py" ]; then
+    for F in $(find "$HOME" -maxdepth 4 -type f -path "*/install/setup.bash" 2>/dev/null); do
+      D="${F%/install/setup.bash}"
+      if [ -f "$D/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py" ]; then
+        WS_DSR="$D"; R="${D/#$HOME/\$HOME}"   # 홈 아래면 $HOME/... 으로 저장 (다른 계정 PC에서도 그대로)
+        sed -i "s|^WS_DSR=\"[^\"]*\"|WS_DSR=\"$R\"|" "$CFG"; echo "[자동] WS_DSR=$R (config.env에 저장)"; break
+      fi
+    done
+  fi
+fi
 LOGIC="$HERE/arm/src/cutter/cutter/logic"
 LOGS="$HERE/arm/src/cutter/logs"
 CMD="${1:-help}"; shift || true
@@ -25,17 +45,45 @@ fi
 export ROS_DOMAIN_ID RMW_IMPLEMENTATION
 NEED_ROS=1; case "$CMD" in setup|help|-h) NEED_ROS=0;; esac
 if [ "$NEED_ROS" = 1 ]; then
-  [ -f "$ROS_SETUP" ] || { echo "ROS2가 없음: $ROS_SETUP (config.env 확인)"; exit 1; }
-  [ -f "$WS_DSR/install/setup.bash" ] || { echo "두산 드라이버 빌드가 없음: $WS_DSR/install (config.env 확인)"; exit 1; }
+  if [ ! -f "$ROS_SETUP" ] || [ ! -f "$WS_DSR/install/setup.bash" ]; then
+    echo "이 PC에서 ROS2($ROS_SETUP) 또는 두산 드라이버 빌드($WS_DSR/install)를 찾지 못함"
+    if [ -t 0 ]; then echo "→ 설정 입력을 시작합니다"; "$0" setup || exit 1; exec "$0" "$CMD" "$@"; fi
+    echo "→ ./safe_arm.sh setup 으로 입력"; exit 1
+  fi
   set +e; source "$ROS_SETUP"; source "$WS_DSR/install/setup.bash"; set -e
   export PYTHONPATH="$WS_DSR/install/dsr_common2/lib/dsr_common2/imp:${PYTHONPATH:-}"   # DR_init, DSR_ROBOT2
 fi
 
 case "$CMD" in
   setup)
-    echo "[1/2] ROS2: $( [ -f "$ROS_SETUP" ] && echo 있음 || echo '없음 → ROS2 Jazzy 설치 필요' )"
-    echo "[2/2] 두산 드라이버: $( [ -f "$WS_DSR/install/setup.bash" ] && echo 있음 || echo '없음 → README의 드라이버 설치 참고' )"
-    mkdir -p "$LOGS" "$HERE/logs"; echo "완료" ;;
+    # PC가 바뀌면 먼저 실행: 이 PC의 값을 입력받아 확인한 뒤 config.env에 저장한다 (2026-12-15)
+    echo "이 PC 설정 입력 (Enter = [ ] 안의 지금 값 유지). 모두 확인된 뒤에만 config.env에 저장, 이전 파일은 config.env.bak"
+    declare -A V
+    for KEY in ROS_SETUP WS_DSR ROS_DOMAIN_ID RMW_IMPLEMENTATION DISCOVERY_SERVER ROBOT_IP WEB_DIR WEB_PORT; do
+      CUR=$(sed -n "s/^$KEY=\"\([^\"]*\)\".*/\1/p" "$CFG")   # 파일에 적힌 그대로($HOME 포함)
+      read -r -p "  $KEY [$CUR]: " NEW || NEW=""
+      V[$KEY]="${NEW:-$CUR}"
+    done
+    BAD=0
+    [ -f "${V[ROS_SETUP]}" ] || { echo "  ✗ ROS_SETUP 파일 없음: ${V[ROS_SETUP]} (ROS2 Jazzy 설치 필요)"; BAD=1; }
+    WSX="${V[WS_DSR]/#\$HOME/$HOME}"
+    [ -f "$WSX/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py" ] || { echo "  ✗ WS_DSR에 두산 드라이버 빌드 없음: $WSX/install"; BAD=1; }
+    [ -z "${V[WEB_DIR]}" ] || [ -f "${V[WEB_DIR]/#\$HOME/$HOME}/safe_arm_link.py" ] || { echo "  ✗ WEB_DIR에 safe_arm_link.py 없음: ${V[WEB_DIR]} (비우면 자동으로 찾음)"; BAD=1; }
+    [[ "${V[WEB_PORT]}" =~ ^[0-9]+$ ]] || { echo "  ✗ WEB_PORT가 숫자가 아님: ${V[WEB_PORT]}"; BAD=1; }
+    [[ "${V[ROS_DOMAIN_ID]}" =~ ^[0-9]+$ ]] || { echo "  ✗ ROS_DOMAIN_ID가 숫자가 아님: ${V[ROS_DOMAIN_ID]}"; BAD=1; }
+    [ -z "${V[DISCOVERY_SERVER]}" ] || [[ "${V[DISCOVERY_SERVER]}" =~ ^[0-9.]+:[0-9]+$ ]] || { echo "  ✗ DISCOVERY_SERVER 형식은 IP:포트 (비우면 안 씀): ${V[DISCOVERY_SERVER]}"; BAD=1; }
+    if [ "$BAD" = 1 ]; then echo "저장하지 않음 → 고친 뒤 다시 ./safe_arm.sh setup"; exit 1; fi
+    cp "$HERE/config.env" "$HERE/config.env.bak"
+    for KEY in "${!V[@]}"; do
+      ESC=$(printf '%s' "${V[$KEY]}" | sed 's/[&|\\]/\\&/g')
+      sed -i "s|^$KEY=\"[^\"]*\"|$KEY=\"$ESC\"|" "$HERE/config.env"
+    done
+    mkdir -p "$LOGS" "$HERE/logs"
+    echo "  ✓ 저장: $HERE/config.env"
+    if [ -n "${V[DISCOVERY_SERVER]}" ]; then
+      ping -c 2 -W 1 -q "${V[DISCOVERY_SERVER]%%:*}" >/dev/null 2>&1 && echo "  ✓ 디스커버리 서버 PC 응답 있음" || echo "  ✗ 디스커버리 서버 PC 응답 없음 (같은 망인지, 주소가 맞는지 확인)"
+    fi
+    echo "다음: ./safe_arm.sh check (로봇 응답 확인, 움직이지 않음)" ;;
   check)
     echo "ROS_DOMAIN_ID=$ROS_DOMAIN_ID  RMW=$RMW_IMPLEMENTATION  WS_DSR=$WS_DSR  디스커버리 서버=${ROS_DISCOVERY_SERVER:-안 씀}"
     [ -f "$WS_DSR/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py" ] && echo "DSR_ROBOT2: 있음" || echo "DSR_ROBOT2: 없음 (WS_DSR 확인)"
@@ -71,5 +119,18 @@ f = c.call_async(MoveStop.Request(stop_mode=1)); rclpy.spin_until_future_complet
 print("move_stop:", f.result())
 PY
     ;;
-  *) sed -n '2,9p' "$0" ;;
+  web)
+    WD="${1:-${WEB_DIR:-}}"; WD="${WD/#\$HOME/$HOME}"; PORT="${2:-${WEB_PORT:-5055}}"
+    if [ ! -f "$WD/safe_arm_link.py" ]; then
+      WD=$(dirname "$(find "$HOME" -maxdepth 6 -name safe_arm_link.py -not -path "*/.cache/*" 2>/dev/null | head -1)" 2>/dev/null)
+      [ -f "$WD/safe_arm_link.py" ] || { echo "웹 폴더(safe_arm_link.py)를 못 찾음 → ./safe_arm.sh web <폴더>"; exit 1; }
+      R="${WD/#$HOME/\$HOME}"; sed -i "s|^WEB_DIR=\"[^\"]*\"|WEB_DIR=\"$R\"|" "$CFG"; echo "[자동] WEB_DIR=$R (config.env에 저장)"
+    fi
+    if [ -n "${DISCOVERY_SERVER:-}" ]; then
+      ping -c 1 -W 1 -q "${DISCOVERY_SERVER%%:*}" >/dev/null 2>&1 && echo "디스커버리 서버 PC 응답: 있음" || echo "디스커버리 서버 PC 응답: 없음 → 같은 망인지 확인, 주소가 바뀌었으면 ./safe_arm.sh setup"
+    fi
+    echo "태블릿 주소 (이 PC의 지금 IP):"; for IP in $(hostname -I); do case "$IP" in 172.17.*|*:*) ;; *) echo "  http://$IP:$PORT/hmi";; esac; done
+    export SAFE_ARM_DIR="$HERE"
+    cd "$WD"; exec python3 -m flask --app app run --host 0.0.0.0 --port "$PORT" ;;
+  *) sed -n '2,12p' "$0" ;;
 esac
