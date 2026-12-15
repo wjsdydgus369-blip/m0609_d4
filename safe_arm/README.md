@@ -17,7 +17,7 @@ Doosan M0609 + OnRobot RG2(칼 쥠)로 폼보드를 자르는 로봇팔(그리�
 │   ├── arm/                     로봇팔 (ROS2 워크스페이스)
 │   │   └── src/
 │   │       ├── cutter/cutter/ui_comm/     UI 쪽 통신 (비어 있음 · 설계 승인 대기)
-│   │       ├── cutter/cutter/logic/       내부 로직: cut_force_dsr.py, place_pad.py, positions.py(위치·좌표계 값) / 위치 확인 테스트는 cutter/test/ (jig_tour.py, frame_x3_probe.py, mat_frame.py)
+│   │       ├── cutter/cutter/logic/       내부 로직: cut_force_dsr.py, place_pad.py, positions.py(위치·좌표계 값) / cutter/test/: line_follow.py(UI 선 따라가기, 웹 서버가 실행), jig_tour.py(공중 위치 확인, ./safe_arm.sh tour)
 │   │       ├── cutter/cutter/robot_comm/  내부 통신 (비어 있음 · 설계 승인 대기)
 │   │       ├── cutter/logs/               절단 기록 CSV
 │   │       └── cutter_msgs/               UI ↔ 로봇팔 메시지 (비어 있음)
