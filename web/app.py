@@ -1,5 +1,6 @@
 """m0609_d4 웹 서버: 태블릿 HMI(작업 지시·사용 이력)와 작업 기록 API."""
 
+import json
 import math
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ JOB_STATUSES = ("not_sent", "running", "completed", "failed", "aborted")
 # 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
 BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
+TILE_TYPES_PATH = Path(__file__).with_name("tile.json")   # 타일 종류 A~G와 자르는 선 (mm, 왼쪽 위 원점, Y ↓)
 ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 KST = ZoneInfo("Asia/Seoul")
 
@@ -250,6 +252,19 @@ def create_app():
     @app.get("/hmi/logs")
     def operator_logs():
         return render_template("hmi_logs.html")
+
+    @app.get("/hmi/order")
+    def order_page():
+        # 랜덤 주문서: 타일 종류 A~G를 무작위 개수로 뽑아 보여주기만 한다 (저장 안 함, 로봇에 안 보냄)
+        return render_template("hmi_order.html")
+
+    @app.get("/api/tiles")
+    def tile_types():
+        """tile.json(타일 종류별 자르는 선) 그대로."""
+        try:
+            return json.loads(TILE_TYPES_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            abort(500, description="tile.json을 읽지 못했어요.")
 
     @app.get("/hmi/robot")
     def robot_pose_page():

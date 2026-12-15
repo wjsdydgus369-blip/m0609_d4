@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>주문서 화면 구상 (시안)</title>
+<style>
+:root {
+  --bg: #0e1318; --panel: #171e25; --panel-2: #1f2831; --line: #2c3742;
+  --text: #e8eef4; --muted: #8f9cab; --green: #22b866; --green-dark: #168a4b;
+  --red: #e5484d; --amber: #f2a93b; --blue: #3b8ef2; --board: #d8c7a3; --board-edge: #a8946c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, "Noto Sans KR", sans-serif; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .45; }
+.wrap { max-width: 1320px; margin: 0 auto; padding: 22px 20px 60px; }
+h1 { margin: 0 0 4px; font-size: 26px; }
+.lead { margin: 0 0 18px; color: var(--muted); }
+.lead b { color: var(--text); }
+
+/* 흐름 */
+.flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 22px; padding: 0; list-style: none; counter-reset: s; }
+.flow li { counter-increment: s; position: relative; padding: 12px 14px 12px 50px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.flow li::before { content: counter(s); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--blue); color: #04111f; font-weight: 900; }
+.flow b { display: block; }
+.flow span { color: var(--muted); font-size: 14px; }
+.flow .who { display: inline-block; margin-top: 4px; padding: 1px 8px; border-radius: 99px; font-size: 12px; font-weight: 800; background: var(--panel-2); color: var(--amber); }
+
+/* 화면 틀 (태블릿 1280x714 비율) */
+.screen-title { display: flex; align-items: baseline; gap: 10px; margin: 26px 0 8px; }
+.screen-title h2 { margin: 0; font-size: 20px; }
+.screen-title span { color: var(--muted); font-size: 14px; }
+.tablet { aspect-ratio: 1280 / 714; border: 10px solid #05080b; border-radius: 22px; background: var(--bg); padding: 14px; display: grid; gap: 14px; overflow: hidden; }
+
+/* 1. 주문 넣기 */
+.order { grid-template-columns: minmax(0, 1fr) 360px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 14px; min-height: 0; display: grid; gap: 12px; }
+.panel-head { display: flex; align-items: center; gap: 10px; }
+.panel-head h3 { margin: 0; font-size: 18px; }
+.panel-head .hint { color: var(--muted); font-size: 13px; }
+.shapes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 10px; min-height: 0; }
+.shape { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 6px; padding: 8px 10px 10px; border-radius: 12px; background: var(--panel-2); border: 2px solid var(--line); min-height: 0; }
+.shape.on { border-color: var(--amber); }
+.shape-top { display: flex; justify-content: space-between; align-items: baseline; }
+.shape-name { font-size: 20px; font-weight: 900; }
+.shape-lines { color: var(--muted); font-size: 12px; }
+.tile { width: 100%; height: 100%; min-height: 0; }
+.tile .board { fill: var(--board); stroke: var(--board-edge); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.tile .cut { stroke: var(--red); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.stepper { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; gap: 6px; }
+.stepper button { height: 40px; border: 0; border-radius: 9px; background: var(--bg); font-size: 22px; font-weight: 900; box-shadow: inset 0 0 0 1px var(--line); }
+.stepper output { text-align: center; font-size: 24px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.shape.on .stepper output { color: var(--amber); }
+
+.cart { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.cart-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
+.cart-list li { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 10px; background: var(--panel-2); }
+.cart-list li svg { width: 38px; height: 38px; }
+.cart-list .n { font-size: 20px; font-weight: 900; color: var(--amber); }
+.cart-empty { color: var(--muted); font-size: 14px; }
+.totals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.totals div { padding: 8px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.totals dt { color: var(--muted); font-size: 13px; }
+.totals dd { margin: 0; font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.big { height: 60px; border: 0; border-radius: 12px; background: var(--green); color: #04140a; font-size: 21px; font-weight: 900; box-shadow: 0 3px 0 var(--green-dark); }
+.big:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.warn { color: var(--amber); font-size: 13px; min-height: 18px; margin: 0; }
+
+/* 2. 주문서 */
+.sheet-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; }
+.paper { background: #f6f3ec; color: #1b1f24; border-radius: 6px; padding: 26px 30px; box-shadow: 0 8px 30px rgba(0,0,0,.4); min-height: 420px; }
+.paper header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1b1f24; padding-bottom: 10px; }
+.paper h3 { margin: 0; font-size: 26px; letter-spacing: .1em; }
+.paper .meta { text-align: right; font-size: 14px; color: #4b535c; }
+.paper .meta b { color: #1b1f24; font-size: 18px; }
+.paper table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+.paper th, .paper td { border-bottom: 1px solid #cfc8b8; padding: 8px 6px; text-align: left; font-variant-numeric: tabular-nums; }
+.paper th { font-size: 13px; color: #5c646d; }
+.paper td svg { width: 46px; height: 46px; display: block; }
+.paper .tile .board { fill: #e4d6b5; stroke: #8b7a55; }
+.paper .num { text-align: right; }
+.paper tfoot td { font-weight: 900; border-bottom: 0; border-top: 2px solid #1b1f24; }
+.paper .empty { color: #8a8f95; text-align: center; padding: 40px 0; }
+.side-notes { display: grid; gap: 10px; align-content: start; }
+.note { padding: 12px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 14px; }
+.note h4 { margin: 0 0 6px; font-size: 15px; }
+.note ul { margin: 0; padding-left: 18px; color: var(--muted); }
+.note.q { border-color: #6b4c17; }
+.note.q h4 { color: var(--amber); }
+
+/* 3. 기계 작업 */
+.run { grid-template-columns: minmax(0, 1fr) 360px; }
+.run-now { grid-template-rows: auto auto minmax(0, 1fr); }
+.now-card { display: grid; grid-template-columns: 200px 1fr; gap: 16px; align-items: center; }
+.now-card .tile { width: 200px; height: 200px; }
+.now-info b { font-size: 30px; }
+.now-info p { margin: 4px 0; color: var(--muted); }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.steps span { padding: 10px; border-radius: 10px; background: var(--panel-2); text-align: center; font-weight: 800; color: var(--muted); }
+.steps span.cur { background: var(--green); color: #04140a; }
+.bar { height: 14px; border-radius: 99px; background: var(--panel-2); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: var(--green); }
+.tiles-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
+.tiles-list li { display: grid; grid-template-columns: 34px 34px 1fr auto; gap: 10px; align-items: center; padding: 6px 10px; border-radius: 10px; background: var(--panel-2); font-size: 15px; }
+.tiles-list li svg { width: 34px; height: 34px; }
+.tiles-list .no { color: var(--muted); font-variant-numeric: tabular-nums; }
+.badge { padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 800; background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.mock-tag { display: inline-block; margin-left: 8px; padding: 2px 8px; border-radius: 6px; background: #3a2a0c; color: var(--amber); font-size: 12px; font-weight: 800; vertical-align: middle; }
+
+.decide { margin-top: 30px; padding: 18px 20px; border-radius: 14px; background: var(--panel); border: 1px solid #6b4c17; }
+.decide h2 { margin: 0 0 10px; font-size: 20px; color: var(--amber); }
+.decide ol { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
+.decide li b { color: var(--text); }
+.decide li span { color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>주문서 화면 구상 <span class="mock-tag">시안 · 실제 HMI에 아직 안 넣음</span></h1>
+  <p class="lead">시나리오: <b>현장에서 어떤 모양 타일이 몇 개 필요한지 주문</b> → <b>주문서</b>가 나오고 → 기계가 그 주문서대로 <b>알아서 자른다</b>.
+    아래 1번 화면에서 개수를 직접 눌러 보면 2·3번이 따라 바뀌어요. 모양은 <code>web/tile.json</code>(A~G) 그대로예요.</p>
+
+  <ol class="flow">
+    <li><b>주문 넣기</b><span>모양 고르고 개수 입력</span><br><em class="who">현장 작업자</em></li>
+    <li><b>주문서 확인</b><span>주문번호·모양·개수 한 장으로</span><br><em class="who">현장 작업자 / 관리자</em></li>
+    <li><b>기계가 자르기</b><span>주문서를 타일 1장씩 풀어서 차례로</span><br><em class="who">로봇 (자동)</em></li>
+    <li><b>완료</b><span>몇 장 됐는지, 실패한 장은 다시</span><br><em class="who">기록 → 로그 페이지</em></li>
+  </ol>
+
+  <!-- 1 -->
+  <div class="screen-title"><h2>① 주문 넣기</h2><span>태블릿 화면 · 모양 카드에서 − / + 로 개수</span></div>
+  <div class="tablet order">
+    <section class="panel">
+      <div class="panel-head"><h3>필요한 타일 모양</h3><span class="hint">150 × 150 mm 타일 · 빨간 선이 자르는 곳</span></div>
+      <div id="shapes" class="shapes"></div>
+    </section>
+    <aside class="panel cart">
+      <div class="panel-head"><h3>주문 내용</h3></div>
+      <ul id="cart" class="cart-list"></ul>
+      <dl class="totals">
+        <div><dt>타일 수</dt><dd id="sum-tiles">0장</dd></div>
+        <div><dt>자를 선</dt><dd id="sum-lines">0개</dd></div>
+      </dl>
+      <div style="display:grid;gap:6px">
+        <p id="cart-warn" class="warn"></p>
+        <button id="submit" class="big" type="button" disabled>주문서 만들기</button>
+      </div>
+    </aside>
+  </div>
+
+  <!-- 2 -->
+  <div class="screen-title"><h2>② 주문서</h2><span>"주문서 만들기"를 누르면 나오는 한 장 · 인쇄/보관용</span></div>
+  <div class="sheet-wrap">
+    <article class="paper" id="paper"><p class="empty">① 화면에서 개수를 넣고 "주문서 만들기"를 누르면 여기에 나와요.</p></article>
+    <div class="side-notes">
+      <div class="note">
+        <h4>주문서에 들어가는 것</h4>
+        <ul>
+          <li>주문번호 (서버가 차례로 붙임)</li>
+          <li>주문 시각</li>
+          <li>모양별 개수, 모양마다 자를 선 수</li>
+          <li>합계: 타일 몇 장, 선 몇 개</li>
+          <li>상태: 접수 → 작업 중 → 완료</li>
+        </ul>
+      </div>
+      <div class="note q">
+        <h4>정해야 할 것</h4>
+        <ul>
+          <li>주문한 사람·현장 이름을 적을지</li>
+          <li>주문서를 종이로 뽑을지(프린터), 화면만 볼지</li>
+          <li>주문서를 받으면 바로 기계로 넘길지, 누가 "작업 시작"을 눌러야 할지</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3 -->
+  <div class="screen-title"><h2>③ 기계 작업 화면</h2><span>주문서를 타일 1장씩 풀어서 차례로 · 상태는 로봇이 알려 주는 값으로 바뀜</span></div>
+  <div class="tablet run">
+    <section class="panel run-now">
+      <div class="panel-head"><h3 id="run-title">지금 자르는 타일</h3><span class="hint">아래는 화면 모양만 · 실제 진행 값 아님</span></div>
+      <div class="steps"><span>타일 올리기</span><span>재단</span><span>옮기기</span><span>다음 타일</span></div>
+      <div id="now" class="now-card"></div>
+    </section>
+    <aside class="panel" style="grid-template-rows:auto auto minmax(0,1fr)">
+      <div class="panel-head"><h3>이 주문의 타일</h3><span id="run-count" class="hint"></span></div>
+      <div class="bar"><i></i></div>
+      <ul id="tiles" class="tiles-list"></ul>
+    </aside>
+  </div>
+
+  <section class="decide">
+    <h2>만들기 전에 정해야 할 것</h2>
+    <ol>
+      <li><b>개수 한도</b> <span>— 한 주문에 모양별 최대 몇 개, 전체 최대 몇 장? (지금 시안은 아까 랜덤 규칙대로 모양별 0~5, 전체 1~8로 막아 둠)</span></li>
+      <li><b>타일 올리기는 누가?</b> <span>— 지그에 새 타일을 사람이 올리고 "올렸음"을 누르는지, 기계가 집어 오는지. ③ 화면의 첫 단계가 이걸로 정해져요.</span></li>
+      <li><b>자르는 순서</b> <span>— 주문한 순서대로(A 3장 → C 2장)인지, 다른 기준이 있는지.</span></li>
+      <li><b>실패한 타일</b> <span>— 다시 자르기로 주문 끝에 붙일지, 그냥 실패로 기록만 할지.</span></li>
+      <li><b>기존 화면과의 관계</b> <span>— 지금 HMI의 "좌표 입력 / 터치 입력"(선을 직접 그리기)은 남겨 둘지, 주문서 방식으로 바꿀지.</span></li>
+      <li><b>랜덤 주문서 페이지</b> <span>— 시연용으로 ① 화면에 "무작위 채우기" 버튼으로만 남길지, 지울지.</span></li>
+    </ol>
+  </section>
+</div>
+
+<script>
+"use strict";
+// tile.json (web/tile.json, 2026-12-15) 내용을 그대로 옮김: mm, 왼쪽 위 원점, X →, Y ↓
+const TILES = {
+  A: [[[0, 30], [150, 30]]],
+  B: [[[0, 75], [150, 75]]],
+  C: [[[120, 150], [120, 0]]],
+  D: [[[75, 150], [75, 0]]],
+  E: [[[100, 0], [150, 50]]],
+  F: [[[150, 150], [0, 0]]],
+  G: [[[50, 100], [100, 100]], [[100, 100], [100, 50]], [[100, 50], [50, 50]], [[50, 50], [50, 100]]],
+};
+const PER_TYPE_MAX = 5, TOTAL_MAX = 8;   // 시안용 한도 (정해야 할 것 1번)
+const counts = Object.fromEntries(Object.keys(TILES).map((k) => [k, 0]));
+const SVG = "http://www.w3.org/2000/svg";
+const $ = (id) => document.getElementById(id);
+
+function tileSvg(name) {
+  const svg = document.createElementNS(SVG, "svg");
+  svg.setAttribute("class", "tile"); svg.setAttribute("viewBox", "-8 -8 166 166");
+  const rect = document.createElementNS(SVG, "rect");
+  Object.entries({ class: "board", x: 0, y: 0, width: 150, height: 150 }).forEach(([k, v]) => rect.setAttribute(k, v));
+  svg.appendChild(rect);
+  for (const [[x1, y1], [x2, y2]] of TILES[name]) {
+    const line = document.createElementNS(SVG, "line");
+    Object.entries({ class: "cut", x1, y1, x2, y2 }).forEach(([k, v]) => line.setAttribute(k, v));
+    svg.appendChild(line);
+  }
+  return svg;
+}
+const total = () => Object.values(counts).reduce((a, b) => a + b, 0);
+const lines = () => Object.entries(counts).reduce((a, [k, n]) => a + n * TILES[k].length, 0);
+
+function buildShapes() {
+  for (const name of Object.keys(TILES)) {
+    const card = document.createElement("div");
+    card.className = "shape"; card.dataset.name = name;
+    card.innerHTML = `<div class="shape-top"><span class="shape-name">${name}</span><span class="shape-lines">선 ${TILES[name].length}개</span></div>`;
+    card.appendChild(tileSvg(name));
+    const st = document.createElement("div");
+    st.className = "stepper";
+    st.innerHTML = `<button type="button" data-d="-1" aria-label="${name} 빼기">−</button><output>0</output><button type="button" data-d="1" aria-label="${name} 더하기">+</button>`;
+    card.appendChild(st);
+    st.addEventListener("click", (e) => {
+      const d = Number(e.target.dataset.d || 0); if (!d) return;
+      const next = counts[name] + d;
+      if (next < 0) return;
+      if (d > 0 && next > PER_TYPE_MAX) return warn(`한 모양은 ${PER_TYPE_MAX}개까지예요.`);
+      if (d > 0 && total() >= TOTAL_MAX) return warn(`한 주문은 ${TOTAL_MAX}장까지예요.`);
+      counts[name] = next; warn(""); render();
+    });
+    $("shapes").appendChild(card);
+  }
+}
+function warn(t) { $("cart-warn").textContent = t; }
+
+function render() {
+  document.querySelectorAll(".shape").forEach((card) => {
+    const n = counts[card.dataset.name];
+    card.querySelector("output").textContent = n;
+    card.classList.toggle("on", n > 0);
+  });
+  const cart = $("cart"); cart.replaceChildren();
+  const picked = Object.entries(counts).filter(([, n]) => n > 0);
+  if (!picked.length) cart.innerHTML = '<li class="cart-empty" style="background:none">아직 고른 모양이 없어요.</li>';
+  for (const [name, n] of picked) {
+    const li = document.createElement("li");
+    li.appendChild(tileSvg(name));
+    li.insertAdjacentHTML("beforeend", `<span><b>${name}</b> 모양</span><span class="n">× ${n}</span>`);
+    cart.appendChild(li);
+  }
+  $("sum-tiles").textContent = `${total()}장`;
+  $("sum-lines").textContent = `${lines()}개`;
+  $("submit").disabled = total() === 0;
+}
+
+let orderNo = 0;
+function makeSheet() {
+  orderNo += 1;
+  const now = new Date();
+  const when = now.toLocaleString("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const picked = Object.entries(counts).filter(([, n]) => n > 0);
+  const paper = $("paper");
+  paper.innerHTML = `<header><div><h3>타일 재단 주문서</h3><div style="color:#5c646d;font-size:14px">150 × 150 mm 바닥 타일</div></div>
+    <div class="meta">주문번호 <b>#${orderNo}</b><br>${when}<br>상태: <b>접수</b></div></header>
+    <table><thead><tr><th>모양</th><th></th><th class="num">자를 선</th><th class="num">수량</th></tr></thead><tbody></tbody>
+    <tfoot><tr><td colspan="2">합계</td><td class="num">${lines()}개</td><td class="num">${total()}장</td></tr></tfoot></table>
+    <p style="margin:14px 0 0;font-size:12px;color:#8a8f95">※ 시안: 주문번호는 이 화면 안에서만 1부터 세요. 실제로는 서버가 붙여요.</p>`;
+  const body = paper.querySelector("tbody");
+  for (const [name, n] of picked) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td"); td.appendChild(tileSvg(name));
+    tr.appendChild(td);
+    tr.insertAdjacentHTML("beforeend", `<td><b style="font-size:20px">${name}</b></td><td class="num">${TILES[name].length}개 × ${n} = ${TILES[name].length * n}</td><td class="num"><b style="font-size:20px">${n}장</b></td>`);
+    body.appendChild(tr);
+  }
+  buildRun(picked);
+  paper.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function buildRun(picked) {
+  const seq = picked.flatMap(([name, n]) => Array.from({ length: n }, () => name));
+  const list = $("tiles"); list.replaceChildren();
+  seq.forEach((name, i) => {
+    const li = document.createElement("li");
+    li.insertAdjacentHTML("beforeend", `<span class="no">${i + 1}</span>`);
+    li.appendChild(tileSvg(name));
+    li.insertAdjacentHTML("beforeend", `<span><b>${name}</b> · 선 ${TILES[name].length}개</span><span class="badge">대기</span>`);
+    list.appendChild(li);
+  });
+  $("run-count").textContent = `0 / ${seq.length}장 완료`;
+  $("run-title").textContent = `주문 #${orderNo} · 첫 번째 타일`;
+  const now = $("now"); now.replaceChildren();
+  if (!seq.length) return;
+  now.appendChild(tileSvg(seq[0]));
+  now.insertAdjacentHTML("beforeend", `<div class="now-info"><b>1번 타일 · ${seq[0]} 모양</b><p>자를 선 ${TILES[seq[0]].length}개</p><p>로봇이 연결되면 여기서 지금 단계와 칼날 방향이 실시간으로 바뀌어요.</p></div>`);
+}
+
+buildShapes(); render();
+$("submit").addEventListener("click", makeSheet);
+</script>
+</body>
+</html>

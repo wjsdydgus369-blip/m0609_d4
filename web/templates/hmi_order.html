@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e1318">
+  <title>주문서 · m0609_d4</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='hmi.css') }}">
+  <script src="{{ url_for('static', filename='popup.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='random_order_sheet_generator.js') }}" defer></script>
+</head>
+<body>
+  <div class="hmi robot">
+    <section class="robot-panel" aria-label="주문서">
+      <a class="nav-btn" href="{{ url_for('hmi_page') }}">작업 페이지</a>
+      <header class="order-head">
+        <h1>주문서</h1>
+        <nav class="order-tabs" role="tablist" aria-label="주문서 화면">
+          <button class="order-tab" type="button" role="tab" data-tab="pick" aria-selected="true">① 주문 넣기</button>
+          <button class="order-tab" type="button" role="tab" data-tab="sheet" aria-selected="false" disabled>② 주문서</button>
+          <button class="order-tab" type="button" role="tab" data-tab="run" aria-selected="false" disabled>③ 기계 작업</button>
+        </nav>
+      </header>
+      <p id="order-error" class="robot-error" hidden></p>
+
+      <!-- ① 주문 넣기: "주문서 만들기"로 무작위 개수 → "확인"으로 ②·③에 반영 -->
+      <div id="pane-pick" class="order-pane pane-pick" role="tabpanel">
+        <section class="order-box">
+          <div class="order-box-head"><h2>타일 모양</h2><span class="order-hint">150 × 150 mm · 빨간 선이 자르는 곳 · 모양마다 0~5개, 전체 2~8장</span></div>
+          <ul id="order-cards" class="order-cards" aria-label="모양별 개수"></ul>
+        </section>
+        <aside class="order-box order-side">
+          <div class="order-box-head"><h2>주문 내용</h2><span id="draft-state" class="order-hint"></span></div>
+          <ul id="draft-list" class="order-list"></ul>
+          <dl class="order-sums">
+            <div><dt>타일 수</dt><dd id="draft-tiles">0장</dd></div>
+            <div><dt>자를 선</dt><dd id="draft-lines">0개</dd></div>
+          </dl>
+          <div class="order-buttons">
+            <button id="order-make" class="order-btn make" type="button" disabled>주문서 만들기</button>
+            <button id="order-ok" class="order-btn ok" type="button" disabled>확인</button>
+          </div>
+        </aside>
+      </div>
+
+      <!-- ② 주문서 -->
+      <div id="pane-sheet" class="order-pane pane-sheet" role="tabpanel" hidden>
+        <article id="paper" class="paper"></article>
+        <aside class="order-box sheet-side">
+          <dl>
+            <div><dt>주문번호</dt><dd id="side-no">–</dd></div>
+            <div><dt>상태</dt><dd>접수</dd></div>
+            <div><dt>타일 수</dt><dd id="side-tiles">–</dd></div>
+            <div><dt>자를 선</dt><dd id="side-lines">–</dd></div>
+          </dl>
+          <button id="to-run" class="order-btn ok" type="button">기계 작업 보기</button>
+        </aside>
+      </div>
+
+      <!-- ③ 기계 작업: 목록은 모두 대기, 로봇 연결·칼날 방향만 실제 값 -->
+      <div id="pane-run" class="order-pane pane-run" role="tabpanel" hidden>
+        <section class="order-box run-main">
+          <div class="order-box-head"><h2 id="run-title">지금 자를 타일</h2><span class="order-hint">작업 보내기는 아직 연결 전 · 목록은 모두 대기</span></div>
+          <div class="run-steps"><span>타일 올리기</span><span>재단</span><span>옮기기</span><span>다음 타일</span></div>
+          <div id="run-now" class="run-now">
+            <svg id="run-tile" class="order-tile" viewBox="-8 -8 166 166" aria-hidden="true"></svg>
+            <div id="run-info" class="run-info"></div>
+            <figure class="blade inline" aria-label="칼날 방향">
+              <svg viewBox="-50 -50 100 100" aria-hidden="true">
+                <circle class="blade-dial" r="46"></circle>
+                <g id="blade-arrow" class="blade-arrow off">
+                  <line x1="0" y1="-30" x2="0" y2="30"></line>
+                  <path d="M -9 19 L 0 33 L 9 19 Z"></path>
+                </g>
+              </svg>
+              <figcaption><span>칼날 방향</span><b id="blade-angle"></b></figcaption>
+            </figure>
+          </div>
+          <div class="run-foot">
+            <span id="robot-link" class="link">로봇 확인 중</span>
+            <button id="run-start" class="run-start" type="button">작업 시작</button>
+          </div>
+        </section>
+        <aside class="order-box run-side">
+          <div class="order-box-head"><h2>이 주문의 타일</h2><span id="run-count" class="order-hint"></span></div>
+          <div class="run-bar"><i></i></div>
+          <ul id="run-list" class="run-list"></ul>
+        </aside>
+      </div>
+    </section>
+  </div>
+
+  <div id="popup" class="popup" role="status" aria-live="polite" hidden>
+    <div class="popup-card">
+      <p id="popup-text" class="popup-text"></p>
+      <button id="popup-close" class="popup-close" type="button">닫기</button>
+      <div class="popup-timer" aria-hidden="true"><span id="popup-bar"></span></div>
+    </div>
+  </div>
+</body>
+</html>

@@ -337,3 +337,97 @@ button:disabled { cursor: not-allowed; }
 
 /* 작업 페이지 → 로봇 상태 페이지 버튼 (로그 페이지 버튼 아래) */
 .nav-btn.robot-nav { top: 62px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
+
+/* 작업 페이지 → 랜덤 주문서 페이지 버튼 (로봇 상태 버튼 아래) */
+.nav-btn.order-nav { top: 114px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
+
+/* 주문서 페이지 (/hmi/order): 하위 화면 3개 ① 주문 넣기 ② 주문서 ③ 기계 작업 */
+.order-head { grid-row: 1; display: flex; align-items: center; gap: 14px; min-height: 44px; padding-left: 122px; }
+.order-head h1 { margin: 0; font-size: 20px; white-space: nowrap; }
+.order-tabs { display: flex; gap: 8px; margin-left: auto; }
+.order-tab { height: 46px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--panel-2); color: var(--muted); font-weight: 800; font-size: 16px; box-shadow: inset 0 0 0 1px var(--line); }
+.order-tab[aria-selected="true"] { background: var(--blue); color: #04111f; box-shadow: none; }
+.order-tab:disabled { opacity: .4; }
+.order-pane { grid-row: 3; min-height: 0; display: grid; gap: 14px; }
+.order-pane[hidden] { display: none; }
+.order-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 12px; min-height: 0; display: grid; gap: 10px; }
+.order-box-head { display: flex; align-items: center; gap: 10px; }
+.order-box-head h2 { margin: 0; font-size: 17px; }
+.order-hint { color: var(--muted); font-size: 13px; }
+
+/* ① 주문 넣기 */
+.pane-pick { grid-template-columns: minmax(0, 1fr) 330px; }
+.order-cards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: 10px; min-height: 0; margin: 0; padding: 0; list-style: none; }
+.order-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr); gap: 4px 8px; padding: 8px 12px; border-radius: 12px; background: var(--bg); border: 2px solid var(--line); min-height: 0; }
+.order-card.zero { opacity: .38; }
+.order-card.picked { border-color: var(--amber); }
+.order-name { font-size: 20px; font-weight: 900; }
+.order-lines { justify-self: end; color: var(--muted); font-size: 12px; }
+.order-count { grid-column: 2; align-self: center; font-size: 38px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.order-count small { font-size: 20px; color: var(--muted); margin-right: 2px; }
+.order-card.picked .order-count { color: var(--amber); }
+.order-tile { width: 100%; height: 100%; min-height: 0; }
+.order-tile .board { fill: var(--board); stroke: var(--board-edge); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.order-tile .cut { stroke: var(--red); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.order-card .order-tile { grid-column: 1; }
+.order-side { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.order-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
+.order-list li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--bg); }
+.order-list li .order-tile { width: 34px; height: 34px; }
+.order-list .n { font-size: 19px; font-weight: 900; color: var(--amber); }
+.order-list .empty { display: block; background: none; color: var(--muted); font-size: 14px; }
+.order-sums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.order-sums div { padding: 6px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+.order-sums dt { color: var(--muted); font-size: 13px; }
+.order-sums dd { margin: 0; font-size: 22px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.order-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.order-btn { height: 56px; border: 0; border-radius: 12px; font-size: 18px; font-weight: 900; }
+.order-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.order-btn.make { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 2px var(--amber); }
+.order-btn.ok { background: var(--green); color: #04140a; box-shadow: 0 3px 0 var(--green-dark); }
+.order-btn:disabled { opacity: .4; }
+
+/* ② 주문서 */
+.pane-sheet { grid-template-columns: minmax(0, 1fr) 260px; }
+.paper { min-height: 0; overflow: auto; background: #f6f3ec; color: #1b1f24; border-radius: 6px; padding: 18px 26px; }
+.paper header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 3px solid #1b1f24; padding-bottom: 8px; }
+.paper h2 { margin: 0; font-size: 24px; letter-spacing: .1em; }
+.paper .sub { color: #5c646d; font-size: 14px; }
+.paper .meta { text-align: right; font-size: 14px; color: #4b535c; }
+.paper .meta b { color: #1b1f24; font-size: 18px; }
+.paper table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.paper th, .paper td { border-bottom: 1px solid #cfc8b8; padding: 5px 6px; text-align: left; font-variant-numeric: tabular-nums; }
+.paper th { font-size: 13px; color: #5c646d; }
+.paper td .order-tile { width: 40px; height: 40px; display: block; }
+.paper .order-tile .board { fill: #e4d6b5; stroke: #8b7a55; }
+.paper .num { text-align: right; }
+.paper .big { font-size: 20px; font-weight: 900; }
+.paper tfoot td { font-weight: 900; border-bottom: 0; border-top: 2px solid #1b1f24; }
+.paper-empty { display: grid; place-items: center; color: var(--muted); background: var(--panel-2); border: 1px dashed var(--line); border-radius: 12px; }
+.sheet-side { align-content: start; }
+.sheet-side dl { margin: 0; display: grid; gap: 8px; }
+.sheet-side dt { color: var(--muted); font-size: 13px; }
+.sheet-side dd { margin: 0; font-size: 20px; font-weight: 900; }
+
+/* ③ 기계 작업 */
+.pane-run { grid-template-columns: minmax(0, 1fr) 330px; }
+.run-main { grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.run-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.run-steps span { padding: 9px; border-radius: 10px; background: var(--bg); text-align: center; font-weight: 800; color: var(--muted); }
+.run-now { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 132px; gap: 16px; align-items: center; min-height: 0; }
+.run-now .order-tile { height: 100%; max-height: 260px; }
+.run-info b { font-size: 26px; }
+.run-info p { margin: 4px 0; color: var(--muted); }
+.blade.inline { position: static; }
+.run-foot { display: flex; align-items: center; gap: 14px; }
+.run-start { margin-left: auto; height: 54px; padding: 0 30px; border: 0; border-radius: 12px; background: var(--green); color: #04140a; font-size: 19px; font-weight: 900; box-shadow: 0 3px 0 var(--green-dark); }
+.run-start:active { transform: translateY(2px); box-shadow: none; }
+.run-side { grid-template-rows: auto auto minmax(0, 1fr); }
+.run-bar { height: 12px; border-radius: 99px; background: var(--bg); overflow: hidden; }
+.run-bar i { display: block; height: 100%; width: 0; background: var(--green); }
+.run-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
+.run-list li { display: grid; grid-template-columns: 26px 32px 1fr auto; gap: 10px; align-items: center; padding: 5px 10px; border-radius: 10px; background: var(--bg); font-size: 15px; }
+.run-list li.now { box-shadow: inset 0 0 0 2px var(--blue); }
+.run-list li .order-tile { width: 32px; height: 32px; }
+.run-list .no { color: var(--muted); font-variant-numeric: tabular-nums; }
+.badge { padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 800; color: var(--muted); border: 1px solid var(--line); }
