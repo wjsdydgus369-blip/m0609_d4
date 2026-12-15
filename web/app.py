@@ -123,6 +123,8 @@ def create_app():
         schema = Path(app.root_path) / "schema.sql"
         replace_old_tables(database(), db_path.parent / "backups")
         database().executescript(schema.read_text(encoding="utf-8"))
+        import records
+        records.fail_unfinished(str(db_path))   # 전에 "작업 중"이던 선은 결과를 모름 → 실패
 
     @app.errorhandler(HTTPException)
     def json_error(error):

@@ -47,6 +47,21 @@ def finish_line(db_path, line_id, status, message=None):
             connection.execute("UPDATE cut_batches SET status = 'completed' WHERE batch_id = ?", (batch["batch_id"],))
 
 
+RESTART_MESSAGE = "서버 재시작으로 결과 모름"
+
+
+def fail_unfinished(db_path):
+    """서버가 켜질 때: 전에 "작업 중"이던 선·묶음은 결과를 알 수 없으니 실패로 바꾼다 (2026-12-15, 사용자 결정).
+    바꾼 선 개수를 돌려준다."""
+    with connect(db_path) as connection:
+        changed = connection.execute(
+            f"UPDATE cut_lines SET status = 'failed', message = ?, ended_at = {NOW} WHERE status = 'running'",
+            (RESTART_MESSAGE,)).rowcount
+        connection.execute("UPDATE cut_batches SET status = 'failed', message = ? WHERE status = 'running'",
+                           (RESTART_MESSAGE,))
+    return changed
+
+
 def fail_batch_of_line(db_path, line_id, message):
     """선을 시작하지도 못했을 때(예: 로봇 스크립트 없음): 선은 대기로 두고 묶음만 실패로."""
     with connect(db_path) as connection:
