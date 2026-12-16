@@ -7,7 +7,7 @@
 const REC = { order: null, sheet: null, stroke: null, detail: null };
 const PASS_COLORS = ["#338ced", "#e76624", "#00a888"];   // 패스 1·2·3 (dataviz 기본 다크 1~3번, 색약 검사 통과)
 const STROKE_NAMES = { waiting: "대기", running: "작업 중", completed: "완료", failed: "실패", aborted: "중단" };
-const RESULT_TEXT = { ok: "정상", estop: "비상정지", error: "시작 전 멈춤" };
+const RESULT_TEXT = { ok: "정상", estop: "비상정지", error: "시작 전 멈춤", lift_failed: "칼 올리기 실패", stop_failed: "정지 신호 실패" };
 const SVGNS = "http://www.w3.org/2000/svg";
 const fmt1 = (v, unit = "") => (v === null || v === undefined ? "—" : `${Number(v).toFixed(1)}${unit}`);
 const secText = (s) => {
@@ -198,7 +198,9 @@ function renderStrokeTable() {
       cell(fmt1(s.length_mm, " mm"), "num"),
       cell(`${s.planned_passes ?? "—"} / ${s.passes_done ?? "—"}`, "num"), cell(depths ? `${depths} mm` : "—"),
       cell(s.cut_speed_mm_s ? `${s.cut_speed_mm_s} mm/s · ${s.op_speed_pct ?? "—"}%` : "—", "num"),
-      cell(secText(s.est_time_s), "num"), cell(secText(s.actual_time_s), "num"), cell(fmt1(s.arrive_err_mm, " mm"), "num"));
+      cell(secText(s.est_time_s), "num"), cell(secText(s.actual_time_s), "num"), cell(s.arrive_err_mm == null ? "—" : `${s.arrive_err_mm.toFixed(2)} mm`, "num"),
+      cell(s.dir_err_deg == null ? "—" : `${s.dir_err_deg.toFixed(2)}°`, "num"),
+      cell(s.through_auto == null ? "—" : s.through_auto ? "관통" : "덜 잘림", s.through_auto === 0 ? "bad-text" : ""));
     const res = el("td");
     res.append(el("span", { class: `chip ${s.result === "ok" ? "completed" : s.status}` }, s.mode === "air" ? `공중 · ${resultLabel(s)}` : resultLabel(s)));
     tr.append(res);
@@ -209,7 +211,7 @@ function renderStrokeTable() {
   });
   if (!rows.length) {
     const tr = el("tr", { class: "none" });
-    tr.append(el("td", { colspan: 13 }, "아직 자른 선이 없어요."));
+    tr.append(el("td", { colspan: 15 }, "아직 자른 선이 없어요."));
     rows.push(tr);
   }
   body.replaceChildren(...rows);
@@ -227,7 +229,7 @@ function renderStrokeTable() {
   foot.append(el("td", { colspan: 8 }, done.length
     ? `끝난 선 ${done.length}개 합계 · 예상 구성: 끌기 ${secText(sum(done, "est_time_s") - prep * done.length)} + 선당 준비 ${prep}초 × ${done.length} · 공중 이동 예정`
     : "합계: 끝난 선 없음"), cell(done.length ? secText(sum(done, "est_time_s")) : "—", "num"),
-  cell(done.length ? secText(sum(done, "actual_time_s")) : "—", "num"), el("td", { colspan: 3 }));
+  cell(done.length ? secText(sum(done, "actual_time_s")) : "—", "num"), el("td", { colspan: 5 }));
   byId("rec-strokes-sum").replaceChildren(foot);
 }
 

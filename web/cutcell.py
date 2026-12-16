@@ -28,7 +28,12 @@ ARRIVE_IN_PASS = re.compile(r"연장 끝점과 차이 (-?[\d.]+)mm")
 MATERIAL_LINE = re.compile(r"^소재 (.+?): 두께 ([\d.]+)mm, (\d+)패스, 끌기 ([\d.]+)mm/s, 띄움 ([\d.]+)mm")
 MAT_Z_LINE = re.compile(r"^MAT_Z (-?[\d.]+)( reused)?")
 CSV_LINE = re.compile(r"^기록 (\S+\.csv)")
-STOP_IN_FINAL = re.compile(r"중단 \(([^,)\s]+)")
+STOP_IN_FINAL = re.compile(r"중단 \(([^,)\s]+)")   # lift_failed = 재단은 끝났는데 마지막 상승만 실패 (팀원 12-16)
+# 팀원 12-16 추가(8fc6e1b): 회전 직후 방향 오차(목표 − 실제, 도) 한 번, 재단 단계에 들어가면 로봇 관통 판정 한 번.
+# 줄이 없으면(옛 스크립트, 움직이기 전 중단) None으로 둔다.
+DIR_ERR_LINE = re.compile(r"^DIR_ERR (-?[\d.]+)")
+THROUGH_LINE = re.compile(r"^THROUGH ([01])(?: \((.*)\))?")
+ANOMALY_CODES = (2, 4)   # 2 = 재단 중 멈춤, 4 = 정지 신호 실패(위험). 3 = 밖에서 멈춤(움직이지 않음)은 실패로만
 NUMBERS = ("t", "x", "y", "z", "a", "b", "c", "fx", "fy", "fz", "mx", "my", "mz", "f_along", "f_side")
 
 
@@ -175,7 +180,8 @@ def make_sheets(connection, order_id):
 # ── 결과 읽기 ──
 def parse_output(lines):
     """line_cut.py 표준 출력 → 소재·매트 높이·패스·CSV·마지막 줄."""
-    out = {"material": None, "mat_z": None, "mat_z_reused": False, "passes": [], "csv": None, "final": None}
+    out = {"material": None, "mat_z": None, "mat_z_reused": False, "passes": [], "csv": None, "final": None,
+           "dir_err_deg": None, "through": None, "through_note": None}
     for line in lines:
         line = line.strip()
         if m := MATERIAL_LINE.match(line):
@@ -188,6 +194,10 @@ def parse_output(lines):
             out["passes"].append({"pass_no": int(m.group(1)), "passes": int(m.group(2)), "result": m.group(3), "text": line,
                                   "depth_mm": float(depth.group(1)) if depth else None,
                                   "arrive_err_mm": float(arrive.group(1)) if arrive else None})
+        elif m := DIR_ERR_LINE.match(line):
+            out["dir_err_deg"] = float(m.group(1))
+        elif m := THROUGH_LINE.match(line):
+            out["through"], out["through_note"] = int(m.group(1)), m.group(2)
         elif m := CSV_LINE.match(line):
             out["csv"] = m.group(1)
         elif line.startswith("전체 "):
@@ -267,13 +277,14 @@ def record_run(connection, stroke_pk, code, aborted, lines, pid):
         """UPDATE strokes SET exit_code = ?, result = ?, passes_done = ?, actual_time_s = ?, log_file = ?, arrive_err_mm = ?,
                material_key = COALESCE(?, material_key), mat_z_mm = ?, mat_z_reused = ?,
                cut_speed_mm_s = COALESCE(?, cut_speed_mm_s), planned_passes = COALESCE(planned_passes, ?),
-               contact_force_n = ?, side_limit_n = ?, z_limit_n = ?, tcp_name = ?
+               contact_force_n = ?, side_limit_n = ?, z_limit_n = ?, tcp_name = ?, dir_err_deg = ?, through_auto = ?
            WHERE stroke_pk = ?""",
         (code, result, len(passes), (max(times) - min(times)) if times else None, str(csv_path) if csv_path else None,
          passes[-1]["arrive_err_mm"] if passes else None, material["name"] if material else None, parsed["mat_z"],
          int(parsed["mat_z_reused"]) if parsed["mat_z"] is not None else None,
          material["cut_vel_mm_s"] if material else None, material["passes"] if material else None,
-         params.get("CONTACT_N"), params.get("SIDE_LIMIT"), params.get("Z_LIMIT"), params.get("TCP_NAME"), stroke_pk))
+         params.get("CONTACT_N"), params.get("SIDE_LIMIT"), params.get("Z_LIMIT"), params.get("TCP_NAME"),
+         parsed["dir_err_deg"], parsed["through"], stroke_pk))
 
     # 힘 원본 + 패스별 요약
     start_xy = {}
@@ -300,8 +311,8 @@ def record_run(connection, stroke_pk, code, aborted, lines, pid):
              _max_abs([r["f_side"] for r in cut]), _mean([abs(r["fz"]) for r in cut if r["fz"] is not None]),
              (max(t) - min(t)) if t else None, p["result"], p["text"]))
 
-    # 이상 감지: 재단 중 멈춤(종료 코드 2)만. 그때 줄(event = 이유, 없으면 그 패스 마지막 줄)의 시각·위치·힘
-    if code == 2 and not aborted:
+    # 이상 감지: 재단 중 멈춤(종료 코드 2)과 정지 신호 실패(4). 그때 줄(event = 이유, 없으면 그 패스 마지막 줄)의 시각·위치·힘
+    if code in ANOMALY_CODES and not aborted:
         bad = next((p for p in passes if p["result"] != "ok"), None)
         pass_no = bad["pass_no"] if bad else None
         at = next((r for r in reversed(rows) if r["event"] == result), None) \

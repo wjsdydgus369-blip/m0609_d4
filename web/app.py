@@ -246,10 +246,14 @@ def create_app():
         parts = {row["sheet_no"]: row for row in connection.execute(
             "SELECT sheet_no, through_checked, quality_score, slip, inspector, checked_at, note FROM parts WHERE order_id = ?",
             (order_id,))}
-        # 자동값(읽기 전용): 마지막 완료 묶음의 도착 오차 최대, 로봇 관통 판정(아직 line_cut.py에 없음 → None)
-        auto = {row["sheet_no"]: {"arrive_err_mm": row["arrive"], "through_auto": row["through"], "passes_done": row["passes"]}
+        # 자동값(읽기 전용): 마지막 완료 묶음의 도착 오차 최대, 방향 오차 최대(절댓값), 로봇 관통 판정(선 모두 1이어야 1,
+        # 판정 없는 선이 하나라도 있으면 None — 옛 스크립트), 패스 합
+        auto = {row["sheet_no"]: {"arrive_err_mm": row["arrive"], "dir_err_deg": row["dir_err"], "through_auto": row["through"],
+                                  "passes_done": row["passes"]}
                 for row in connection.execute(
-                    """SELECT b.sheet_no, max(s.arrive_err_mm) AS arrive, min(s.through_auto) AS through, sum(s.passes_done) AS passes
+                    """SELECT b.sheet_no, max(s.arrive_err_mm) AS arrive, max(abs(s.dir_err_deg)) AS dir_err,
+                              CASE WHEN count(s.through_auto) = count(*) THEN min(s.through_auto) END AS through,
+                              sum(s.passes_done) AS passes
                        FROM cut_batches b JOIN strokes s USING (batch_id)
                        WHERE b.order_id = ? AND b.status = 'completed'
                          AND b.batch_id = (SELECT max(batch_id) FROM cut_batches x WHERE x.order_id = b.order_id

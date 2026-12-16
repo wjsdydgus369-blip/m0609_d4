@@ -88,9 +88,9 @@
 <tr><td class="nw">mode</td><td><code>cut</code> (12-15까지 옮긴 선은 <code>air</code> = 공중 따라가기)</td><td class="nw">—</td></tr>
 <tr><td>exit_code, result</td><td>종료 코드, 결과(<code>ok</code> / 멈춘 이유 그대로 <code>side_force_limit</code>·<code>no_contact</code>… / <code>error</code> 시작 전 멈춤 / <code>estop</code> 화면 비상정지)</td><td class="nw">실측</td></tr>
 <tr><td>passes_done</td><td><code>STAGE 패스</code> 줄 수</td><td class="nw">실측</td></tr>
-<tr><td>arrive_err_mm</td><td>마지막 패스 줄의 "연장 끝점과 차이 X mm"</td><td class="nw">실측</td></tr>
+<tr><td>arrive_err_mm</td><td>마지막 패스 줄의 "연장 끝점과 차이 X mm" = 멈춘 곳과 연장 끝점의 수평 거리(높이 제외, 팀원 확인 12-16). 정상 0.03~0.11mm</td><td class="nw">실측</td></tr>
 <tr><td>log_file</td><td>힘 CSV 경로</td><td class="nw">—</td></tr>
-<tr><td>through_auto, dir_err_deg</td><td><code>line_cut.py</code>에 아직 없음</td><td class="nw">예정</td></tr>
+<tr><td>through_auto, dir_err_deg</td><td><code>THROUGH 0/1</code>(마지막 패스 끝 높이가 목표 깊이와 0.3mm 안, 칼끝 높이로만 판단 → 사람 확인 대신 못 함), <code>DIR_ERR 도</code>(목표 − 실제, 회전 직후 한 번) 줄. 팀원 12-16 추가, 옛 스크립트면 빈칸</td><td class="nw">실측</td></tr>
 <tr><td>웹: material_key, mat_z_mm, mat_z_reused</td><td><code>소재 …</code> 줄, <code>MAT_Z</code> 줄</td><td class="nw">실측</td></tr>
 <tr><td>웹: contact_force_n, side_limit_n, z_limit_n, tcp_name</td><td>그때 <code>params.py</code> 값</td><td class="nw">—</td></tr>
 </tbody></table>

@@ -5,6 +5,7 @@
 - D 힘 그래프:        GET /api/cutcell/strokes/<stroke_pk>/forces
 - E 이상 감지 이력:   GET /api/cutcell/anomalies
 - 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
+- 조건 튜닝(Optuna):  GET /api/cutcell/tuning   (tuning_trials 표 그대로. 실험 결과가 들어오면 바로 보임)
 - 옮기기 기록:        GET /api/cutcell/transfers   (옮기기 스크립트가 아직 없어서 비어 있음, 12-16)
 """
 
@@ -150,3 +151,31 @@ def transfer_list():
             """SELECT t.*, s.order_id, s.sheet_no, s.seq FROM transfers t LEFT JOIN strokes s USING (stroke_pk)
                ORDER BY t.transfer_id DESC LIMIT 100""").fetchall()
     return {"transfers": [dict(r) for r in rows], "script_ready": False}
+
+
+# 팀원 문서 "Optuna 절단 조건 탐색 · 경로 벤치마크 · 실험 방법"(12-15)의 config/tuning.yaml 값 — 화면 안내용.
+# 실제 tuning.yaml을 받으면 그 파일에서 읽도록 바꾼다.
+TUNING_PLAN = {
+    "source": "팀원 문서 12-15 (config/tuning.yaml)",
+    "speed": {"min": 3.0, "max": 8.0, "step": 0.5, "start": 5.0},
+    "depth": {"min": 1.5, "max": 3.0, "step": 0.25, "start": 2.5},
+    "quality_min": 4, "fail_time_s": 600, "startup_trials": 6, "line_mm": 105,
+}
+
+
+@bp.get("/api/cutcell/tuning")
+def tuning():
+    """Optuna 시도 기록(tuning_trials). 연구(study)별로 묶고, 조건을 지킨 시도 중 가장 빠른 것을 best로 표시."""
+    with db() as c:
+        rows = [dict(r) for r in c.execute("SELECT * FROM tuning_trials ORDER BY study, trial_no")]
+    studies = {}
+    for row in rows:
+        studies.setdefault(row["study"], []).append(row)
+    result = []
+    for name, trials in studies.items():
+        marked = [t for t in trials if t["is_best"] == 1]
+        ok = [t for t in trials if t["feasible"] == 1 and t["time_s"] is not None]
+        best = marked[-1] if marked else (min(ok, key=lambda t: t["time_s"]) if ok else None)
+        result.append({"study": name, "trials": trials, "best_trial": best["trial_no"] if best else None,
+                       "best_from": "is_best" if marked else ("computed" if best else None)})
+    return {"studies": result, "plan": TUNING_PLAN}

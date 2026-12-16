@@ -37,6 +37,7 @@ function showView(view) {
   if (view === "cutting") { void loadCutConfig(); void pollLastRun(); void loadDbMaterials(); }
   if (view === "records") void loadRecords();
   if (view === "transfer") void loadTransfers();
+  if (view === "tuning") void loadTuning();
   if (view === "system" && window.loadEvents) void loadEvents();   // 처음 열 때는 dev_records.js가 아직 안 읽혀서 거기서 부른다
 }
 

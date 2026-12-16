@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='dev.css') }}">
   <script src="{{ url_for('static', filename='dev.js') }}" defer></script>
   <script src="{{ url_for('static', filename='dev_records.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='dev_tuning.js') }}" defer></script>
 </head>
 <body>
   <header class="top">
@@ -37,6 +38,9 @@
     </button>
     <button type="button" class="menu" data-view="transfer" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13M13 7l5 5-5 5M4 5v14"/></svg>옮기기
+    </button>
+    <button type="button" class="menu" data-view="tuning" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="15" r="1.6"/><circle cx="12" cy="9" r="1.6"/><circle cx="17" cy="13" r="1.6"/><path d="M4 4v16h16"/></svg>조건 튜닝
     </button>
     <button type="button" class="menu" data-view="analysis" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>데이터 분석
@@ -211,7 +215,7 @@
             <thead><tr><th>판</th><th class="num">시도</th><th class="num">순서</th><th>시작 → 끝 (지그 mm)</th><th class="num">길이</th>
               <th class="num">패스 계획/실제</th><th>회차별 깊이 (윗면에서)</th><th class="num">속도</th>
               <th class="num">예상 <span class="tag estimate">추정</span></th><th class="num">실제 <span class="tag measured">실측</span></th>
-              <th class="num">도착 오차</th><th>결과</th><th>판정</th></tr></thead>
+              <th class="num">도착 오차</th><th class="num">방향 오차</th><th>로봇 관통</th><th>결과</th><th>판정</th></tr></thead>
             <tbody id="rec-strokes"></tbody>
             <tfoot id="rec-strokes-sum"></tfoot>
           </table>
@@ -273,6 +277,37 @@
           <thead><tr><th>시각</th><th>주문 · 판 · 선</th><th class="num">집기 접촉 z / 내린 거리</th><th class="num">집기 힘 fx / fy / fz</th>
             <th class="num">놓기 접촉 z / 내린 거리</th><th class="num">놓기 힘 fx / fy / fz</th><th class="num">대기</th><th>결과</th></tr></thead>
           <tbody id="tr-list"></tbody>
+        </table>
+      </article>
+    </section>
+
+    <section id="view-tuning" class="view records" hidden>
+      <article class="card">
+        <h2 class="card-title">현재 최적 조건 <small id="tune-study-label">Optuna · 조건을 지킨 시도 중 가장 빠른 것</small></h2>
+        <div id="tune-studies" class="sheet-pick" role="tablist" aria-label="연구 고르기"></div>
+        <dl id="tune-best" class="rows"></dl>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">탐색 범위 · 조건 <small id="tune-plan-source"></small></h2>
+        <dl id="tune-plan" class="rows"></dl>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">속도 × 1회 깊이 <small>점 = 시도 하나 · 점선 상자 = 탐색 범위</small></h2>
+        <p id="tune-legend" class="legend"></p>
+        <div class="chart-wrap">
+          <svg id="tune-chart" class="chart tune" role="img" aria-label="시도별 끄는 속도와 1회 깊이"></svg>
+          <div id="tune-tip" class="chart-tip" hidden></div>
+        </div>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">시도 기록 <small>tuning_trials</small></h2>
+        <table class="table">
+          <thead><tr><th class="num">시도</th><th>소재</th><th class="num">속도 (mm/s)</th><th class="num">1회 깊이 (mm)</th>
+            <th class="num">시간</th><th class="num">품질</th><th>밀림</th><th>조건</th><th>상태</th></tr></thead>
+          <tbody id="tune-trials"></tbody>
         </table>
       </article>
     </section>

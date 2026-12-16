@@ -342,6 +342,7 @@ function openResult(tile) {
   byId("result-title").textContent = `${tile.tile_no}번 타일 (${tile.tile_type} 모양) 결과`;
   const a = tile.auto || {};
   byId("result-auto").textContent = `로봇 자동값 · 도착 오차 최대 ${a.arrive_err_mm == null ? "—" : `${a.arrive_err_mm.toFixed(2)} mm`}`
+    + ` · 방향 오차 최대 ${a.dir_err_deg == null ? "—" : `${a.dir_err_deg.toFixed(2)}°`}`
     + ` · 패스 ${a.passes_done == null ? "—" : `${a.passes_done}회`} · 로봇 관통 판정 ${a.through_auto == null ? "예정" : a.through_auto ? "관통" : "덜 잘림"}`;
   byId("result-error").hidden = true;
   byId("result-dialog").showModal();

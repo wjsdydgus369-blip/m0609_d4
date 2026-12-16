@@ -70,9 +70,9 @@ batch_id, created_at, status(queued·running·completed·failed·aborted), messa
 | mode | `cut` (12-15까지 옮긴 선은 `air` = 공중 따라가기) | — |
 | exit_code, result | 종료 코드, 결과(`ok` / 멈춘 이유 그대로 `side_force_limit`·`no_contact`… / `error` 시작 전 멈춤 / `estop` 화면 비상정지) | 실측 |
 | passes_done | `STAGE 패스` 줄 수 | 실측 |
-| arrive_err_mm | 마지막 패스 줄의 "연장 끝점과 차이 X mm" | 실측 |
+| arrive_err_mm | 마지막 패스 줄의 "연장 끝점과 차이 X mm" = 멈춘 곳과 연장 끝점의 수평 거리(높이 제외, 팀원 확인 12-16). 정상 0.03~0.11mm | 실측 |
 | log_file | 힘 CSV 경로 | — |
-| through_auto, dir_err_deg | `line_cut.py`에 아직 없음 | 예정 |
+| through_auto, dir_err_deg | `THROUGH 0/1`(마지막 패스 끝 높이가 목표 깊이와 0.3mm 안, 칼끝 높이로만 판단 → 사람 확인 대신 못 함), `DIR_ERR 도`(목표 − 실제, 회전 직후 한 번) 줄. 팀원 12-16 추가, 옛 스크립트면 빈칸 | 실측 |
 | 웹: material_key, mat_z_mm, mat_z_reused | `소재 …` 줄, `MAT_Z` 줄 | 실측 |
 | 웹: contact_force_n, side_limit_n, z_limit_n, tcp_name | 그때 `params.py` 값 | — |
 

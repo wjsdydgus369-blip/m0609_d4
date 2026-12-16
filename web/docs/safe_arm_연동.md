@@ -44,7 +44,8 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
   - 404·400: `line_id`가 DB에 없음 / 좌표가 저장된 값과 다름
   - 503: safe_arm 스크립트가 없음
 - 좌표: HMI 화면 좌표를 그대로 넘기고 `--hmi`로 스크립트가 y 부호를 바꾼다(12-16). `--batch`는 그 선의 묶음 번호(같은 묶음이면 스크립트가 앞 선 매트 높이를 다시 씀).
-- 종료 코드: 0 → `completed`, 1(움직이기 전 중단)·2(재단 중 중단) → `failed`, 화면 비상정지로 끝냄 → `aborted`.
+- 종료 코드: 0 → `completed`, 1(움직이기 전 중단)·2(재단 중 중단)·3(밖에서 멈춤)·4(정지 신호 실패) → `failed`, 화면 비상정지로 끝냄 → `aborted`. 이상 감지(anomalies)는 2·4만.
+- 팀원 12-16 추가 출력(dev/arm 8fc6e1b, 아직 GitHub에 없음): `DIR_ERR <도>` → `strokes.dir_err_deg`, `THROUGH <0|1> (설명)` → `strokes.through_auto`, 상승만 실패 → 마지막 줄 `중단 (lift_failed, 상승 r)` → result `lift_failed`. 줄이 없으면(옛 스크립트) 빈칸.
 - 결과 기록(12-16 재단셀 DB): 스크립트가 끝나면 `cutcell.record_run`이 로그(`소재`·`MAT_Z`·`STAGE 패스`·`기록`·`전체` 줄)와 힘 CSV(`logs/linecut_날짜_pid.csv`, 비상정지로 끝나 `기록` 줄이 없으면 같은 pid 이름)를 읽어 `strokes` 실제 열 · `stroke_passes` · `force_samples` · `anomalies`(종료 코드 2만) · `sheets.actual_total_s`를 채운다. 주문서에서 시작한 선은 `--material=주문 소재`도 넘긴다.
 - 화면 비상정지는 스크립트를 끝내므로 상승하지 않는다(칼이 그 자리에 남음).
 - 로그: `safe_arm/arm/src/cutter/logs/line_cut_web_<서버PID>_<번호>.log`
