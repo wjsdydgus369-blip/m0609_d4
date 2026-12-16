@@ -19,4 +19,23 @@ function showMessage(text, tone = "") {
   popupTimer = setTimeout(() => { popup.hidden = true; }, POPUP_MS);
 }
 
+// 킥백 잠금 안내(작업 페이지·주문서): /api/status의 kickback_lock이 있으면 위쪽에 계속 띄운다. 웹에서는 풀 수 없다.
+function showKickLock(lock) {
+  let bar = document.getElementById("kick-lock");
+  if (!lock) { if (bar) bar.hidden = true; return; }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "kick-lock";
+    bar.className = "kick-lock";
+    bar.setAttribute("role", "alert");
+    document.body.append(bar);
+  }
+  const when = lock.time ? `${lock.time} ` : "";
+  const where = Array.isArray(lock.line) ? ` · 선 (${lock.line.join(", ")})` : "";
+  bar.textContent = lock.raw
+    ? `킥백 잠금: ${lock.raw} — 칼·자재·고정 확인 후 노트북에서 ./safe_arm.sh kick-ack`
+    : `킥백 잠금 (${when}${lock.material || ""}${where}): 재단이 멈춰 있어요. 칼·자재·고정을 확인한 뒤 노트북에서 ./safe_arm.sh kick-ack 로 풀어 주세요.`;
+  bar.hidden = false;
+}
+
 document.getElementById("popup-close").addEventListener("click", () => showMessage(""));

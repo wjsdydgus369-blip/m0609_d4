@@ -343,7 +343,9 @@ def create_app():
         from robot_monitor import monitor
         monitor.ensure_started()
         age = monitor.snapshot()["joints_age_s"]
-        return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": current_stage()}
+        from safe_arm_link import kickback_lock
+        return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": current_stage(),
+                "kickback_lock": kickback_lock()}
 
     # 작업 페이지 아래 진행 막대(준비·재단·옮기기·완료·중단): 가장 최근 묶음 상태로 정한다.
     # 옮기기는 옮기기 스크립트가 아직 없어서 켜지지 않는다(팀원 스크립트 기다림, 12-16).
@@ -355,6 +357,21 @@ def create_app():
             return "cutting"
         row = database().execute("SELECT status FROM cut_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
         return STAGE_OF_BATCH.get(row["status"], "ready") if row else "ready"
+
+    @app.post("/api/gripper")
+    def gripper():
+        """그리퍼 열기·닫기 {action: "open" | "close"} — 출력 2/1을 1초 켰다 끈다(robot_monitor.gripper). 재단 중에도 허용(사용자 결정)."""
+        body = request.get_json(silent=True)
+        action = body.get("action") if isinstance(body, dict) else None
+        if action not in ("open", "close"):
+            abort(400, description="action은 open 또는 close여야 해요.")
+        from robot_monitor import monitor
+        ok, why, busy = monitor.gripper(action)
+        if busy:
+            abort(409, description=why)
+        if not ok:
+            abort(503, description=why)
+        return {"ok": True, "action": action}
 
     @app.get("/hmi/logs")
     def operator_logs():

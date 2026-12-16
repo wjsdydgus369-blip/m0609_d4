@@ -334,6 +334,7 @@ async function pollStatus() {
     setLink("server-link", true, "서버 연결됨", "");
     setLink("robot-link", status.robot_connected, "로봇 연결됨", "로봇 미연결");
     setStage(status.stage);
+    showKickLock(status.kickback_lock);
   } catch {
     setLink("server-link", false, "", "서버 연결 끊김");
     setLink("robot-link", false, "", "로봇 상태 모름");
@@ -399,6 +400,21 @@ for (const button of document.querySelectorAll(".point-pick")) {
 byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
 byId("estop").addEventListener("click", emergencyStop);
+
+// 그리퍼 열기·닫기 (12-16): 서버가 출력을 1초 켰다 끈다. 보내는 동안 두 버튼을 잠깐 끈다.
+async function gripper(action) {
+  const buttons = document.querySelectorAll(".grip-btn");
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+    showMessage(action === "close" ? "그리퍼 닫기 신호를 보냈어요." : "그리퍼 열기 신호를 보냈어요.");
+  } catch (error) {
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
+  } finally {
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+}
+for (const button of document.querySelectorAll(".grip-btn")) button.addEventListener("click", () => gripper(button.dataset.grip));
 
 setStage("ready");
 restoreState();

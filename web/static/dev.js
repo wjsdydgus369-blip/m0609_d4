@@ -48,6 +48,19 @@ function setRow(id, text, tone) {
 }
 
 // 시스템 > 연결: 지금 쓰는 실제 구성(Flask + ROS 2 discovery server)의 값만 보여 준다.
+// 킥백 잠금(line_cut.py가 킥백으로 멈추면 생김): 2초마다. 웹에서는 풀지 않는다(사용자 결정 12-16).
+async function pollKickLock() {
+  try {
+    const { kickback_lock: lock } = await api("/api/status");
+    if (!lock) setRow("sys-kick", "없음", "ok");
+    else setRow("sys-kick", lock.raw ? `잠김 · ${lock.raw}`
+      : `잠김 · ${lock.time || ""} ${lock.material || ""} → 칼·자재·고정 확인 후 ./safe_arm.sh kick-ack`, "bad");
+  } catch {
+    setRow("sys-kick", "—");
+  }
+  setTimeout(pollKickLock, 2000);
+}
+
 async function pollSystem() {
   setRow("sys-server", `Flask · ${location.host}`, "ok");
   try {
@@ -476,4 +489,22 @@ byId("estop").addEventListener("click", emergencyStop);
 
 showView("system");
 for (const name of Object.keys(SUPPLIES)) renderSupply(name);
+// 그리퍼 열기·닫기 (12-16): 서버가 출력을 1초 켰다 끈다.
+for (const button of document.querySelectorAll(".grip-btn")) {
+  button.addEventListener("click", async () => {
+    const buttons = document.querySelectorAll(".grip-btn");
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: button.dataset.grip }) });
+      toast(button.dataset.grip === "close" ? "그리퍼 닫기 신호를 보냈어요." : "그리퍼 열기 신호를 보냈어요.");
+    } catch (error) {
+      toast(error.status ? error.message : "서버에 연결하지 못했어요.", true);
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  });
+}
+
 void pollSystem();
+void pollKickLock();

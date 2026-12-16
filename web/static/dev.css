@@ -263,3 +263,5 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .legend .dot.wait { border: 1.5px dashed #8b98a5; }
 .legend .dot.best { border: 2px solid var(--amber); }
 #tune-trials tr.best td { background: #1d3550; }
+.grip-row { display: flex; gap: 8px; margin: 10px 0 4px; }
+.grip-row .ghost { height: 34px; padding: 0 14px; font-size: 13px; }

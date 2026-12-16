@@ -29,6 +29,12 @@ ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
 FORCE_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_tool_force"
 DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/get_ctrl_box_digital_output"
 STOP_SERVICE = f"/{NAMESPACE}/dsr_controller2/motion/move_stop"
+# 그리퍼 버튼(12-16, 사용자 결정): 웹이 디지털 출력 서비스를 직접 부른다(팀 규칙 "직접 서비스는 move_stop만"의 예외, 사용자 승인).
+# 닫기 = 출력 1 ON → 1초 → OFF, 열기 = 출력 2 ON → 1초 → OFF. 값 1 = ON: 드라이버가 DRFL에 그대로 넘기고
+# DSR_ROBOT2도 ON = 1을 보낸다(srv 주석의 "0 : ON"은 코드와 다름). 재단 중에도 막지 않는다(사용자 결정).
+SET_DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/set_ctrl_box_digital_output"
+GRIPPER_PULSE = {"close": 1, "open": 2}   # 동작 → 출력 번호
+GRIPPER_ON_S = 1.0                        # ON 유지 시간(초), 사용자 2026-12-16
 ERROR_TOPIC = f"/{NAMESPACE}/error"                       # dsr_msgs2/RobotError, 알람이 날 때만 (dsr_controller2.cpp)
 DISCONNECT_TOPIC = f"/{NAMESPACE}/robot_disconnection"    # dsr_msgs2/RobotDisconnection(빈 메시지), 연결이 끊길 때만
 ALARM_LEVELS = {1: "INFO", 2: "WARN", 3: "ERROR"}         # RobotError.msg 주석 그대로
@@ -61,6 +67,8 @@ class RobotMonitor:
         self.outputs_at = None
         self.outputs_ready = False
         self._stop_client = None      # motion/move_stop 클라이언트 (노드가 뜬 뒤 생김)
+        self._set_do_client = None    # io/set_ctrl_box_digital_output 클라이언트 (그리퍼 버튼)
+        self._gripper_lock = threading.Lock()   # 버튼을 연달아 눌러도 펄스가 겹치지 않게
         self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
         self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
 
@@ -78,7 +86,7 @@ class RobotMonitor:
             from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
             from dsr_msgs2.msg import RobotDisconnection, RobotError
-            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop
+            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop, SetCtrlBoxDigitalOutput
         except ImportError as error:
             self.error = f"ROS 2 환경을 불러오지 못했어요 ({error}). 서버를 ROS 환경으로 실행해야 해요."
             return
@@ -127,6 +135,8 @@ class RobotMonitor:
             node.create_timer(DO_POLL_S, poll_outputs)
             self._stop_request = MoveStop.Request
             self._stop_client = node.create_client(MoveStop, STOP_SERVICE)
+            self._set_do_request = SetCtrlBoxDigitalOutput.Request
+            self._set_do_client = node.create_client(SetCtrlBoxDigitalOutput, SET_DO_SERVICE)
             executor = SingleThreadedExecutor()
             executor.add_node(node)
             executor.spin()
@@ -154,6 +164,45 @@ class RobotMonitor:
         except Exception as error:
             return False, f"정지 서비스 오류: {error}"
         return ok, None if ok else "로봇이 정지 요청을 거절했어요"
+
+    def _set_output(self, index, value, timeout_s):
+        """디지털 출력 하나를 바꾼다. (성공 여부, 실패 이유)."""
+        done = threading.Event()
+        future = self._set_do_client.call_async(self._set_do_request(index=index, value=value))
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(timeout_s):
+            return False, "출력 서비스가 제때 답하지 않았어요"
+        try:
+            ok = bool(future.result().success)
+        except Exception as error:
+            return False, f"출력 서비스 오류: {error}"
+        return ok, None if ok else "로봇이 출력 변경을 거절했어요"
+
+    def gripper(self, action, timeout_s=2.0):
+        """그리퍼 열기·닫기: 출력 ON → GRIPPER_ON_S초 → OFF. (성공 여부, 실패 이유, 바쁨 여부). Flask 스레드에서 부른다."""
+        index = GRIPPER_PULSE[action]
+        self.ensure_started()
+        deadline = time.monotonic() + timeout_s
+        while self._set_do_client is None and self.error is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        client = self._set_do_client
+        if client is None:
+            return False, self.error or "ROS 노드가 아직 준비되지 않았어요", False
+        if not client.wait_for_service(timeout_sec=max(0.0, deadline - time.monotonic())):
+            return False, "로봇 드라이버의 출력 서비스가 보이지 않아요", False
+        if not self._gripper_lock.acquire(blocking=False):
+            return False, "그리퍼 신호를 보내는 중이에요. 잠시 뒤 다시 누르세요.", True
+        try:
+            ok, why = self._set_output(index, 1, timeout_s)
+            time.sleep(GRIPPER_ON_S if ok else 0)
+            off_ok, off_why = self._set_output(index, 0, timeout_s)   # ON이 실패해도 OFF는 항상 보낸다
+            if not ok:
+                return False, why, False
+            if not off_ok:
+                return False, f"켜기는 됐는데 끄기 실패: {off_why}", False
+            return True, None, False
+        finally:
+            self._gripper_lock.release()
 
     def _on_joints(self, msg):
         values = dict(zip(msg.name, msg.position))

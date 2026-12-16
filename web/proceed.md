@@ -484,6 +484,25 @@
     - 로봇 idle·스크립트 없음 확인 → hyopdong-flask 재시작. 모든 페이지·새 API(tuning·events·transfers) 200, 조건 튜닝 메뉴 보임. 커밋 6c2975a 푸시.
     - README: 개발자 메뉴(옮기기·조건 튜닝·시스템 이벤트), 진행 막대가 정해지는 방식, API 표에 events·transfers·tuning. 통신 명세서: 웹이 구독하는 토픽에 /dsr01/error·robot_disconnection, cutcell API 줄에 새 API.
 
+67. **(12-16) 옛 주문 4건 삭제 + dev/arm 4fd5b3b 반영**
+    - 옛 주문(12-15, 소재 없음) 4건 삭제(사용자). #4에 붙은 공중 따라가기 묶음·선 1개·비상정지 이벤트 1건도 같이 삭제(사용자 선택 "기록도 같이 지우기"). 백업 `instance/backups/cutting-before-delete-old-orders-20261216-123528.db`. 지금 실제 DB 작업 기록 0건, 연결 검사 통과.
+    - dev/arm 새 커밋 3개: 8fc6e1b(정지 판정 3·4, jig_frame.json, cut_log.db, 소재 크기·아크릴, TCP knife_tmp_legacy, 실행 옵션, order.py), 2490451(DIR_ERR·THROUGH·lift_failed), 4fd5b3b(킥백 감지: 끌기 중 수평 힘 변화율 ≥300 N/s 또는 뒤로 1mm → 정지·상승, 이유 kickback(코드 2), `KICKBACK 패스 k: …` 줄, `logs/kickback_lock.json` 남김 → 다음 실행 거부(코드 1) → `./safe_arm.sh kick-ack` 또는 `--kick-ack`로 풂).
+    - 로봇 PC safe_arm: 로봇 idle·스크립트 없음 확인 → 백업 `~/rokey_ws/ws_cobot_pjt/safe_arm_backup_76beed0_20261216-123606.tar.gz` → `git archive 4fd5b3b safe_arm` 풀기, `.from_dev_arm_commit` = 4fd5b3b. 원본과 차이 없음(logs만 따로). 웹 `/api/cutting/config`가 새 값(TCP knife_tmp_legacy, 아크릴) 읽음.
+    - 웹 영향: 기존 출력 줄 그대로 → 파서 그대로 동작. kickback은 코드 2라 이상 감지에 code kickback으로 남음(값·기준은 비어 있음). 킥백 잠금 중이면 HMI 재단이 "중단: 지난 실행이 킥백으로 멈춤 …"으로 바로 끝남 — 웹에서 잠금 표시·풀기는 아직 없음(사용자 결정 필요).
+
+68. **(12-16) 킥백 잠금 표시 (사용자 선택 1: 보여 주기만, 웹에서 풀지 않음)**
+    - `safe_arm_link.kickback_lock()`: `logs/kickback_lock.json`을 읽기만(없으면 None). `/api/status`에 `kickback_lock`.
+    - 작업 페이지·주문서: 잠금이면 위쪽에 빨간 안내를 계속 띄움(`popup.js showKickLock`) — "칼·자재·고정 확인 뒤 노트북에서 ./safe_arm.sh kick-ack". 개발자 시스템 메뉴에 "킥백 잠금" 줄(2초마다).
+    - 시험(테스트 서버, 테스트 폴더에 가짜 잠금 파일): 두 페이지 안내·개발자 줄 확인, 파일 지우면 `kickback_lock: null`. 실제 로봇 PC logs에는 잠금 파일 없음.
+
+69. **(12-16) 그리퍼 열기·닫기 버튼 (사용자 결정) — 조그·홈 이동은 HMI에 만들지 않음**
+    - 사용자 결정: 태블릿 HMI에 조그·홈 이동 없음. 그리퍼 = 닫기 출력 1 ON → 1초 → OFF, 열기 출력 2 ON → 1초 → OFF. 웹이 `io/set_ctrl_box_digital_output`을 직접 호출(팀 규칙 "직접 서비스는 move_stop만"의 예외, 사용자 승인). 재단 중에도 막지 않음.
+    - 값 1 = ON: 드라이버(`dsr_controller2.cpp`)가 값을 DRFL에 그대로 넘기고 DSR_ROBOT2도 `ON = 1`을 보냄. srv 주석 "0 : ON"은 코드와 다름.
+    - 서버: `robot_monitor.gripper(action)` — ON이 실패해도 OFF는 항상 보냄, 겹쳐 누르면 409. `POST /api/gripper {action: open|close}` (400 잘못된 값, 503 서비스 없음).
+    - 화면: 작업 페이지 왼쪽(주문서 버튼 아래) "그리퍼 닫기·열기", 개발자 조그 메뉴 출력 1(닫기)·2(열기) 아래 버튼. 조그 안내 문구를 "조그·홈 이동 버튼은 만들지 않아요"로.
+    - 시험(도메인 81 가짜 출력 서비스): 닫기 → index 1 value 1, 1.0초 뒤 value 0. 열기 → index 2 같은 순서. 겹침 409, 잘못된 action 400. 두 화면에서 눌러 확인. 실제 로봇에는 아직 안 보냄.
+    - 실제 서버 반영(로봇 idle 확인 → 재시작): 페이지·API 200, 작업 페이지·개발자 페이지에 그리퍼 버튼·킥백 잠금 줄 보임, `/api/status` kickback_lock null. 잘못된 action만 보내 400 확인(그리퍼 신호는 안 보냄). 그때 로봇 드라이버 꺼짐(robot_connected false).
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |

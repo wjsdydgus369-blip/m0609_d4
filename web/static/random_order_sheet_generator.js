@@ -294,6 +294,7 @@ async function pollStatus() {
     link.className = "link " + (status.robot_connected ? "ok" : "bad");
     link.textContent = status.robot_connected ? "로봇 연결됨" : "로봇 미연결";
     link.dataset.connected = String(status.robot_connected);
+    showKickLock(status.kickback_lock);
   } catch {
     link.className = "link bad";
     link.textContent = "서버 연결 끊김";

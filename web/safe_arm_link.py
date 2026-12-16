@@ -12,6 +12,7 @@
 - 소재: 주문서에서 시작한 선이면 그 주문 소재를 --material로 넘긴다(작업 페이지는 materials.py CURRENT).
 """
 
+import json
 import os
 import re
 import runpy
@@ -145,6 +146,25 @@ def _record_when_done(process, log_path, line_id, db_path):
                 records.finish_line(connection, line_id, status, message)
         except Exception as again:
             print(f"[safe_arm_link] #{line_id} 상태 기록도 실패: {again}", file=sys.stderr)
+
+
+KICK_LOCK = LOG_DIR / "kickback_lock.json"   # line_cut.py가 킥백으로 멈추면 남긴다(dev/arm 4fd5b3b). 있으면 다음 실행을 거부함
+
+
+def kickback_lock():
+    """킥백 잠금 상태(읽기만). 없으면 None, 있으면 {time, line, material} (못 읽으면 {raw}).
+    푸는 건 사람이 칼·자재·고정을 확인한 뒤 노트북에서 ./safe_arm.sh kick-ack (사용자 결정 12-16: 웹은 보여 주기만)."""
+    try:
+        text = KICK_LOCK.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return {"raw": f"잠금 파일을 읽지 못함: {error}"}
+    try:
+        value = json.loads(text)
+        return value if isinstance(value, dict) else {"raw": text.strip()}
+    except ValueError:
+        return {"raw": text.strip()}
 
 
 def is_running():

@@ -493,3 +493,12 @@ button:disabled { cursor: not-allowed; }
 .result-texts input { height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 16px; }
 .result-error { margin: 0; color: #ff8a8d; font-size: 14px; }
 .result-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* 킥백 잠금 안내 (popup.js showKickLock): 위쪽 가운데, 풀릴 때까지 계속 */
+.kick-lock { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: min(900px, 92vw); padding: 12px 18px; border-radius: 10px; background: var(--red); color: #fff; font-size: 16px; font-weight: 800; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
+
+/* 작업 페이지 그리퍼 버튼 (주문서 버튼 아래, 12-16): 출력 1/2를 1초 켰다 끔 */
+.gripper-box { position: absolute; top: 172px; left: 12px; z-index: 1; display: grid; gap: 6px; width: 108px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.gripper-box span { color: var(--muted); font-size: 13px; font-weight: 700; text-align: center; }
+.grip-btn { height: 40px; border: 0; border-radius: 8px; background: var(--blue); color: #fff; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
+.grip-btn:disabled { opacity: .5; cursor: progress; }

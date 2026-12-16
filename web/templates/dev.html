@@ -69,12 +69,16 @@
 
         <h3 class="sub-title">그리퍼 <small>제어기 디지털 출력</small></h3>
         <dl class="rows">
-          <div><dt>출력 1 (쥐기)</dt><dd id="jog-do1">—</dd></div>
-          <div><dt>출력 2 (놓기)</dt><dd id="jog-do2">—</dd></div>
+          <div><dt>출력 1 (닫기)</dt><dd id="jog-do1">—</dd></div>
+          <div><dt>출력 2 (열기)</dt><dd id="jog-do2">—</dd></div>
         </dl>
-        <p class="note">값은 드라이버가 준 숫자 그대로예요. 1과 0 중 어느 쪽이 켜짐인지는 실제 로봇에서 확인해야 해요.</p>
+        <div class="grip-row">
+          <button type="button" class="ghost grip-btn" data-grip="close">그리퍼 닫기</button>
+          <button type="button" class="ghost grip-btn" data-grip="open">그리퍼 열기</button>
+        </div>
+        <p class="note">버튼 = 그 출력을 1초 켰다 끔(1 = 켜짐). 재단 중에도 눌려요.</p>
 
-        <p class="note locked">조그 버튼(관절·작업 이동, 홈, 그리퍼 열기·닫기)은 안전 규칙을 정한 뒤 만들어요.</p>
+        <p class="note locked">조그·홈 이동 버튼은 만들지 않아요(12-16 결정).</p>
       </article>
 
       <div class="arm-col">
@@ -104,6 +108,7 @@
           <div><dt>관절 토픽</dt><dd id="sys-joints">—</dd></div>
           <div><dt>TCP 위치 서비스</dt><dd id="sys-posx">—</dd></div>
           <div><dt>로봇 알람 토픽</dt><dd id="sys-alarm">—</dd></div>
+          <div><dt>킥백 잠금</dt><dd id="sys-kick">—</dd></div>
         </dl>
       </article>
 

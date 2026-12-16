@@ -15,6 +15,11 @@
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
       <a class="nav-btn robot-nav" href="{{ url_for('robot_pose_page') }}">로봇 상태</a>
       <a class="nav-btn order-nav" href="{{ url_for('order_page') }}">주문서</a>
+      <div class="gripper-box" role="group" aria-label="그리퍼">
+        <span>그리퍼</span>
+        <button type="button" class="grip-btn" data-grip="close">닫기</button>
+        <button type="button" class="grip-btn" data-grip="open">열기</button>
+      </div>
       <figure id="blade" class="blade" aria-label="칼날 방향">
         <svg viewBox="-50 -50 100 100" aria-hidden="true">
           <circle class="blade-dial" r="46"></circle>

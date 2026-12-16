@@ -161,5 +161,6 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 + 지금 단계 `stage`(준비·회전·하강·패스 k/P) |
 | `GET /api/robot/last-run` | 개발자 페이지 "재단": 마지막 실행 로그 200줄 + 소재 설정·매트 높이·패스 결과·CSV 경로·마지막 결과 |
 | `GET /api/cutting/config` | 개발자 페이지 "재단": safe_arm `materials.py`·`params.py`·OVERRUN 값 (읽기 전용) |
+| `POST /api/gripper` | 그리퍼 `{action: "close" \| "open"}` → 출력 1(닫기)·2(열기)를 1초 켰다 끔(`io/set_ctrl_box_digital_output` 직접 호출, 사용자 승인 12-16). 겹치면 409, 서비스 없으면 503 |
 | `POST /api/estop` | 화면 비상정지: 로봇에 `move_stop`(Quick stop) → 실행 중 스크립트 끝내기 → 한 번 더 `move_stop`. 정지 서비스가 없으면 503. 누를 때마다 `events`에 `estop_pressed` 기록 |
 | `POST /api/logs/reset` | `{confirm: true}` — 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김) |
