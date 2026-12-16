@@ -70,6 +70,7 @@
         <p id="queue-empty" class="queue-empty">두 점을 입력하고 "대기열에 추가"를 누르세요.</p>
       </section>
 
+      {% if air_only %}<p class="air-note">임시: 공중 경로만 확인해요 (자르지 않음 · 지그 윗면 위 {{ air_height }} mm). 지그 위에 판을 올리지 마세요.</p>{% endif %}
       <button id="start" class="start" type="button" disabled>작업 시작</button>
     </aside>
 

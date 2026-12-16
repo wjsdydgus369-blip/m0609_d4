@@ -502,3 +502,6 @@ button:disabled { cursor: not-allowed; }
 .gripper-box span { color: var(--muted); font-size: 13px; font-weight: 700; text-align: center; }
 .grip-btn { height: 40px; border: 0; border-radius: 8px; background: var(--blue); color: #fff; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
 .grip-btn:disabled { opacity: .5; cursor: progress; }
+
+/* 임시 공중 경로 확인 안내 (12-16) */
+.air-note { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a2a05; color: #ffd27a; font-size: 13px; font-weight: 700; }

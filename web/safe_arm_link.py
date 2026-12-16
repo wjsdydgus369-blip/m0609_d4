@@ -28,8 +28,14 @@ import records
 from cutcell import LOG_DIR, LOGIC_DIR
 
 SCRIPT = LOGIC_DIR / "line_cut.py"
+# 임시(사용자 결정 12-16): 작업 페이지 선은 재단 대신 공중 따라가기만 한다. 타일 감지(접촉 찾기) 없이 경로만 확인하려고.
+# 팀원 test/line_follow.py = ./safe_arm.sh follow 와 같음. 높이 = 지그 윗면 위 5 mm(팀원 기본값, 판이 올려져 있으면 닿을 수 있음).
+# 주문서 선은 그대로 재단. 되돌리려면 AIR_ONLY_WORK_PAGE = False 로 하고 서버를 다시 켠다.
+AIR_ONLY_WORK_PAGE = True
+AIR_SCRIPT = LOGIC_DIR.parent.parent / "test/line_follow.py"
+AIR_HEIGHT_MM = 5.0
 TILE_MM = 150.0
-STAGE = re.compile(r"^STAGE (준비|회전|하강|패스 (\d+)/(\d+)):")
+STAGE = re.compile(r"^STAGE (준비|회전|하강|따라가기|패스 (\d+)/(\d+)):")
 
 bp = Blueprint("safe_arm_link", __name__)
 run = {"process": None, "log": None, "line": None, "line_id": None, "stopped": False}
@@ -52,7 +58,7 @@ def follow_line():
     if line_id is not None:
         with records.connect(db_path) as connection:
             row = connection.execute(
-                "SELECT s.batch_id, s.start_x, s.start_y, s.end_x, s.end_y, s.status, b.material_key "
+                "SELECT s.batch_id, s.start_x, s.start_y, s.end_x, s.end_y, s.status, s.order_id, b.material_key "
                 "FROM strokes s JOIN cut_batches b USING (batch_id) WHERE s.stroke_pk = ?", (line_id,)).fetchone()
         if row is None:
             abort(404, description=f"#{line_id} 선 기록이 없어요.")
@@ -62,17 +68,19 @@ def follow_line():
             abort(409, description=f"#{line_id} 선은 이미 실행했어요.")
     batch_id = row["batch_id"] if line_id is not None else None
     material = row["material_key"] if line_id is not None else None
+    air = AIR_ONLY_WORK_PAGE and (line_id is None or row["order_id"] is None)   # 작업 페이지 선만 공중
     _start_lock.acquire()
     try:
-        return _start(x1, y1, x2, y2, line_id, batch_id, db_path, material)
+        return _start(x1, y1, x2, y2, line_id, batch_id, db_path, material, air)
     finally:
         _start_lock.release()
 
 
-def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None):
+def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None, air=False):
     if run["process"] is not None and run["process"].poll() is None:
         abort(409, description="로봇이 이미 움직이는 중이에요.")
-    if not SCRIPT.is_file():
+    script = AIR_SCRIPT if air else SCRIPT
+    if not script.is_file():
         if line_id is not None:
             records.fail_batch_of_line(db_path, line_id, "safe_arm 로봇 스크립트를 찾지 못했어요.")
         abort(503, description="safe_arm 로봇 스크립트를 찾지 못했어요.")
@@ -86,17 +94,20 @@ def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None):
     run["line"] = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
     run["line_id"] = line_id
     run["stopped"] = False
+    run["air"] = air
+    if air:   # line_follow.py는 자재 좌표(y -)만 받는다 → safe_arm.sh follow처럼 y 부호를 바꿔 넘김
+        command = [sys.executable, "-u", str(script), str(x1), str(-y1), str(x2), str(-y2), str(AIR_HEIGHT_MM)]
+    else:
+        command = ([sys.executable, "-u", str(script), str(x1), str(y1), str(x2), str(y2), "--hmi"]
+                   + ([f"--batch={batch_id}"] if batch_id is not None else []))
+    command += [f"--material={material}"] if material else []
     with open(run["log"], "w") as log:
-        process = subprocess.Popen(
-            [sys.executable, "-u", str(SCRIPT), str(x1), str(y1), str(x2), str(y2), "--hmi"]
-            + ([f"--batch={batch_id}"] if batch_id is not None else [])
-            + ([f"--material={material}"] if material else []),
-            stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
     run["process"] = process
     if line_id is not None:
         records.start_line(db_path, line_id)
-        threading.Thread(target=_record_when_done, args=(process, run["log"], line_id, db_path), daemon=True).start()
-    return {"started": True, "line": run["line"], "line_id": line_id}
+        threading.Thread(target=_record_when_done, args=(process, run["log"], line_id, db_path, air), daemon=True).start()
+    return {"started": True, "line": run["line"], "line_id": line_id, "air": air}
 
 
 def read_log(path):
@@ -123,7 +134,7 @@ def run_summary(lines):
     return cutcell.parse_output(lines)
 
 
-def _record_when_done(process, log_path, line_id, db_path):
+def _record_when_done(process, log_path, line_id, db_path, air=False):
     """스크립트가 끝나면 선 상태와 재단 결과를 남긴다.
     0 → completed, 비상정지로 끝냄 → aborted, 1 → failed(시작 전), 2 → failed(재단 중), 메시지 = 로그 마지막 줄."""
     code = process.wait()
@@ -138,7 +149,10 @@ def _record_when_done(process, log_path, line_id, db_path):
     try:
         with records.connect(db_path) as connection:
             records.finish_line(connection, line_id, status, message)
-            cutcell.record_run(connection, line_id, code, aborted, lines, process.pid)
+            if air:   # 공중 따라가기: 재단 결과가 없으니 방식만 'air'로 (힘·패스 기록 없음)
+                connection.execute("UPDATE strokes SET mode = 'air', exit_code = ? WHERE stroke_pk = ?", (code, line_id))
+            else:
+                cutcell.record_run(connection, line_id, code, aborted, lines, process.pid)
     except Exception as error:   # 기록 실패가 서버를 멈추게 하지 않도록 (상태만이라도 남김)
         print(f"[safe_arm_link] #{line_id} 기록 실패: {error}", file=sys.stderr)
         try:
@@ -183,7 +197,7 @@ def follow_line_status():
     code = run["process"].poll()
     lines = read_log(run["log"])
     state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
-    return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:],
+    return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:], "air": run.get("air", False),
             "stage": current_stage(lines), "exit_code": code}
 
 

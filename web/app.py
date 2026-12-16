@@ -138,7 +138,8 @@ def create_app():
     @app.get("/")
     @app.get("/hmi")
     def hmi_page():
-        return render_template("hmi.html")
+        from safe_arm_link import AIR_ONLY_WORK_PAGE, AIR_HEIGHT_MM
+        return render_template("hmi.html", air_only=AIR_ONLY_WORK_PAGE, air_height=f"{AIR_HEIGHT_MM:g}")
 
     @app.get("/analysis")
     def analysis_page():

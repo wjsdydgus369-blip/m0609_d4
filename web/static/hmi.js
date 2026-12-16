@@ -264,6 +264,7 @@ function restoreState() {
 }
 
 // 대기열의 선을 하나씩 서버(/api/robot/follow-line)로 보내 실제로 재단한다 (12-16부터 safe_arm line_cut.py, 사용자 결정).
+let airRun = false;   // 임시 공중 따라가기로 돌았는지 (서버 응답 air)
 // 서버가 알려 주는 상태에 따라 각 작업 status를 running → done으로 바꾸고, 재단 중에는 단계(준비·회전·하강·패스 k/P)를 보여 준다.
 async function startJobs() {
   if (!state.queue.length || queueLocked()) return;
@@ -290,6 +291,7 @@ async function startJobs() {
       while (result.state === "running") {
         await wait(1000);
         result = await api("/api/robot/follow-line");
+        if (result.air) airRun = true;
         const stage = result.stage ? result.stage.text : null;
         if (stage !== job.stage) { job.stage = stage; render(); }
       }
@@ -307,7 +309,7 @@ async function startJobs() {
       return;
     }
   }
-  showMessage("대기열의 선을 모두 재단했어요.");
+  showMessage(airRun ? "대기열의 선을 모두 공중으로 따라갔어요(자르지 않음)." : "대기열의 선을 모두 재단했어요.");
 }
 
 function setStage(stage) {

@@ -517,6 +517,15 @@
     - "기록 먼저"에 빠져 있던 값: 마지막 패스 띄움. `strokes.mat_clear_mm` 추가(스크립트 "소재 … 띄움 x mm" 줄). 있는 DB에는 `cutcell.add_new_columns`가 서버 켤 때 ALTER TABLE로 붙임(CREATE TABLE IF NOT EXISTS는 열을 안 붙여서).
     - 시험(테스트 서버): 가짜 재단 1선 → mat_clear_mm 0.4 저장. 페이지·API에 plan·benchmark 없음 확인. 화면 캡처는 중간에 세션이 끊겨 못 함(HTML·API로 확인).
 
+72. **(12-16) 임시: 작업 페이지는 공중 경로만 (타일 감지 빼기)**
+    - 상황: 작업 페이지에서 판 없이 경로만 보려고 실행 → line_cut.py가 접촉(타일 감지)을 못 찾아 실패.
+    - 사용자 결정: 임시로 작업 페이지 "작업 시작"은 항상 공중 따라가기. 높이 5 mm(팀원 기본값, 지그 윗면 기준). 팀원 line_cut.py는 안 고침.
+    - 방법: 팀원 `arm/src/cutter/test/line_follow.py`(= `./safe_arm.sh follow`)를 부름. 자재 좌표만 받아서 y 부호를 바꿔 넘김(`x1 -y1 x2 -y2 5`). 주문서 선은 그대로 line_cut.py 재단.
+    - `safe_arm_link.AIR_ONLY_WORK_PAGE = True`(되돌리려면 False + 서버 재시작), `AIR_HEIGHT_MM = 5.0`. 진행 단계에 "따라가기" 추가. 기록은 strokes.mode = 'air', exit_code만(힘·패스 기록 없음). GET follow-line 응답에 `air`.
+    - 화면: 작업 시작 버튼 위 노란 안내 "임시: 공중 경로만 확인해요 (자르지 않음 · 지그 윗면 위 5 mm). 지그 위에 판을 올리지 마세요." 끝나면 "공중으로 따라갔어요(자르지 않음)".
+    - 주의: 5 mm는 폼보드 두께(5 mm)와 같아서 판이 올려져 있으면 칼끝이 판 윗면에 닿을 수 있음.
+    - 시험(테스트 서버, 가짜 line_follow.py): 작업 페이지 선 → 인자 `10 -20 100 -40 5`, 단계 준비→회전→하강→따라가기, 기록 completed·air. 주문서 선 → line_cut.py `--hmi --batch --material` 그대로.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
