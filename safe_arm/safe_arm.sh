@@ -11,6 +11,7 @@
 #   test <이름> [인자]  test 폴더의 시험 스크립트를 같은 ROS 설정(디스커버리 서버)으로 실행 (예: test rz_turn_test -30 30). 이름 없으면 목록
 #   order 파일|check [--hmi] [--start=x,y,각] [--json]  여러 선의 재단 순서·방향 계산 (cutter/logic/order.py, GTSP·OR-Tools, 로봇은 안 움직임. check = 계산 확인)
 #   stop                로봇 정지 (move_stop만 보냄)
+#   kick-ack            킥백으로 멈춘 뒤 칼·자재·고정을 확인했다는 표시: 잠금(logs/kickback_lock.json)을 푼다 (로봇은 안 움직임)
 #   web [웹 폴더] [포트] 팀 웹 서버(HMI)를 이 PC의 ROS 설정으로 실행하고 태블릿 주소를 알려 줌
 # PC가 바뀌어도 바로 실행되게: ROS·드라이버·웹 폴더 경로가 이 PC에 없으면 자동으로 찾아 config.env에 넣는다.
 #   그래도 못 찾으면 터미널에서는 setup 입력을 바로 띄운다.
@@ -48,7 +49,7 @@ else
   unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 fi
 export ROS_DOMAIN_ID RMW_IMPLEMENTATION
-NEED_ROS=1; case "$CMD" in setup|help|-h|order) NEED_ROS=0;; esac
+NEED_ROS=1; case "$CMD" in setup|help|-h|order|kick-ack) NEED_ROS=0;; esac
 if [ "$NEED_ROS" = 1 ]; then
   if [ ! -f "$ROS_SETUP" ] || [ ! -f "$WS_DSR/install/setup.bash" ]; then
     echo "이 PC에서 ROS2($ROS_SETUP) 또는 두산 드라이버 빌드($WS_DSR/install)를 찾지 못함"
@@ -128,6 +129,9 @@ PY
     PY="$HERE/.venv_order/bin/python"; [ -x "$PY" ] || PY=python3   # OR-Tools는 가상환경에만 있음(시스템 numpy를 안 건드리려고). 없으면 최근접 이웃+2-opt만 씀
     if [ "${1:-}" = "check" ]; then exec env -u PYTHONPATH "$PY" -u "$TESTS/order_check.py"; fi
     exec env -u PYTHONPATH "$PY" -u "$LOGIC/order.py" "$@" ;;
+  kick-ack)
+    F="${LOGS:?}/kickback_lock.json"
+    if [ -f "$F" ]; then echo "킥백 잠금 해제: $(cat "$F")"; rm -f "$F"; else echo "킥백 잠금 없음"; fi ;;
   stop)
     timeout 10 python3 - <<'PY'
 import rclpy
@@ -151,5 +155,5 @@ PY
     echo "태블릿 주소 (이 PC의 지금 IP):"; for IP in $(hostname -I); do case "$IP" in 172.17.*|*:*) ;; *) echo "  http://$IP:$PORT/hmi";; esac; done
     export SAFE_ARM_DIR="$HERE"
     cd "$WD"; exec python3 -m flask --app app run --host 0.0.0.0 --port "$PORT" ;;
-  *) sed -n '2,15p' "$0" ;;
+  *) sed -n '2,16p' "$0" ;;
 esac

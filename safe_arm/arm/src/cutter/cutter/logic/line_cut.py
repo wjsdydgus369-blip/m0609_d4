@@ -13,6 +13,8 @@
   --mat-clear=mm  : 소재 표의 띄움 대신 이 값 (1패스면 깊이 = 두께 - 띄움, 단계별 재단용)
   --force=N       : 끌기 중 수평 힘(끌며 자르는 힘) 한계를 이 값으로 낮춘다(Z 한계는 그대로, params 값보다 크게는 못 함)
   --speed=%       : 공중 이동·끌기 속도 비율을 이 값 이하로 낮춘다(10~100)
+  --kickback=stop|log|off : 킥백 감지 방식(없으면 params.KICKBACK). stop = 정지 후 상승 + 다음 실행 잠금, log = 기록만, off = 끔
+  --kick-ack      : 지난 실행이 킥백으로 멈춘 뒤, 칼·자재·고정을 확인했다는 표시. 잠금(logs/kickback_lock.json)을 풀고 실행한다
 
 순서
   1. 준비·회전: 시작점 LEAD_IN 앞(자재 밖 매트) 위로 공중 이동, 칼날을 선 방향으로 돌림(J6 한계 안에서 가장 적게)
@@ -26,14 +28,17 @@
 종료 코드: 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후),
   3 = 밖에서 멈춤(목표 1mm 전에 동작이 끝남, 움직이지 않고 끝냄), 4 = move_stop 실패(STOP_FAILED 출력, 움직이지 않음 → 물리 비상정지)
 안전: 끌기 중 수평 힘 >= SIDE_LIMIT 또는 |Fz| >= Z_LIMIT이면 move_stop 후 상승. 접촉이 MAX_DESCENT 안에 없으면 중단.
+  킥백(보조 안전 기능): 끌기 중 수평 힘 변화율 >= KICK_DFDT 또는 뒤로 밀림 >= KICK_BACK이면 move_stop 후 상승, 이유 kickback(종료 코드 2).
+  그 뒤에는 사람이 확인(--kick-ack 또는 ./safe_arm.sh kick-ack)하기 전까지 실행을 거부한다(종료 코드 1)
   높이 판정은 없다: 매트보다 높은 물체에 먼저 닿으면 그 높이를 매트로 안다(시작점 앞은 빈 매트여야 함)
 기록: logs/linecut_*.csv (phase, t, 위치, 힘, 진행·옆 성분, event, pass)
+KICKBACK 패스 k: …  : 킥백을 감지했을 때 한 줄(변화율, 뒤로 밀림, 앞뒤 힘)
 웹이 읽는 줄(형식을 바꾸면 웹 기록이 빈다): "소재 …", "STAGE 준비/회전/하강/패스 k/P: …", "MAT_Z 높이 [reused]", "기록 경로.csv", "전체 N초, 끝 | 중단 (이유, 상승 r)"
   DIR_ERR 도        : 회전 뒤 칼날 방향 오차(목표 - 실제). 회전에 성공했을 때 한 번
   THROUGH 0|1 (…)   : 로봇 관통 판정. 모든 패스가 끝까지 갔고 마지막 패스 끝 높이가 목표 깊이와 DEPTH_TOL 안이면 1. 재단 단계에 들어갔을 때 한 번
   중단 이유 lift_failed : 재단은 끝났는데 마지막 상승만 실패(종료 코드 2)
 힘 제어(set_desired_force)는 쓰지 않는다(12-11 시험에서 목표 힘이 반영되지 않음, 미해결)."""
-import math, os, sys, time
+import json, math, os, sys, time
 import rclpy, DR_init
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
@@ -83,12 +88,22 @@ if "speed" in OPT:
     if not 10 <= sp <= 100:
         print(f"중단: 속도 {sp:g}%가 10~100 밖"); sys.exit(1)
     params.MOVE_SPEED, params.CUT_OP_SPEED = min(params.MOVE_SPEED, sp), min(params.CUT_OP_SPEED, sp)
+if "kickback" in OPT:                   # 킥백 감지 방식
+    if OPT["kickback"] not in ("stop", "log", "off"):
+        print(f"중단: --kickback={OPT['kickback']} (stop, log, off 중 하나)"); sys.exit(1)
+    params.KICKBACK = OPT["kickback"]
 if "force" in OPT or "speed" in OPT:
     print(f"바꾼 값: 힘 한계 수평·Z {params.SIDE_LIMIT:g}/{params.Z_LIMIT:g}N, 속도 이동 {params.MOVE_SPEED:g}% 끌기 {params.CUT_OP_SPEED:g}% (끌기 실제 {float(MAT['cut_vel']) * params.CUT_OP_SPEED / 100:g}mm/s)")
 if not 1 <= PASSES <= 5:
     print(f"중단: 패스 수 {PASSES}가 1~5 밖"); sys.exit(1)
 if MAT_HINT is None and TOP_Z is None:
     MAT_HINT = mat_state.load_hint(BATCH, MAT_NAME)
+KICK_LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "kickback_lock.json")   # 킥백으로 멈추면 생긴다
+if os.path.exists(KICK_LOCK):           # 지난 실행이 킥백으로 멈춤 → 사람이 확인하기 전에는 움직이지 않는다
+    if "kick-ack" not in OPT:
+        print(f"중단: 지난 실행이 킥백으로 멈춤 {open(KICK_LOCK).read().strip()} → 칼·자재·고정을 확인한 뒤 ./safe_arm.sh kick-ack (또는 --kick-ack)"); sys.exit(1)
+    os.remove(KICK_LOCK)
+    print("킥백 잠금 해제(--kick-ack)")
 mat_state.save(BATCH, MAT_NAME, "running")
 print(f"소재 {MAT_NAME}: 두께 {THICK:g}mm, {PASSES}패스, 끌기 {CUT_VEL:g}mm/s, 띄움 {MAT_CLEAR:g}mm" + (f", 묶음 {BATCH}" if BATCH else "") + (f", 매트 높이 다시 씀 {MAT_HINT:.2f}" if MAT_HINT is not None else ""))
 if not 0 <= OV <= OVERRUN_MAX:
@@ -172,6 +187,8 @@ print(f"기록 {os.path.normpath(out)}")
 mat_state.save(BATCH, MAT_NAME, "ok" if result == "ok" and r2 == 0 else "failed", zc if result == "ok" else None)
 if result == "ok" and r2 != 0:   # 재단은 끝났는데 마지막 상승만 실패 → 이유 이름을 따로 준다(종료 코드는 그대로 2)
     result = "lift_failed"
+if result == "kickback":         # 킥백으로 멈춤 → 잠금을 남겨 사람이 확인하기 전에는 다음 실행을 막는다
+    json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "line": [X1, Y1, X2, Y2], "material": MAT_NAME}, open(KICK_LOCK, "w"), ensure_ascii=False)
 CODE = 0 if result == "ok" and r2 == 0 else 3 if result == "stopped_early" else 4 if result == "stop_failed" else 2   # 위 종료 코드
 db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
                  "cut_vel": CUT_VEL, "mat_clear": MAT_CLEAR, "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
