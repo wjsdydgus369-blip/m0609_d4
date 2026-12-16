@@ -1,0 +1,46 @@
+"""연결 확인·정지·상승. 정지는 DSR_ROBOT2에 함수가 없어 move_stop 서비스를 직접 부른다(사용자 승인).
+DSR_ROBOT2를 불러오므로 DR_init.__dsr__node를 정한 뒤 import 한다."""
+import rclpy
+from dsr_msgs2.srv import MoveStop
+import DSR_ROBOT2 as dr
+from DSR_ROBOT2 import get_tcp, get_current_posx, change_operation_speed, movel, DR_BASE, DR_MV_MOD_REL
+from DR_common2 import posx
+from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, STOP_TRIES, STOP_WAIT
+
+_node = None
+_stop_cli = None
+
+
+def connect(node):
+    """move_stop 클라이언트를 만들고 쓰는 서비스가 모두 뜰 때까지 기다린다"""
+    global _node, _stop_cli
+    _node = node
+    _stop_cli = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")
+    for cli in (dr._ros2_get_current_tcp, dr._ros2_get_current_posx, dr._ros2_get_current_posj, dr._ros2_set_user_cart_coord2,
+                dr._ros2_coord_transform, dr._ros2_fkin, dr._ros2_change_operation_speed, dr._ros2_movel,
+                dr._ros2_check_motion, dr._ros2_check_force_condition, dr._ros2_get_tool_force, _stop_cli):
+        while not cli.wait_for_service(timeout_sec=2.0):
+            print("waiting for", cli.srv_name)
+
+
+def tcp_ok():
+    """TP에서 선택된 TCP가 칼(TCP_NAME)인지"""
+    return get_tcp() == TCP_NAME
+
+
+def quick_stop():
+    """진행 중인 amovel을 Quick stop으로 멈춘다 → 성공 True. STOP_WAIT초 안에 성공 응답이 없으면 STOP_TRIES번까지 다시 보내고, 끝내 실패면 False"""
+    for _ in range(STOP_TRIES):
+        fut = _stop_cli.call_async(MoveStop.Request(stop_mode=DR_QSTOP))
+        rclpy.spin_until_future_complete(_node, fut, timeout_sec=STOP_WAIT)
+        if fut.done() and fut.result() is not None and fut.result().success:
+            return True
+    print("STOP_FAILED: move_stop 응답 없음 또는 실패 → 물리 비상정지를 누르세요")
+    return False
+
+
+def lift_to_air():
+    """자세는 그대로 두고 베이스 z AIR_Z까지 올린다 → movel 결과(0 = 성공)"""
+    change_operation_speed(MOVE_SPEED)
+    p, _ = get_current_posx(DR_BASE)
+    return movel(posx([0, 0, max(AIR_Z - p[2], 0), 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
