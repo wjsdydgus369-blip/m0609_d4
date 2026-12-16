@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DB 설계 — 재단셀 구조 (팀원 설계안 적용)</title>
+<!-- 이 파일은 "DB 설계.md"에서 만든다. 내용은 .md를 고친 뒤 다시 만든다. -->
+<style>
+  :root { --text: #1d2329; --muted: #5d6874; --line: #d7dde3; --bg: #ffffff; --soft: #f4f6f8; --accent: #2563c9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Noto Sans KR", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  .meta { color: var(--muted); }
+  code { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); font-weight: 700; }
+  nav.toc { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; margin: 16px 0; }
+  nav.toc ul { margin: 4px 0; padding-left: 0; list-style: none; columns: 2; }
+  .nw { white-space: nowrap; }
+  a { color: var(--accent); }
+  li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>DB 설계 — 재단셀 구조 (팀원 설계안 적용)</h1>
+<p class="meta">2026-12-16 · 웹·DB 담당. 실제 코드: <code>web/schema.sql</code>, <code>web/cutcell.py</code>(옮기기·결과 기록), <code>web/cutcell_api.py</code>(개발자 페이지 읽기). 근거: 팀원 설계안 <code>재단셀_DB_UI_반영.md</code> · <code>재단셀_DB_테이블_설명.pdf</code>(12-16). 12-15 구조(<code>orders</code>·<code>cut_lines</code>·<code>cut_runs</code>…)는 이 구조로 바꿨다(사용자 결정 12-16: 설계안 표를 메인으로, 기존 데이터는 옮김).</p>
+<nav class="toc"><b>목차</b><ul><li><a href="#s1">1. 설계안에서 바꾼 것 (사용자 결정 12-16)</a></li><li><a href="#s2">2. 값의 상태 표시</a></li><li><a href="#s3">3. 표</a></li><li><a href="#s4">4. 언제 넣나</a></li><li><a href="#s5">5. 옛 구조 옮기기 (12-16, 서버 시작 때 한 번)</a></li><li><a href="#s6">6. 남은 것</a></li></ul></nav>
+<h2 id="s1">1. 설계안에서 바꾼 것 (사용자 결정 12-16)</h2>
+<ul>
+<li><b>소재는 폼보드·데코타일 2종만.</b> <code>materials.material_key</code> = safe_arm <code>materials.py</code>의 이름(<code>폼보드</code>, <code>데코타일</code>). 이 이름을 <code>line_cut.py --material=</code>로 그대로 넘긴다.</li>
+<li>서버가 켜질 때 <code>materials.py</code>에 있는 소재의 두께·끌기 속도와 <code>params.py</code>의 <code>CUT_OP_SPEED</code>를 DB에 맞춘다.</li>
+<li>데코타일은 아직 <code>materials.py</code>에 값이 없다 → 두께 등 빈칸, 화면에 "예정". 데코타일 주문을 재단하면 <code>line_cut.py</code>가 움직이기 전에 멈춘다(종료 코드 1).</li>
+<li><b>판은 항상 150 × 150.</b> 크기를 정하는 열은 없다. <code>order_items</code>의 <code>w_mm</code>·<code>h_mm</code>은 뺐다.</li>
+<li><b>사람 결과 입력(<code>parts</code>)은 타일 1장마다 1줄.</b> <code>part_id</code> = <code>T</code> + 판 번호. 설계안의 "조각마다"는 우리 방식(타일 한 장에 선 몇 개)에 안 맞아서.</li>
+<li><b>선마다 측정값(<code>cut_measurements</code>: 잘린 정도·깊이)은 뺐다.</b> 설계안 입력(관통·품질·밀림·메모)으로 대체. 기존 측정값은 0건이었다.</li>
+<li><b>주문번호는 숫자</b>(<code>INTEGER</code>, 자동 번호). 설계안은 <code>TEXT</code>(경로 계획 폴더 이름 job_id)인데, 우리는 HMI 주문서가 번호를 붙인다.</li>
+<li>데이터는 지금 HMI가 돌리는 <code>line_cut.py</code>에서 채운다(사용자 결정). 경로 계획(<code>plan.py</code>·<code>path.json</code>·<code>summary.csv</code>)은 아직 연결 안 됨 → 그 값은 비어 있고 화면에 "예정".</li>
+</ul>
+<h2 id="s2">2. 값의 상태 표시</h2>
+<p>DB에 열로 저장하지 않고 열마다 정해져 있다. 개발자 페이지 값 옆에 붙는다.</p>
+<table><thead><tr><th class="nw">표시</th><th class="nw">뜻</th><th class="nw">지금 해당</th></tr></thead><tbody>
+<tr><td class="nw">실측</td><td>로봇이 재거나 사람이 확인한 값</td><td>힘, 패스 요약, 실제 시간, 도착 오차, 사람 결과</td></tr>
+<tr><td class="nw">추정</td><td>계획 때 계산한 값</td><td>예상 시간, 공중 이동 비교(order.py 계산)</td></tr>
+<tr><td class="nw">예정</td><td>자리만 있고 데이터 없음</td><td>판 사용률·자투리, 경로 비교(이 주문), 방향 오차, 로봇 관통 판정, Optuna·RLS</td></tr>
+</tbody></table>
+<h2 id="s3">3. 표</h2>
+<p><code>웹:</code> = 설계안에 없고 웹이 더한 열. 좌표 = 지그(자재) 좌표 mm (x 0~150, y 0~−150). 화면 좌표(왼쪽 위 원점, Y ↓)로는 (x, −y).</p>
+<h3>materials — 소재 기준값</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">채우는 곳</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td>material_key, name</td><td><code>폼보드</code>, <code>데코타일</code> (schema.sql)</td><td class="nw">—</td></tr>
+<tr><td>thickness_mm, cut_speed_mm_s</td><td><code>materials.py</code>의 thick, cut_vel (서버 시작 때)</td><td class="nw">—</td></tr>
+<tr><td>op_speed_pct</td><td><code>params.py</code> CUT_OP_SPEED</td><td class="nw">—</td></tr>
+<tr><td>process, depth_per_pass_mm, base_resist_mean/max, base_lat_mean, repeat_n, repeat_mean_N, repeat_std_N</td><td>아직 없음 (반복 시험 후)</td><td class="nw">예정</td></tr>
+</tbody></table>
+<h3>orders — 주문 1건 (HMI 주문서 "확인")</h3>
+<p>order_id(숫자), material_key, created_at, status(<code>planned</code> 계획 / <code>running</code> 작업 중 / <code>done</code> 완료 / <code>stopped</code> 멈춤 — 지금 stopped는 안 씀), path_json(빈칸), note, 웹: total_tiles.</p>
+<h3>order_items — 모양별 장수</h3>
+<p>order_id, item_no(1부터, 모양 A→G 순서), shape(빈칸), name(모양 A~G), qty(장수), 웹: cuts_json(주문 당시 <code>tile.json</code> 선, 화면 좌표).</p>
+<h3>sheets — 판 1장 = 타일 1장</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">채우는 곳</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td>order_id, sheet_no, 웹: item_no</td><td>주문 "확인" 때 장수만큼</td><td class="nw">—</td></tr>
+<tr><td>est_cut_s, est_total_s</td><td>선마다 예상 시간 합 (아래 strokes.est_time_s)</td><td class="nw">추정</td></tr>
+<tr><td>actual_total_s</td><td>그 판의 마지막 묶음에서 첫 선 시작 ~ 마지막 선 끝 (모두 완료일 때)</td><td class="nw">실측</td></tr>
+<tr><td>utilization_pct, scrap_area_mm2, chosen_method, travel_*_s, solve_s, preview_svg</td><td>경로 계획 연결 전이라 빈칸</td><td class="nw">예정</td></tr>
+</tbody></table>
+<h3>parts — 사람 결과 (타일 1장마다)</h3>
+<p>order_id, sheet_no, part_id(<code>T1</code>…), item_no, copy_no, rotated(0), polygon(150 × 150 사각형), <b>through_checked(관통 0/1), quality_score(1~5), slip(밀림 0/1), inspector, checked_at, note</b> — HMI 주문서 ③에서 그 타일이 완료된 뒤 입력.</p>
+<h3>cut_batches — 웹: "작업 시작" 한 번</h3>
+<p>batch_id, created_at, status(queued·running·completed·failed·aborted), message, order_id·sheet_no(주문서에서 시작했을 때), material_key(<code>--material</code>로 넘긴 소재, 작업 페이지면 빈칸 = <code>materials.py</code> CURRENT). 같은 판을 다시 하면 새 묶음 → 시도 기록이 남는다. <code>line_cut.py --batch=</code>에 이 번호를 넘긴다(같은 묶음이면 매트 높이 다시 씀).</p>
+<h3>strokes — 절단선 1개 (DB의 중심)</h3>
+<table><thead><tr><th class="nw">열</th><th class="nw">채우는 곳</th><th class="nw">상태</th></tr></thead><tbody>
+<tr><td>stroke_pk, 웹: batch_id, order_id, sheet_no, seq, part_id</td><td>작업 시작 때</td><td class="nw">—</td></tr>
+<tr><td>start_x, start_y, end_x, end_y, direction(forward), length_mm</td><td>작업 시작 때 (화면 좌표 → (x, −y))</td><td>추정(계획)</td></tr>
+<tr><td>overcut_start_mm, overcut_end_mm</td><td><code>positions.py</code> OVERRUN</td><td class="nw">—</td></tr>
+<tr><td>planned_passes, cut_speed_mm_s</td><td><code>materials.py</code> (그 소재)</td><td class="nw">—</td></tr>
+<tr><td>op_speed_pct</td><td><code>params.py</code> CUT_OP_SPEED</td><td class="nw">—</td></tr>
+<tr><td>est_time_s</td><td>패스 × (길이 + 앞당김 + 연장) ÷ 끌기 속도 + 선당 준비 24.1초(팀원 실측)</td><td class="nw">추정</td></tr>
+<tr><td>started_at, ended_at, 웹: status, message, created_at</td><td>웹이 스크립트 시작·끝 때</td><td class="nw">실측</td></tr>
+<tr><td>actual_time_s</td><td>힘 CSV <code>t</code> 최대 − 최소</td><td class="nw">실측</td></tr>
+<tr><td class="nw">mode</td><td><code>cut</code> (12-15까지 옮긴 선은 <code>air</code> = 공중 따라가기)</td><td class="nw">—</td></tr>
+<tr><td>exit_code, result</td><td>종료 코드, 결과(<code>ok</code> / 멈춘 이유 그대로 <code>side_force_limit</code>·<code>no_contact</code>… / <code>error</code> 시작 전 멈춤 / <code>estop</code> 화면 비상정지)</td><td class="nw">실측</td></tr>
+<tr><td>passes_done</td><td><code>STAGE 패스</code> 줄 수</td><td class="nw">실측</td></tr>
+<tr><td>arrive_err_mm</td><td>마지막 패스 줄의 "연장 끝점과 차이 X mm" = 멈춘 곳과 연장 끝점의 수평 거리(높이 제외, 팀원 확인 12-16). 정상 0.03~0.11mm</td><td class="nw">실측</td></tr>
+<tr><td>log_file</td><td>힘 CSV 경로</td><td class="nw">—</td></tr>
+<tr><td>through_auto, dir_err_deg</td><td><code>THROUGH 0/1</code>(마지막 패스 끝 높이가 목표 깊이와 0.3mm 안, 칼끝 높이로만 판단 → 사람 확인 대신 못 함), <code>DIR_ERR 도</code>(목표 − 실제, 회전 직후 한 번) 줄. 팀원 12-16 추가, 옛 스크립트면 빈칸</td><td class="nw">실측</td></tr>
+<tr><td>웹: material_key, mat_z_mm, mat_z_reused</td><td><code>소재 …</code> 줄, <code>MAT_Z</code> 줄</td><td class="nw">실측</td></tr>
+<tr><td>웹: contact_force_n, side_limit_n, z_limit_n, tcp_name</td><td>그때 <code>params.py</code> 값</td><td class="nw">—</td></tr>
+</tbody></table>
+<h3>stroke_passes — 패스별 요약 (힘 CSV의 <code>phase = cut</code>, 그 패스 줄로 계산)</h3>
+<p>stroke_pk, pass_no, depth_target_mm(패스 줄 "윗면에서 X mm"), z_min(최저 지그 z — 베이스 → 지그 좌표 변환), resist_mean·resist_max(끄는 방향 힘 <code>f_along</code> 평균·|최대|), lat_mean·lat_max(옆 힘 |<code>f_side</code>| 평균·최대), fz_mean(|fz| 평균), duration_s, 웹: result, message(패스 줄 전체). 모두 실측.</p>
+<h3>force_samples — 힘 원본</h3>
+<p>힘 CSV(<code>logs/linecut_날짜_pid.csv</code>) 전체를 선이 끝날 때 옮긴다. x·y·z·rx·ry·rz = <b>CSV 그대로(베이스 좌표)</b>, fx~mz, f_along, f_side, phase, event, pass_no, t. dist_mm = 그 패스 첫 끌기 점에서 거리(수평). 선 하나에 몇백~1,500줄.</p>
+<h3>anomalies — 이상 감지</h3>
+<p>지금은 <b><code>line_cut.py</code>가 재단 중에 멈춘 경우(종료 코드 2)만</b> 한 줄: level <code>stop</code>, code = 멈춘 이유 그대로, message = 그 패스 줄, value·threshold(수평 힘이면 √(fx²+fy²)와 SIDE_LIMIT, Z 힘이면 fz와 Z_LIMIT), t·x·y(자재 좌표)·fx_at·fy_at·fz_at = CSV에서 그 이유가 찍힌 줄, source <code>live</code>. 설계안의 jam·lateral·air_cut·undercut·drop·rising 판정은 <code>monitor.judge</code>가 연결되면 넣는다(예정).</p>
+<h3>tuning_trials, rls_estimates — 7번</h3>
+<p>표만 만들고 비워 둠(예정).</p>
+<h3>그대로 둔 웹 표</h3>
+<p><code>calibrations</code>, <code>transfers</code>(선 연결 열이 <code>stroke_pk</code>로 바뀜), <code>events</code>(<code>line_id</code> → <code>stroke_pk</code>, <code>run_id</code> 뺌).</p>
+<h2 id="s4">4. 언제 넣나</h2>
+<table><thead><tr><th class="nw">시점</th><th class="nw">표</th><th class="nw">누가</th></tr></thead><tbody>
+<tr><td class="nw">서버 시작</td><td>materials 값 맞추기, 옛 구조면 옮기기</td><td class="nw">서버</td></tr>
+<tr><td>주문서 "확인"</td><td>orders, order_items, sheets(예상 시간), parts(빈 결과)</td><td><code>POST /api/orders</code></td></tr>
+<tr><td class="nw">작업 시작</td><td>cut_batches, strokes(계획 열)</td><td><code>POST /api/batches</code>, <code>POST /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/start</code></td></tr>
+<tr><td>선 시작·끝</td><td>strokes 상태·시각</td><td><code>follow-line</code></td></tr>
+<tr><td>선이 끝난 직후</td><td>strokes 실제 열, stroke_passes, force_samples, anomalies, sheets.actual_total_s</td><td><code>cutcell.record_run</code> (로그 + 힘 CSV)</td></tr>
+<tr><td>타일 끝난 뒤 사람</td><td class="nw">parts</td><td><code>PUT /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/result</code></td></tr>
+<tr><td>화면 비상정지</td><td>events</td><td><code>POST /api/estop</code></td></tr>
+</tbody></table>
+<h2 id="s5">5. 옛 구조 옮기기 (12-16, 서버 시작 때 한 번)</h2>
+<ul>
+<li><code>cut_lines</code> 표가 있으면 옮긴다. 먼저 DB 전체를 <code>instance/backups/cutting-before-cutcell-&lt;날짜&gt;.db</code>로 백업.</li>
+<li>주문 → orders(상태 received→planned, completed→done, 소재는 빈칸), order_items(item_no 붙임), sheets·parts 새로 만듦.</li>
+<li>묶음 → cut_batches(tile_no → sheet_no), 선 → strokes(번호 그대로, 지그 좌표, <code>cut_runs</code>가 없던 선은 mode <code>air</code>), cut_runs → stroke_passes, run_samples → force_samples, events·transfers 연결 열 바꿈.</li>
+<li><code>cut_measurements</code>는 옮기지 않음(사용자 결정, 0건).</li>
+<li><b>소재가 없는 옛 주문(12-15)은 재단할 수 없다</b>(409). 새 주문을 만들어야 한다.</li>
+</ul>
+<h2 id="s6">6. 남은 것</h2>
+<ul>
+<li>데코타일 재단 값(<code>materials.py</code>), 소재 반복 시험 값(materials.repeat_*).</li>
+<li>경로 계획(path.json) 연결 → sheets 사용률·경로 비교, strokes 방향.</li>
+<li><code>line_cut.py</code>에 로봇 관통 판정·방향 오차 기록, <code>monitor.judge</code> 연결 → anomalies 주의(warn) 판정.</li>
+<li>걸림 정지 기준(끄기 vs 35 N 고정), 접촉 판정 값 — 팀원 결정 대기.</li>
+<li>칼을 케이블타이로 임시 고정한 뒤(12-15 18:11) 힘 데이터는 이전과 직접 비교 주의 → 메모에 공구 상태.</li>
+</ul>
+</main>
+</body>
+</html>

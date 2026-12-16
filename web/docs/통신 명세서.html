@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>m0609_d4 통신 명세서 (ROS 2 · HTTP)</title>
+<style>
+  :root {
+    --text: #1d2329; --muted: #5d6874; --line: #d7dde3; --bg: #ffffff; --soft: #f4f6f8;
+    --accent: #2563c9; --ok: #1d7a46; --warn: #a35d00; --bad: #b4232a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Noto Sans KR", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  .meta { color: var(--muted); margin: 0 0 16px; }
+  code, .mono { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; }
+  code { background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); font-weight: 700; }
+  td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tag { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; font-weight: 700; border: 1px solid currentColor; white-space: nowrap; }
+  .tag.meas { color: var(--ok); }
+  .tag.src { color: var(--accent); }
+  .tag.todo { color: var(--warn); }
+  .tag.no { color: var(--bad); }
+  .note { border-left: 4px solid var(--warn); background: #fff7ea; padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 12px 0; }
+  .note.danger { border-color: var(--bad); background: #fdeeee; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 14px; }
+  nav.toc { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; }
+  nav.toc ol { margin: 4px 0; padding-left: 20px; columns: 2; }
+  figure { margin: 12px 0 20px; }
+  figure svg { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfd; }
+  figcaption { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  svg .box { fill: #fff; stroke: #8a96a3; stroke-width: 1.5; }
+  svg .box.ros { stroke: var(--accent); stroke-width: 2; }
+  svg .title { font: 700 15px system-ui, "Noto Sans KR", sans-serif; fill: var(--text); }
+  svg .sub { font: 12.5px system-ui, "Noto Sans KR", sans-serif; fill: var(--muted); }
+  svg .item { font: 12.5px system-ui, "Noto Sans KR", sans-serif; fill: var(--text); }
+  svg .wire { stroke: #5d6874; stroke-width: 2; fill: none; }
+  svg .wifi { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 7 5; fill: none; }
+  svg .lbl { font: 12px system-ui, "Noto Sans KR", sans-serif; fill: var(--text); }
+  svg .lbl.b { font-weight: 700; }
+  .mermaid-wrap { border: 1px solid var(--line); border-radius: 10px; background: #fbfcfd; padding: 12px; }
+  pre.mermaid { background: none; border: 0; margin: 0; text-align: center; white-space: pre; }
+  @media print { h2 { break-before: auto; } figure, table { break-inside: avoid; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>m0609_d4 통신 명세서</h1>
+  <p class="meta">장치 사이의 ROS 2 · HTTP · 유선 통신 정리 · 기준일 2026-12-14 · 저장소 <code>web/docs/통신 명세서.html</code></p>
+
+  <div class="legend" aria-label="확인 정도 표시">
+    <span><span class="tag meas">실측</span> 실제 로봇·장치에서 확인</span>
+    <span><span class="tag src">소스</span> 코드·설정 파일에서만 확인</span>
+    <span><span class="tag todo">확인 필요</span> 아직 모름 / 안 재 봄</span>
+    <span><span class="tag no">미구현</span> 아직 만들지 않음</span>
+  </div>
+
+  <nav class="toc" aria-label="목차">
+    <ol>
+      <li><a href="#overview">전체 구성 · 통신 아키텍처</a></li>
+      <li><a href="#devices">장치별 역할</a></li>
+      <li><a href="#links">연결별 명세</a></li>
+      <li><a href="#ros-env">ROS 2 공통 설정</a></li>
+      <li><a href="#ros-use">우리가 쓰는 ROS 신호</a></li>
+      <li><a href="#ros-avail">드라이버가 주는 ROS 신호</a></li>
+      <li><a href="#http">HTTP API (태블릿·노트북 ↔ Flask)</a></li>
+      <li><a href="#db">SQLite 저장</a></li>
+      <li><a href="#startup">켜는 순서와 주의</a></li>
+      <li><a href="#open">확인 필요 · 미구현</a></li>
+    </ol>
+  </nav>
+
+  <!-- 1 -->
+  <h2 id="overview">1. 전체 구성</h2>
+  <p>장치는 5개다. <b>태블릿</b>과 <b>분석 노트북</b>은 ROS를 직접 쓰지 않거나(태블릿) 받기만 하고(분석 노트북), 로봇과 직접 이야기하는 것은 <b>드라이버 노트북</b> 하나다. rosbridge는 쓰지 않는다.</p>
+
+  <figure>
+    <svg viewBox="0 0 1125 470" role="img" aria-labelledby="fig1-title fig1-desc">
+      <title id="fig1-title">장치 구성도</title>
+      <desc id="fig1-desc">태블릿은 Wi-Fi HTTP로 분석 노트북의 Flask에 접속한다. 분석 노트북은 Wi-Fi로 드라이버 노트북의 discovery server를 거쳐 ROS 2 토픽과 서비스를 받는다. 드라이버 노트북(유선 192.168.137.50)은 유선 이더넷으로 컨트롤러(192.168.137.100, 포트 12345)에 연결된다. 그리퍼는 컨트롤러의 디지털 출력 1번(쥐기)과 2번(놓기)으로 제어한다. 컨트롤러는 로봇팔을 구동하고 티칭 펜던트가 붙어 있다.</desc>
+
+      <!-- 태블릿 -->
+      <rect class="box" x="20" y="60" width="180" height="150" rx="12"/>
+      <text class="title" x="36" y="88">① 태블릿</text>
+      <text class="sub" x="36" y="108">갤럭시 탭 S7+ · 크롬</text>
+      <text class="item" x="36" y="136">작업 HMI /hmi</text>
+      <text class="item" x="36" y="156">사용 이력 /hmi/logs</text>
+      <text class="item" x="36" y="176">로봇 상태 /hmi/robot</text>
+      <text class="sub" x="36" y="198">ROS 없음</text>
+
+      <!-- 분석 노트북 -->
+      <rect class="box ros" x="270" y="40" width="230" height="200" rx="12"/>
+      <text class="title" x="286" y="68">② 분석 노트북 (이 노트북)</text>
+      <text class="sub" x="286" y="88">Wi-Fi 172.24.1.190</text>
+      <text class="item" x="286" y="114">Flask 서버 :5000</text>
+      <text class="item" x="286" y="134">SQLite cutting.db</text>
+      <text class="item" x="286" y="154">데이터 분석 /analysis</text>
+      <text class="item" x="286" y="174">ROS 2 노드 hmi_robot_monitor</text>
+      <text class="sub" x="286" y="194">(읽기 전용, discovery 클라이언트)</text>
+      <text class="sub" x="286" y="222">로봇 명령 안 보냄</text>
+
+      <!-- 드라이버 노트북 -->
+      <rect class="box ros" x="570" y="40" width="240" height="200" rx="12"/>
+      <text class="title" x="586" y="66">③ 드라이버 노트북 (ms-08)</text>
+      <text class="sub" x="586" y="86">Wi-Fi 172.24.0.149</text>
+      <text class="sub" x="586" y="102">유선 192.168.137.50</text>
+      <text class="item" x="586" y="126">Fast DDS discovery server :11811</text>
+      <text class="item" x="586" y="146">두산 드라이버 (sodreal)</text>
+      <text class="item" x="586" y="166">  dsr_controller2 · 100 Hz</text>
+      <text class="item" x="586" y="186">RG2 드라이버 (Modbus, 쓰지 않음)</text>
+      <text class="item" x="586" y="206">RViz</text>
+      <text class="sub" x="586" y="228">로봇과 직접 통신하는 유일한 PC</text>
+
+      <!-- 컨트롤러 -->
+      <rect class="box" x="880" y="40" width="200" height="130" rx="12"/>
+      <text class="title" x="896" y="68">④ 컨트롤러</text>
+      <text class="sub" x="896" y="88">(컨트롤 박스, 제어기)</text>
+      <text class="item" x="896" y="114">192.168.137.100 : 12345</text>
+      <text class="item" x="896" y="134">티칭 펜던트 연결</text>
+      <text class="item" x="896" y="154">물리 비상정지</text>
+
+      <!-- RG2 박스 -->
+      <rect class="box" x="880" y="200" width="200" height="80" rx="12"/>
+      <text class="title" x="896" y="228">그리퍼 제어</text>
+      <text class="item" x="896" y="250">디지털 출력 1 = 쥐기</text>
+      <text class="item" x="896" y="268">디지털 출력 2 = 놓기</text>
+
+      <!-- 로봇팔 -->
+      <rect class="box" x="880" y="320" width="200" height="120" rx="12"/>
+      <text class="title" x="896" y="348">⑤ 로봇팔</text>
+      <text class="item" x="896" y="370">두산 M0609 (6축)</text>
+      <text class="item" x="896" y="390">OnRobot RG2 그리퍼</text>
+      <text class="item" x="896" y="410">칼 · TCP knife_tmp</text>
+      <text class="sub" x="896" y="430">툴 Tool Weight</text>
+
+      <!-- 링크: 태블릿 - 분석 노트북 (Wi-Fi) -->
+      <path class="wifi" d="M200 135 H270"/>
+      <text class="lbl b" x="205" y="122">Wi-Fi</text>
+      <text class="lbl" x="205" y="156">HTTP</text>
+      <text class="lbl" x="205" y="172">:5000</text>
+
+      <!-- 링크: 분석 노트북 - 드라이버 노트북 (Wi-Fi DDS) -->
+      <path class="wifi" d="M500 135 H570"/>
+      <text class="lbl b" x="505" y="122">Wi-Fi</text>
+      <text class="lbl" x="505" y="156">ROS 2</text>
+      <text class="lbl" x="505" y="172">DDS</text>
+
+      <!-- 링크: 드라이버 노트북 - 컨트롤러 (유선) -->
+      <path class="wire" d="M810 105 H880"/>
+      <text class="lbl b" x="815" y="94">유선</text>
+      <text class="lbl" x="815" y="124">DRFL</text>
+
+      <!-- 컨트롤러 디지털 출력 → 그리퍼 -->
+      <path class="wire" d="M980 170 V200"/>
+
+      <!-- 컨트롤러 - 로봇팔 -->
+      <path class="wire" d="M1080 120 H1092 V380 H1080"/>
+      <text class="lbl" x="1104" y="250" text-anchor="middle" transform="rotate(90 1104 250)">로봇 케이블</text>
+      <path class="wire" d="M980 280 V320"/>
+      <text class="lbl" x="988" y="305">그리퍼 케이블</text>
+
+      <!-- 범례 -->
+      <path class="wifi" d="M30 400 H80"/><text class="lbl" x="90" y="404">Wi-Fi (같은 실습망 172.24.0.0/22)</text>
+      <path class="wire" d="M30 430 H80"/><text class="lbl" x="90" y="434">유선 이더넷 (192.168.137.0/24)</text>
+      <rect class="box ros" x="380" y="390" width="40" height="22" rx="5"/><text class="lbl" x="430" y="406">파란 테두리 = ROS 2 노드가 도는 PC</text>
+    </svg>
+    <figcaption>그림 1. 장치 구성. 태블릿은 Flask와만, Flask는 ROS 2와만, 로봇은 드라이버 노트북과만 이야기한다.</figcaption>
+  </figure>
+
+  <h3 id="architecture">통신 아키텍처 (위 → 아래)</h3>
+  <p>요청이 내려가는 방향(태블릿 → 로봇) 기준으로 그렸다. 실선 = 요청·명령, 굵은 선 = ROS 2 데이터, 점선 = discovery(이름 찾기).</p>
+  <figure class="mermaid-wrap">
+    <pre class="mermaid" aria-label="통신 아키텍처 흐름도">
+flowchart TD
+  subgraph TAB["① 태블릿 · 갤럭시 탭 S7+ · 크롬"]
+    T1["작업 HMI /hmi<br/>사용 이력 /hmi/logs<br/>로봇 상태 /hmi/robot"]
+  end
+
+  subgraph LAP["② 분석 노트북 · Wi-Fi 172.24.1.190"]
+    AN["데이터 분석 화면<br/>/analysis"]
+    F["Flask 서버 :5000"]
+    DB[("SQLite<br/>cutting.db")]
+    N["ROS 2 노드 hmi_robot_monitor<br/>(읽기 전용)"]
+  end
+
+  subgraph DRVPC["③ 드라이버 노트북 ms-08 · Wi-Fi 172.24.0.149 · 유선 192.168.137.50"]
+    DS["Fast DDS discovery server<br/>:11811"]
+    DRV["두산 드라이버 dsr_controller2<br/>sodreal · 100 Hz"]
+  end
+
+  subgraph CTRL["④ 컨트롤러 (컨트롤 박스) · 192.168.137.100"]
+    CB["두산 제어기"]
+    TP["티칭 펜던트"]
+    DO["디지털 출력<br/>1 = 쥐기 · 2 = 놓기"]
+  end
+
+  subgraph ROBOT["⑤ 로봇팔"]
+    ARM["M0609 6축<br/>칼 TCP knife_tmp"]
+    GR["RG2 그리퍼"]
+  end
+
+  TAB -->|"Wi-Fi · HTTP :5000<br/>상태 2초 · 자세 0.2초"| F
+  TAB ~~~ AN
+  AN -->|"HTTP · 30초"| F
+  F <-->|"작업 기록 읽기·쓰기"| DB
+  F -->|"/api/robot/pose"| N
+  N -.->|"Wi-Fi · 이름 찾기"| DS
+  DRV -.->|"등록"| DS
+  N ==>|"서비스 get_current_posx · 5 Hz"| DRV
+  DRV ==>|"토픽 /dsr01/joint_states · 약 110 Hz"| N
+  DRV <-->|"유선 · DRFL TCP 12345<br/>실시간 스트림 1 kHz"| CB
+  DS ~~~ CB
+  CB --- TP
+  CB -->|"로봇 케이블"| ARM
+  CB --> DO
+  DO -->|"그리퍼 케이블"| GR
+    </pre>
+    <figcaption>그림 2. 통신 아키텍처. Mermaid로 그렸고, 인터넷이 없으면 그림 대신 위 원문이 보인다 (원문을 <a href="https://mermaid.live">mermaid.live</a>에 붙여 넣어도 된다).</figcaption>
+  </figure>
+
+  <!-- 2 -->
+  <h2 id="devices">2. 장치별 역할</h2>
+  <table>
+    <thead><tr><th>장치</th><th>주소</th><th>하는 일</th><th>돌아가는 것</th><th>확인</th></tr></thead>
+    <tbody>
+      <tr><td>① 태블릿</td><td>실습 Wi-Fi (IP는 DHCP, 고정 안 함)</td><td>작업자 화면. 작업 지시, 사용 이력, 로봇 상태 보기</td><td>크롬 브라우저만. ROS 없음</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td>② 분석 노트북 (이 노트북)</td><td class="mono">172.24.1.190 (wlo1)</td><td>웹 서버, 작업 기록 저장, 데이터 분석 화면, 로봇 상태 읽기</td><td>Flask(:5000, systemd <code>hyopdong-flask</code>), SQLite, ROS 2 노드 <code>hmi_robot_monitor</code></td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td>③ 드라이버 노트북</td><td class="mono">ms-08<br>Wi-Fi 172.24.0.149 (wlo1)<br>유선 192.168.137.50 (enp3s0)</td><td>로봇과 직접 통신(그리퍼도 컨트롤러를 거쳐), ROS 2 이름 찾기(discovery) 서버</td><td>Fast DDS discovery server(:11811), 팀 실행 <code>sodreal</code> = 두산 드라이버 + RG2 드라이버(Modbus, 우리는 안 씀) + RViz</td><td><span class="tag meas">실측</span> (12-14)</td></tr>
+      <tr><td>④ 컨트롤러 (컨트롤 박스, 제어기)</td><td class="mono">192.168.137.100 : 12345</td><td>로봇팔 실제 제어, 안전 기능, 티칭 펜던트, 물리 비상정지</td><td>두산 제어기 소프트웨어</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td>그리퍼 (RG2)</td><td>컨트롤러 디지털 출력 1·2</td><td>칼·흡착판 집기</td><td><b>쥐기</b>: 출력 2 OFF → 출력 1 ON · <b>놓기</b>: 출력 1 OFF → 출력 2 ON. ROS에서는 서비스 <code>io/set_ctrl_box_digital_output</code>(로봇 제어 쪽에서만), 상태 읽기는 <code>io/get_ctrl_box_digital_output</code></td><td>사용자 설명 (12-14) · 순서는 팀원 코드 <span class="tag src">소스</span></td></tr>
+      <tr><td>⑤ 로봇팔</td><td>—</td><td>재단 작업</td><td>두산 M0609 + OnRobot RG2 + 칼. TCP <code>knife_tmp</code>, 툴 <code>Tool Weight</code></td><td><span class="tag meas">실측</span></td></tr>
+    </tbody>
+  </table>
+
+  <!-- 3 -->
+  <h2 id="links">3. 연결별 명세</h2>
+  <table>
+    <thead><tr><th>#</th><th>보내는 쪽 → 받는 쪽</th><th>매체</th><th>방식 · 포트</th><th>주고받는 것</th><th>주기</th><th>확인</th></tr></thead>
+    <tbody>
+      <tr><td>A</td><td>태블릿 ↔ 분석 노트북</td><td>Wi-Fi</td><td>HTTP, <code>172.24.1.190:5000</code></td><td>화면(HTML), 작업 지시, 상태·자세 조회 (<a href="#http">7절</a>)</td><td class="num">상태 2초마다<br>로봇 자세 0.2초마다</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td>B</td><td>분석 노트북 ↔ 드라이버 노트북</td><td>Wi-Fi</td><td>ROS 2 (Fast DDS), discovery server <code>172.24.0.149:11811</code>, 도메인 80</td><td>관절 토픽 받기, 칼끝 위치 서비스 읽기 (<a href="#ros-use">5절</a>)</td><td class="num">토픽 약 110 Hz<br>서비스 5 Hz</td><td>경로 <span class="tag meas">실측</span>(가짜 로봇) · 실제 로봇 <span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>C</td><td>드라이버 노트북 ↔ 컨트롤러</td><td>유선</td><td>두산 전용 통신 (DRFL 라이브러리), <code>192.168.137.100:12345</code></td><td>상태 읽기, 이동·설정 명령, 실시간 데이터</td><td class="num">실시간 스트림 1 ms (1 kHz)<br>드라이버 갱신 100 Hz</td><td>주기 <span class="tag src">소스</span> · 100 Hz <span class="tag meas">실측</span></td></tr>
+      <tr><td>D</td><td>컨트롤러 → 그리퍼</td><td>컨트롤러 입출력</td><td>디지털 출력 1번(쥐기), 2번(놓기)</td><td>그리퍼 쥐기·놓기 (명령은 C 연결을 거쳐 드라이버 노트북에서 옴)</td><td>명령할 때만</td><td>사용자 설명 · 팀원 코드 <span class="tag src">소스</span></td></tr>
+      <tr><td>E</td><td>컨트롤러 ↔ 로봇팔</td><td>전용 케이블</td><td>두산 내부</td><td>모터 구동, 엔코더, 힘 센서</td><td>—</td><td>—</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <b>B 연결이 끊기면 웹에서 로봇이 안 보인다.</b> discovery server는 ROS 2 장치끼리 서로를 찾게 해 주는 "전화번호부"다. ③에서 discovery server가 꺼져 있으면 ②는 로봇 토픽을 하나도 받지 못한다 (2026-12-14 실제로 겪음).
+  </div>
+
+  <!-- 4 -->
+  <h2 id="ros-env">4. ROS 2 공통 설정</h2>
+  <table>
+    <thead><tr><th>항목</th><th>값</th><th>비고</th></tr></thead>
+    <tbody>
+      <tr><td>ROS 버전</td><td>ROS 2 Jazzy</td><td></td></tr>
+      <tr><td><code>ROS_DOMAIN_ID</code></td><td class="mono">80</td><td>같은 망의 다른 조와 겹치지 않게</td></tr>
+      <tr><td><code>RMW_IMPLEMENTATION</code></td><td class="mono">rmw_fastrtps_cpp</td><td>Fast DDS</td></tr>
+      <tr><td><code>ROS_DISCOVERY_SERVER</code></td><td class="mono">172.24.0.149:11811</td><td>③에서 서버 실행. ②·③의 노드는 모두 이 주소를 써야 한다</td></tr>
+      <tr><td><code>ROS_SUPER_CLIENT</code></td><td class="mono">TRUE</td><td>터미널에서 <code>ros2 topic list</code> 같은 확인 명령을 쓸 때만. 서버 안 노드(<code>hmi_robot_monitor</code>)는 안 씀</td></tr>
+      <tr><td>로봇 네임스페이스</td><td class="mono">dsr01</td><td>드라이버 기본값</td></tr>
+      <tr><td>메시지 패키지</td><td class="mono">dsr_msgs2</td><td>②에도 두산 워크스페이스(<code>~/rokey_ws/ws_cobot_pjt/ws_dsr</code>)가 있어야 서비스 타입을 안다</td></tr>
+    </tbody>
+  </table>
+
+  <h3>③ 드라이버 노트북(ms-08) <code>~/.bashrc</code> <span class="tag meas">실측</span> (12-14 사용자 제공)</h3>
+  <pre><code>source /opt/ros/jazzy/setup.bash
+export PYTHONPATH=$PYTHONPATH:~/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp
+export ROS_DOMAIN_ID=80
+alias sod='source ~/ws_cobot_pjt/ws_dsr/install/setup.bash'
+alias sodvir='ros2 launch m0609_rg2_bringup bringup.launch.py mode:=virtual host:=127.0.0.1 port:=12345 model:=m0609'
+alias sodreal='ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.137.100 port:=12345 model:=m0609'
+alias home='ros2 service call /dsr01/dsr_controller2/motion/move_joint ...'   # ⚠️ 로봇이 움직임
+export RMW_IMPLEMENTATION=rmw_fastrtps_cpp
+export ROS_DISCOVERY_SERVER=172.24.0.149:11811
+export ROS_SUPER_CLIENT=TRUE</code></pre>
+  <ul>
+    <li>ROS 공통 설정(도메인 80, Fast DDS, discovery server 주소)은 이미 들어 있다. 새 터미널마다 따로 <code>export</code> 하지 않아도 된다.</li>
+    <li><b>discovery server를 켜는 줄은 없다</b> → 매번 직접 켠다.</li>
+    <li>이 PC의 <code>sodreal</code>에는 <code>sod</code>가 안 들어 있다 → <b><code>sod</code>를 먼저</b> 쳐야 한다. 두산 워크스페이스 경로가 <code>~/ws_cobot_pjt/ws_dsr</code>로 ② 분석 노트북(<code>~/rokey_ws/ws_cobot_pjt/ws_dsr</code>)과 다르다.</li>
+    <li><code>home</code>은 로봇을 홈 자세(0, 0, 90, 0, 90, 0도)로 <b>움직이는</b> 명령이다. 확인용으로 치지 않는다.</li>
+  </ul>
+
+  <h3>장치별 ROS 실행</h3>
+  <pre><code># ③ 드라이버 노트북(ms-08) — 터미널 1: discovery server
+fastdds discovery -i 0 -l 0.0.0.0 -p 11811
+
+# ③ 드라이버 노트북(ms-08) — 터미널 2: 로봇 드라이버 (ROS 설정은 ~/.bashrc에 있음)
+sod
+sodreal      # = ros2 launch m0609_rg2_bringup bringup.launch.py mode:=real host:=192.168.137.100 port:=12345 model:=m0609
+
+# ② 분석 노트북 — Flask 서비스가 자동으로 설정 (hyopdong-flask.service)
+source /opt/ros/jazzy/setup.bash
+source ~/rokey_ws/ws_cobot_pjt/ws_dsr/install/setup.bash
+export PYTHONPATH=$PYTHONPATH:/usr/lib/python3/dist-packages
+export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER=172.24.0.149:11811</code></pre>
+
+  <h3>유선망 주소 <span class="tag meas">실측</span> (12-14, ms-08에서)</h3>
+  <table>
+    <thead><tr><th>장치</th><th>주소</th><th>결과</th></tr></thead>
+    <tbody>
+      <tr><td>③ ms-08 유선(enp3s0)</td><td class="mono">192.168.137.50/24</td><td>두산 드라이버의 실시간 연결 기본값 <code>rt_host:=192.168.137.50</code>과 같다</td></tr>
+      <tr><td>④ 컨트롤러</td><td class="mono">192.168.137.100</td><td>ping 응답 (평균 0.8 ms)</td></tr>
+      <tr><td>RG2 컴퓨트 박스 (팀 실행 파일 값)</td><td class="mono">192.168.1.1</td><td><b>ms-08에서 응답 없음</b>. 그리퍼는 디지털 출력으로 제어하므로 이 Modbus 연결은 쓰지 않는다. 팀 실행 파일의 RG2 드라이버가 연결 오류를 낼 수 있음</td></tr>
+      <tr><td>(참고) <code>192.168.1.100</code></td><td class="mono">192.168.1.100</td><td>ms-08에서 응답 없음. 12-11 ② 분석 노트북에 직접 연결했을 때의 컨트롤러 주소 (그때 노트북 유선 192.168.1.10)</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 5 -->
+  <h2 id="ros-use">5. 우리가 쓰는 ROS 신호 (② 분석 노트북)</h2>
+  <p>노드 <code>hmi_robot_monitor</code> (<code>web/robot_monitor.py</code>). Flask 안 백그라운드 스레드에서 돈다. <b>읽기 전용</b>이고 로봇을 움직이는 신호는 보내지 않는다.</p>
+  <table>
+    <thead><tr><th>종류</th><th>이름</th><th>타입</th><th>쓰는 값</th><th>주기</th><th>확인</th></tr></thead>
+    <tbody>
+      <tr><td>토픽 구독</td><td class="mono">/dsr01/joint_states</td><td class="mono">sensor_msgs/JointState</td><td><code>joint_1</code>~<code>joint_6</code>의 각도(라디안 → 화면에서 도). 그리퍼 관절은 무시</td><td class="num">약 110 Hz (100 + 10)</td><td>이름·단위 <span class="tag src">소스</span> · 주기 <span class="tag meas">실측</span>(유선, 같은 PC)</td></tr>
+      <tr><td>토픽 구독 (12-16)</td><td class="mono">/dsr01/error · /dsr01/robot_disconnection</td><td class="mono">dsr_msgs2/RobotError · RobotDisconnection</td><td>알람(level, group, code, msg1~3)·연결 끊김을 받으면 DB <code>events</code>에 <code>robot_alarm</code>·<code>robot_disconnected</code>(source <code>ros</code>)로 남김. 개발자 시스템 메뉴 이벤트 표</td><td>생길 때만</td><td><span class="tag todo">실제 알람 수신 확인 필요</span></td></tr>
+      <tr><td>서비스 호출</td><td class="mono">/dsr01/dsr_controller2/aux_control/get_current_posx</td><td class="mono">dsr_msgs2/srv/GetCurrentPosx</td><td>요청 <code>ref: 0</code>(베이스 기준). 응답 x·y·z(mm), 회전 3개(도), 자세 번호. 지금 선택된 TCP 기준</td><td class="num">5 Hz (0.2초마다)</td><td>응답 평균 3 ms <span class="tag meas">실측</span></td></tr>
+    </tbody>
+  </table>
+  <p>칼끝 위치를 서비스로 읽는 이유: 위치를 주는 토픽(<code>/rt_topic/actual_tcp_position</code>)은 드라이버 설정에서 꺼져 있다(<code>use_rt_topic_pub: false</code>) <span class="tag meas">실측</span>.</p>
+
+  <!-- 6 -->
+  <h2 id="ros-avail">6. 드라이버가 주는 ROS 신호 (③에서 나옴)</h2>
+  <p>주기는 2026-12-11 <b>드라이버와 같은 PC에서 유선으로 잰 값</b>이다. Wi-Fi와 discovery server를 거친 ②에서의 주기는 아직 안 쟀다 <span class="tag todo">확인 필요</span>. 자세한 내용은 <a href="dsr-ros-interface.md">dsr-ros-interface.md</a>.</p>
+
+  <h3>토픽</h3>
+  <table>
+    <thead><tr><th>토픽</th><th>타입</th><th>내용</th><th>주기</th><th>확인</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">/dsr01/joint_states</td><td class="mono">sensor_msgs/JointState</td><td>관절 각도(rad)·속도. 발행자 2개 (로봇 100 Hz + 그리퍼 합친 10 Hz)</td><td class="num">약 110 Hz</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td class="mono">/dsr01/dynamic_joint_states</td><td class="mono">control_msgs/DynamicJointState</td><td>관절 상태 (깔끔한 100 Hz)</td><td class="num">100.0 Hz</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td class="mono">/dsr01/gripper_joint_states</td><td class="mono">sensor_msgs/JointState</td><td>RG2 손가락 관절</td><td class="num">50 Hz</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td class="mono">/tf</td><td class="mono">tf2_msgs/TFMessage</td><td>좌표 변환</td><td class="num">20 Hz</td><td><span class="tag meas">실측</span></td></tr>
+      <tr><td class="mono">/dsr01/error</td><td class="mono">dsr_msgs2/RobotError</td><td>알람 (level, group, code, msg)</td><td>생길 때만</td><td>토픽 존재 <span class="tag meas">실측</span> · 알람 수신 <span class="tag todo">확인 필요</span></td></tr>
+      <tr><td class="mono">/dsr01/robot_disconnection</td><td class="mono">dsr_msgs2/RobotDisconnection</td><td>로봇 연결 끊김 신호</td><td>생길 때만</td><td>토픽 존재 <span class="tag meas">실측</span></td></tr>
+      <tr><td class="mono">/rt_topic/*</td><td class="mono">std_msgs/Float64MultiArray</td><td>힘·칼끝 위치·토크 등 실시간 값</td><td class="num">설정 100 Hz, <b>지금 꺼짐</b></td><td><span class="tag meas">실측</span></td></tr>
+    </tbody>
+  </table>
+
+  <h3>서비스 (모두 <code>/dsr01/dsr_controller2/</code> 아래, 총 145개)</h3>
+  <table>
+    <thead><tr><th>구분</th><th>예</th><th>웹에서</th></tr></thead>
+    <tbody>
+      <tr><td>읽기 전용</td><td><code>system/get_robot_state</code>, <code>aux_control/get_current_posx</code>, <code>aux_control/get_tool_force</code>, <code>tcp/get_current_tcp</code>, <code>system/get_last_alarm</code></td><td>사용 가능. 응답 평균 1~4 ms, 가끔 90~310 ms <span class="tag meas">실측</span></td></tr>
+      <tr><td>로봇을 움직이거나 설정을 바꿈</td><td><code>motion/*</code>(move_line, move_stop …), <code>force/*</code>, <code>system/set_robot_mode</code>, <code>tool/set_*</code></td><td><b>호출 금지</b>. 로봇 제어 담당 코드에서만</td></tr>
+    </tbody>
+  </table>
+
+  <h3>액션</h3>
+  <table>
+    <thead><tr><th>액션</th><th>타입</th><th>내용</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">/dsr01/motion/movej_h2r</td><td class="mono">dsr_msgs2/action/MovejH2r</td><td>관절 이동 (로봇이 움직임, 웹에서 안 씀)</td></tr>
+      <tr><td class="mono">/dsr01/motion/movel_h2r</td><td class="mono">dsr_msgs2/action/MovelH2r</td><td>직선 이동 (로봇이 움직임, 웹에서 안 씀)</td></tr>
+    </tbody>
+  </table>
+
+  <!-- 7 -->
+  <h2 id="http">7. HTTP API (① 태블릿 · ② 노트북 브라우저 ↔ Flask)</h2>
+  <p>주소 <code>http://172.24.1.190:5000</code>. 인증 없음, 실습망 전용. 응답은 JSON.</p>
+  <table>
+    <thead><tr><th>API</th><th>누가</th><th>역할</th><th>주기</th><th>상태</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">GET /hmi, /hmi/logs, /hmi/robot</td><td>태블릿</td><td>작업 · 사용 이력 · 로봇 상태 화면</td><td>—</td><td></td></tr>
+      <tr><td class="mono">GET /analysis</td><td>노트북</td><td>데이터 분석 화면</td><td>—</td><td></td></tr>
+      <tr><td class="mono">GET /api/hmi/config</td><td>태블릿</td><td>재료(타일) 크기 150 × 150 mm</td><td>처음 한 번</td><td></td></tr>
+      <tr><td class="mono">GET /api/status</td><td>태블릿</td><td>로봇 연결 여부 (관절값을 1초 안에 받았으면 연결됨, 버튼 없이 자동), 진행 단계 (<code>ready</code>, <code>cutting</code>, <code>moving</code>, <code>done</code>, <code>aborted</code>)</td><td class="num">1초마다</td><td>진행 단계는 지금 항상 <code>ready</code> <span class="tag no">미구현</span></td></tr>
+      <tr><td class="mono">GET /api/robot/pose</td><td>태블릿</td><td>관절 6개(도), 칼끝 위치, 받는 곳별 수신 상태, 칼날 방향(<span class="mono">blade_screen_deg</span>: 관절 6개 순기구학으로 위에서 본 방향, 홈 = ↓ = 0)</td><td class="num">0.2초마다</td><td></td></tr>
+      <tr><td class="mono">GET /api/robot/joints/stream</td><td>태블릿</td><td>로봇 상태 페이지 3D 그림: 관절 6개(도)를 계속 보냄(SSE)</td><td class="num">초당 20번</td><td>읽기 전용</td></tr>
+      <tr><td class="mono">GET /api/robot/model</td><td>태블릿</td><td>3D 그림용 로봇 구조(m0609.urdf), 칼끝 위치, 지그 자리</td><td>페이지 열 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/batches</td><td>태블릿</td><td>작업 시작: 대기열을 묶음 1개 + 선 N개로 저장, 선 번호 돌려줌</td><td>누를 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/orders</td><td>태블릿</td><td>주문서 "확인": 소재·모양별 개수 저장, 주문번호 돌려줌</td><td>누를 때</td><td>400 소재 없음</td></tr>
+      <tr><td class="mono">PUT /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/result</td><td>태블릿</td><td>타일 결과 입력: 관통·품질 1~5·밀림·확인자·메모</td><td>타일 완료 뒤</td><td>409 아직 안 끝남</td></tr>
+      <tr><td class="mono">GET /api/materials</td><td>태블릿·노트북</td><td>소재 표</td><td>페이지 열 때</td><td></td></tr>
+      <tr><td class="mono">GET /api/cutcell/…</td><td>노트북</td><td>개발자 "재단 기록": 주문 목록, 주문 상세(판·절단선), 선 힘 그래프, 정지 이력. 12-16 추가: <code>events</code>(비상정지·로봇 알람·연결 끊김), <code>transfers</code>(옮기기 기록, 틀), <code>tuning</code>(Optuna 시도)</td><td>메뉴·주문·선 고를 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/start</td><td>태블릿</td><td>주문서 ③ 작업 시작: 지금 타일 모양의 선을 묶음으로 저장 → 선마다 follow-line</td><td>누를 때</td><td>지금은 공중 따라가기</td></tr>
+      <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음): 로봇에 <span class="mono">motion/move_stop</span>(stop_mode 1) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지</td><td>누를 때</td><td>정지 서비스가 없으면 503</td></tr>
+      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2, line_id}</span>를 safe_arm <span class="mono">line_cut.py x1 y1 x2 y2 --hmi --batch=묶음</span>으로 실제 재단 (12-16, 이전은 line_follow.py 공중)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
+      <tr><td class="mono">GET /api/robot/follow-line</td><td>태블릿</td><td>실행 상태 <span class="mono">idle·running·done·failed·stopped</span> + 로그 마지막 12줄</td><td class="num">1초마다 (실행 중)</td><td></td></tr>
+      <tr><td class="mono">GET /api/analysis?period=</td><td>노트북</td><td>개발자 페이지 데이터 분석: 요약·날짜별 결과·실패 원인·주문별 진행·실패 목록</td><td>메뉴 열 때, 30초마다</td><td>읽기 전용</td></tr>
+      <tr><td class="mono">GET /api/lines</td><td>태블릿</td><td>사용 이력 목록 (선 기준, 50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/logs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김)</td><td>누를 때</td><td></td></tr>
+      <tr><td class="mono">GET /health</td><td>서비스</td><td>서버 살아 있는지</td><td>켤 때</td><td></td></tr>
+    </tbody>
+  </table>
+
+  <!-- 8 -->
+  <h2 id="db">8. SQLite 저장 (② 분석 노트북)</h2>
+  <p>파일 <code>web/instance/cutting.db</code> (저장소에 올리지 않음). 초기화 전 백업은 <code>web/instance/backups/</code>.</p>
+  <table>
+    <thead><tr><th>테이블</th><th>한 줄 = </th><th>주요 열</th><th>누가 쓰나</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">materials</td><td>소재 (폼보드·데코타일)</td><td>두께, 끌기 속도(materials.py에서), 반복 시험 값(예정)</td><td>서버 시작 때</td></tr>
+      <tr><td class="mono">orders, order_items</td><td>주문 한 건 / 모양 한 줄</td><td>소재, 상태(planned·running·done), 판 수 / 모양, 장수, 그때 tile.json 선</td><td>태블릿 주문서 "확인"</td></tr>
+      <tr><td class="mono">sheets, parts</td><td>타일 1장 / 그 타일의 사람 결과</td><td>예상·실제 시간 / 관통, 품질 1~5, 밀림, 확인자, 메모</td><td>"확인" 때 만듦, 서버(실제 시간), 태블릿 ③ 결과 입력</td></tr>
+      <tr><td class="mono">cut_batches</td><td>"작업 시작" 한 번</td><td>상태, 주문·판, 소재</td><td>태블릿 작업 시작</td></tr>
+      <tr><td class="mono">strokes</td><td>절단선 하나</td><td>지그 좌표, 계획(길이·패스·속도·예상 시간), 상태, 결과, 종료 코드, 실제 시간, 도착 오차, 매트 높이</td><td>태블릿 작업 시작, 서버(스크립트 끝날 때)</td></tr>
+      <tr><td class="mono">stroke_passes, force_samples, anomalies</td><td>패스 요약 / 힘 CSV 한 줄 / 멈춤 한 건</td><td>힘 평균·최대·깊이 / 위치·힘 / 이유·그때 위치·힘</td><td>서버(line_cut.py 로그 + 힘 CSV)</td></tr>
+      <tr><td class="mono">events</td><td>일어난 일 하나</td><td>종류(지금은 <code>estop_pressed</code>만), 시각, 진행 중이던 묶음·선</td><td>서버</td></tr>
+      <tr><td class="mono">tuning_trials, rls_estimates, transfers, calibrations</td><td>7번 튜닝 / 소재 추정 / 옮기기 / 보정값</td><td>열만 있음 (<code>docs/DB 설계.md</code>)</td><td><span class="tag no">미구현</span></td></tr>
+    </tbody>
+  </table>
+  <p>12-16 재단셀 구조(팀원 설계안)로 바꿨다. 12-15까지의 기록은 서버가 켜질 때 옮겼고, 그때의 공중 따라가기 선은 <code>strokes.mode = air</code>.</p>
+
+  <!-- 9 -->
+  <h2 id="startup">9. 켜는 순서와 주의</h2>
+  <ol>
+    <li>④ 컨트롤러 전원 → 로봇 부팅. 티칭 펜던트에서 TCP <code>knife_tmp</code>, 툴 <code>Tool Weight</code> 선택 (드라이버가 켜진 자동 모드에서는 코드로 바꿀 수 없음: <code>set_tcp</code>가 −1 <span class="tag meas">실측</span>).</li>
+    <li>③ 드라이버 노트북(ms-08): discovery server → <code>sod</code> → 드라이버(<code>sodreal</code>).</li>
+    <li>② 분석 노트북: 바탕화면 아이콘으로 Flask 서버 켜기.</li>
+    <li>① 태블릿: <code>http://172.24.1.190:5000/hmi</code> → "로봇 상태"에서 수신 중인지 확인.</li>
+  </ol>
+  <div class="note danger">
+    <b>드라이버를 켜면 제어 권한을 강제로 가져오고 서보를 켠다</b> (두산 소스 <code>dsr_hw_interface2.cpp</code>). 누가 티칭 펜던트로 수동 조작 중이면 끝난 뒤에 켠다. 한 컨트롤러에 드라이버는 한 PC에서만 켠다.
+  </div>
+  <div class="note">
+    <b>discovery server 기기가 꺼져 있을 때 (임시 방법)</b>: 로봇을 유선으로 연결한 PC 하나에서 드라이버와 확인 명령을 모두 돌린다면, 터미널마다 <code>unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT</code> 후 실행하면 된다. 이때 ②의 웹에서는 로봇이 보이지 않는다.
+  </div>
+
+  <!-- 10 -->
+  <h2 id="open">10. 확인 필요 · 미구현</h2>
+  <table>
+    <thead><tr><th>항목</th><th>상태</th></tr></thead>
+    <tbody>
+      <tr><td>컨트롤러 주소가 12-11(<code>192.168.1.100</code>)과 12-14(<code>192.168.137.100</code>)에 다른 이유 — 같은 로봇의 설정이 바뀐 것인지, 다른 로봇인지</td><td><span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>그리퍼 상태(<code>/dsr01/gripper_joint_states</code>)는 Modbus RG2 드라이버에서 나오므로, 디지털 출력 방식에서는 안 나올 수 있음. 그리퍼 상태는 <code>io/get_ctrl_box_digital_output</code>(출력 1·2 켜짐 여부)로 읽어야 할지</td><td><span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>Wi-Fi + discovery server를 거친 ②에서의 실제 수신 주기·지연</td><td><span class="tag todo">확인 필요</span> (실제 로봇 연결 후 재기)</td></tr>
+      <tr><td><code>/dsr01/error</code> 알람이 실제로 오는지</td><td><span class="tag todo">확인 필요</span></td></tr>
+      <tr><td>웹 → 로봇 작업 지시, 진행 단계, 비상정지 연동</td><td><span class="tag no">미구현</span> (로봇 제어 쪽 토픽·서비스 이름이 정해진 뒤)</td></tr>
+      <tr><td>로봇 데이터 DB 기록 (20 Hz / 1 Hz / 이벤트)</td><td><span class="tag no">미구현</span></td></tr>
+      <tr><td>실시간 토픽(<code>/rt_topic/*</code>) 켜기: 힘·칼끝 위치를 100 Hz로</td><td>미정 (드라이버 설정 변경 필요)</td></tr>
+    </tbody>
+  </table>
+</main>
+<script type="module">
+  // Mermaid 그림 (CDN). 불러오지 못하면 원문이 그대로 보인다.
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+  mermaid.initialize({ startOnLoad: true, theme: "neutral", flowchart: { curve: "basis" } });
+</script>
+</body>
+</html>

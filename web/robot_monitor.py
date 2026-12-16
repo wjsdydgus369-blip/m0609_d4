@@ -1,0 +1,310 @@
+"""로봇 현재 자세 읽기 + 화면 비상정지.
+
+Flask 프로세스 안에서 ROS 2 노드 하나를 백그라운드 스레드로 돌린다.
+로봇에 보내는 명령은 비상정지(motion/move_stop) 하나뿐이다. 움직이는 명령은 safe_arm 로봇 스크립트가 보낸다(safe_arm_link.py).
+- 관절: /dsr01/joint_states (sensor_msgs/JointState). 두산 드라이버는 라디안으로 낸다(dsr_hw_interface2.cpp deg2rad).
+  같은 토픽에 발행자가 2개(로봇 100 Hz + 그리퍼 합친 10 Hz)라 joint_1~joint_6 이름으로 골라 쓴다.
+- 칼끝(TCP) 위치: 위치 토픽이 없어서(실시간 토픽 꺼짐) 읽기 서비스 get_current_posx(ref=0, 베이스 기준)를
+  POSE_POLL_S마다 부른다. 지금 선택된 TCP 기준 값이고, 티칭패드 BASE 화면과 같은 값이다.
+- 칼끝 힘: get_tool_force(ref=0, 베이스 기준) 6축. 실제 로봇에서만 값이 의미 있다(가상 모드는 비어 있음).
+- 로봇 알람: /dsr01/error(RobotError)와 /dsr01/robot_disconnection을 구독해 events 표에 robot_alarm·robot_disconnected로 남긴다.
+  알람이 날 때만 오는 토픽이라 실제 알람 수신은 아직 확인 못 함(2026-12-16).
+- 그리퍼: 제어기 디지털 출력 1(쥐기)·2(놓기)를 get_ctrl_box_digital_output으로 읽는다. 값 뜻은
+  서비스 주석(0 = ON)과 드라이버 코드(DRFL 값을 그대로 = 보통 1 = ON)가 달라서 원래 숫자 그대로 넘긴다(실측 확인 필요).
+
+ROS 환경(source, ROS_DOMAIN_ID, ROS_DISCOVERY_SERVER)은 서버를 띄우는 쪽(systemd 서비스)에서 정한다.
+처음 /api/robot/pose를 부를 때 시작한다(테스트·ROS 없는 PC에서는 시작하지 않음).
+"""
+
+import math
+import os
+import threading
+import time
+from collections import deque
+
+NAMESPACE = "dsr01"
+JOINT_TOPIC = f"/{NAMESPACE}/joint_states"
+POSX_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_current_posx"
+ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
+FORCE_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_tool_force"
+DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/get_ctrl_box_digital_output"
+STOP_SERVICE = f"/{NAMESPACE}/dsr_controller2/motion/move_stop"
+# 그리퍼 버튼(12-16, 사용자 결정): 웹이 디지털 출력 서비스를 직접 부른다(팀 규칙 "직접 서비스는 move_stop만"의 예외, 사용자 승인).
+# 닫기 = 출력 1 ON → 1초 → OFF, 열기 = 출력 2 ON → 1초 → OFF. 값 1 = ON: 드라이버가 DRFL에 그대로 넘기고
+# DSR_ROBOT2도 ON = 1을 보낸다(srv 주석의 "0 : ON"은 코드와 다름). 재단 중에도 막지 않는다(사용자 결정).
+SET_DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/set_ctrl_box_digital_output"
+GRIPPER_PULSE = {"close": 1, "open": 2}   # 동작 → 출력 번호
+GRIPPER_ON_S = 1.0                        # ON 유지 시간(초), 사용자 2026-12-16
+ERROR_TOPIC = f"/{NAMESPACE}/error"                       # dsr_msgs2/RobotError, 알람이 날 때만 (dsr_controller2.cpp)
+DISCONNECT_TOPIC = f"/{NAMESPACE}/robot_disconnection"    # dsr_msgs2/RobotDisconnection(빈 메시지), 연결이 끊길 때만
+ALARM_LEVELS = {1: "INFO", 2: "WARN", 3: "ERROR"}         # RobotError.msg 주석 그대로
+ALARM_GROUPS = {1: "SYSTEM", 2: "MOTION", 3: "TP", 4: "INVERTER", 5: "SAFETY_CONTROLLER"}
+ALARMS_KEPT = 20                                          # 화면에 보여 줄 최근 알람 수
+STOP_MODE_QUICK = 1     # DR_QSTOP: Quick stop (Stop Category 2). safe_arm.sh stop·cut_force_dsr와 같은 값
+GRIPPER_OUTPUTS = (1, 2)  # 디지털 출력 1 = 쥐기, 2 = 놓기 (사용자 2026-12-14)
+POSE_POLL_S = 0.2        # 칼끝 위치·힘 읽기 주기(초). 서비스 응답 평균 1~3 ms (2026-12-11 측정)
+DO_POLL_S = 0.5          # 그리퍼 출력 읽기 주기(초)
+RATE_WINDOW_S = 2.0      # 수신 주기(Hz) 계산 구간
+
+
+class RobotMonitor:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._started = False
+        self.error = None
+        self.joints = None            # {이름: 라디안}
+        self.joints_at = None         # time.monotonic()
+        self.joint_times = deque()
+        self.posx = None              # [x, y, z, rx, ry, rz] mm·도
+        self.posx_sol = None
+        self.posx_at = None
+        self.posx_error = None
+        self.service_ready = False
+        self.force = None             # [fx, fy, fz, tx, ty, tz] N·Nm (베이스 기준)
+        self.force_at = None
+        self.force_ready = False
+        self.outputs = {}             # {출력 번호: 원래 값}
+        self.outputs_at = None
+        self.outputs_ready = False
+        self._stop_client = None      # motion/move_stop 클라이언트 (노드가 뜬 뒤 생김)
+        self._set_do_client = None    # io/set_ctrl_box_digital_output 클라이언트 (그리퍼 버튼)
+        self._gripper_lock = threading.Lock()   # 버튼을 연달아 눌러도 펄스가 겹치지 않게
+        self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
+        self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
+
+    def ensure_started(self):
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+        threading.Thread(target=self._run, name="robot-monitor", daemon=True).start()
+
+    def _run(self):
+        try:
+            import rclpy
+            from rclpy.executors import SingleThreadedExecutor
+            from rclpy.signals import SignalHandlerOptions
+            from sensor_msgs.msg import JointState
+            from dsr_msgs2.msg import RobotDisconnection, RobotError
+            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop, SetCtrlBoxDigitalOutput
+        except ImportError as error:
+            self.error = f"ROS 2 환경을 불러오지 못했어요 ({error}). 서버를 ROS 환경으로 실행해야 해요."
+            return
+        try:
+            rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+            node = rclpy.create_node("hmi_robot_monitor")
+            node.create_subscription(JointState, JOINT_TOPIC, self._on_joints, 10)
+            node.create_subscription(RobotError, ERROR_TOPIC, self._on_alarm, 100)
+            node.create_subscription(RobotDisconnection, DISCONNECT_TOPIC, self._on_disconnect, 10)
+            client = node.create_client(GetCurrentPosx, POSX_SERVICE)
+            pending = {"future": None}
+
+            def poll_posx():
+                self.service_ready = client.service_is_ready()
+                if not self.service_ready or (pending["future"] and not pending["future"].done()):
+                    return
+                future = client.call_async(GetCurrentPosx.Request(ref=0))
+                future.add_done_callback(self._on_posx)
+                pending["future"] = future
+
+            node.create_timer(POSE_POLL_S, poll_posx)
+
+            # 힘·그리퍼 출력: 앞 요청이 끝나지 않았으면 건너뛴다(서비스가 느려도 요청이 쌓이지 않게).
+            force_client = node.create_client(GetToolForce, FORCE_SERVICE)
+            do_client = node.create_client(GetCtrlBoxDigitalOutput, DO_SERVICE)
+            busy = {"force": None, "do": []}
+
+            def poll_force():
+                self.force_ready = force_client.service_is_ready()
+                if not self.force_ready or (busy["force"] and not busy["force"].done()):
+                    return
+                busy["force"] = force_client.call_async(GetToolForce.Request(ref=0))
+                busy["force"].add_done_callback(self._on_force)
+
+            def poll_outputs():
+                self.outputs_ready = do_client.service_is_ready()
+                if not self.outputs_ready or any(not f.done() for f in busy["do"]):
+                    return
+                busy["do"] = []
+                for index in GRIPPER_OUTPUTS:
+                    future = do_client.call_async(GetCtrlBoxDigitalOutput.Request(index=index))
+                    future.add_done_callback(lambda f, i=index: self._on_output(i, f))
+                    busy["do"].append(future)
+
+            node.create_timer(POSE_POLL_S, poll_force)
+            node.create_timer(DO_POLL_S, poll_outputs)
+            self._stop_request = MoveStop.Request
+            self._stop_client = node.create_client(MoveStop, STOP_SERVICE)
+            self._set_do_request = SetCtrlBoxDigitalOutput.Request
+            self._set_do_client = node.create_client(SetCtrlBoxDigitalOutput, SET_DO_SERVICE)
+            executor = SingleThreadedExecutor()
+            executor.add_node(node)
+            executor.spin()
+        except Exception as error:  # ROS 쪽 오류가 웹 서버를 멈추지 않게 한다
+            self.error = f"ROS 노드 오류: {error}"
+
+    def move_stop(self, timeout_s=2.0):
+        """로봇에 정지(move_stop, Quick stop)를 보낸다. (성공 여부, 실패 이유)를 돌려준다. 다른 스레드(Flask)에서 부른다."""
+        self.ensure_started()
+        deadline = time.monotonic() + timeout_s
+        while self._stop_client is None and self.error is None and time.monotonic() < deadline:
+            time.sleep(0.05)     # 서버를 막 켰을 때: 노드가 뜰 때까지 잠깐 기다림
+        client = self._stop_client
+        if client is None:
+            return False, self.error or "ROS 노드가 아직 준비되지 않았어요"
+        if not client.wait_for_service(timeout_sec=max(0.0, deadline - time.monotonic())):
+            return False, "로봇 드라이버의 정지 서비스가 보이지 않아요"
+        done = threading.Event()
+        future = client.call_async(self._stop_request(stop_mode=STOP_MODE_QUICK))
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(max(0.1, deadline - time.monotonic())):
+            return False, "정지 서비스가 제때 답하지 않았어요"
+        try:
+            ok = bool(future.result().success)
+        except Exception as error:
+            return False, f"정지 서비스 오류: {error}"
+        return ok, None if ok else "로봇이 정지 요청을 거절했어요"
+
+    def _set_output(self, index, value, timeout_s):
+        """디지털 출력 하나를 바꾼다. (성공 여부, 실패 이유)."""
+        done = threading.Event()
+        future = self._set_do_client.call_async(self._set_do_request(index=index, value=value))
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(timeout_s):
+            return False, "출력 서비스가 제때 답하지 않았어요"
+        try:
+            ok = bool(future.result().success)
+        except Exception as error:
+            return False, f"출력 서비스 오류: {error}"
+        return ok, None if ok else "로봇이 출력 변경을 거절했어요"
+
+    def gripper(self, action, timeout_s=2.0):
+        """그리퍼 열기·닫기: 출력 ON → GRIPPER_ON_S초 → OFF. (성공 여부, 실패 이유, 바쁨 여부). Flask 스레드에서 부른다."""
+        index = GRIPPER_PULSE[action]
+        self.ensure_started()
+        deadline = time.monotonic() + timeout_s
+        while self._set_do_client is None and self.error is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        client = self._set_do_client
+        if client is None:
+            return False, self.error or "ROS 노드가 아직 준비되지 않았어요", False
+        if not client.wait_for_service(timeout_sec=max(0.0, deadline - time.monotonic())):
+            return False, "로봇 드라이버의 출력 서비스가 보이지 않아요", False
+        if not self._gripper_lock.acquire(blocking=False):
+            return False, "그리퍼 신호를 보내는 중이에요. 잠시 뒤 다시 누르세요.", True
+        try:
+            ok, why = self._set_output(index, 1, timeout_s)
+            time.sleep(GRIPPER_ON_S if ok else 0)
+            off_ok, off_why = self._set_output(index, 0, timeout_s)   # ON이 실패해도 OFF는 항상 보낸다
+            if not ok:
+                return False, why, False
+            if not off_ok:
+                return False, f"켜기는 됐는데 끄기 실패: {off_why}", False
+            return True, None, False
+        finally:
+            self._gripper_lock.release()
+
+    def _on_joints(self, msg):
+        values = dict(zip(msg.name, msg.position))
+        if not all(name in values for name in ARM_JOINTS):
+            return
+        now = time.monotonic()
+        with self._lock:
+            self.joints = {name: values[name] for name in ARM_JOINTS}
+            self.joints_at = now
+            self.joint_times.append(now)
+            while self.joint_times and now - self.joint_times[0] > RATE_WINDOW_S:
+                self.joint_times.popleft()
+
+    def _on_alarm(self, msg):
+        """로봇 알람(/dsr01/error): 받은 값 그대로 기억하고 events 표에 robot_alarm으로 남긴다."""
+        text = " / ".join(part for part in (msg.msg1, msg.msg2, msg.msg3) if part)
+        detail = {"level": msg.level, "level_name": ALARM_LEVELS.get(msg.level), "group": msg.group,
+                  "group_name": ALARM_GROUPS.get(msg.group), "code": msg.code, "msg1": msg.msg1, "msg2": msg.msg2, "msg3": msg.msg3}
+        self._remember("robot_alarm", f"{ALARM_LEVELS.get(msg.level, msg.level)} {msg.code}: {text}"[:200], detail)
+
+    def _on_disconnect(self, _msg):
+        self._remember("robot_disconnected", "드라이버가 로봇 연결 끊김을 알림", None)
+
+    def _remember(self, kind, reason, detail):
+        with self._lock:
+            self.alarms.appendleft({"at": time.time(), "kind": kind, "reason": reason, "detail": detail})
+        if self.on_event:
+            try:
+                self.on_event(kind, reason, detail)
+            except Exception as error:   # 기록 실패가 ROS 노드를 멈추지 않게
+                self.posx_error = self.posx_error or f"알람 기록 실패: {error}"
+
+    def _on_posx(self, future):
+        try:
+            result = future.result()
+        except Exception as error:
+            self.posx_error = f"위치 읽기 실패: {error}"
+            return
+        if not result.success or not result.task_pos_info:
+            self.posx_error = "로봇이 위치 읽기에 실패했다고 응답했어요."
+            return
+        data = list(result.task_pos_info[0].data)
+        with self._lock:
+            self.posx = data[:6]
+            self.posx_sol = int(data[6]) if len(data) > 6 else None
+            self.posx_at = time.monotonic()
+            self.posx_error = None
+
+    def _on_force(self, future):
+        try:
+            result = future.result()
+        except Exception:
+            return
+        if result.success:
+            with self._lock:
+                self.force = list(result.tool_force)
+                self.force_at = time.monotonic()
+
+    def _on_output(self, index, future):
+        try:
+            result = future.result()
+        except Exception:
+            return
+        if result.success:
+            with self._lock:
+                self.outputs[index] = int(result.value)
+                self.outputs_at = time.monotonic()
+
+    def snapshot(self):
+        now = time.monotonic()
+        with self._lock:
+            joint_rate = None
+            if len(self.joint_times) > 1:
+                span = self.joint_times[-1] - self.joint_times[0]
+                joint_rate = (len(self.joint_times) - 1) / span if span > 0 else None
+            return {
+                "ros_error": self.error,
+                "discovery_server": os.environ.get("ROS_DISCOVERY_SERVER") or None,
+                "domain_id": os.environ.get("ROS_DOMAIN_ID") or None,
+                "joint_topic": JOINT_TOPIC,
+                "joints_deg": None if self.joints is None else [
+                    {"name": name, "deg": math.degrees(self.joints[name])} for name in ARM_JOINTS
+                ],
+                "joints_age_s": None if self.joints_at is None else now - self.joints_at,
+                "joints_rate_hz": joint_rate,
+                "posx_service": POSX_SERVICE,
+                "posx_service_ready": self.service_ready,
+                "posx": self.posx,
+                "posx_sol": self.posx_sol,
+                "posx_age_s": None if self.posx_at is None else now - self.posx_at,
+                "posx_error": self.posx_error,
+                "force_service": FORCE_SERVICE,
+                "force_service_ready": self.force_ready,
+                "force": self.force,
+                "force_age_s": None if self.force_at is None else now - self.force_at,
+                "do_service": DO_SERVICE,
+                "do_service_ready": self.outputs_ready,
+                "gripper_outputs": [{"index": i, "raw": self.outputs.get(i)} for i in GRIPPER_OUTPUTS],
+                "gripper_outputs_age_s": None if self.outputs_at is None else now - self.outputs_at,
+                "alarm_topics": [ERROR_TOPIC, DISCONNECT_TOPIC],
+                "alarms": list(self.alarms),
+            }
+
+
+monitor = RobotMonitor()

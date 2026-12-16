@@ -1,0 +1,509 @@
+"use strict";
+
+// 개발자 페이지 (노트북, /analysis). 웹은 로봇을 읽기만 한다.
+const byId = (id) => document.getElementById(id);
+const POLL_MS = 200;      // 조그 화면 숫자·그림이 따라오도록 0.2초마다 (로봇 상태 페이지와 같음)
+const STALE_S = 1;          // 이보다 오래된 값은 끊긴 것으로 본다
+const SVG = "http://www.w3.org/2000/svg";
+// 소모품 최대치 (사용자 시안 그대로). 값은 이 화면에만 있고 새로고침하면 0 (사용자 결정).
+// TODO: 작업이 실제로 끝날 때 누적할 방법(무엇을 1회로 셀지)은 로봇 작업 연동 때 정한다.
+const SUPPLIES = { blade: { max: 20, unit: "m", digits: 1 }, tape: { max: 20, unit: "회", digits: 0 } };
+const used = { blade: 0, tape: 0 };
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(3000) });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
+  return body;
+}
+
+let toastTimer;
+function toast(text, bad = false) {
+  const node = byId("toast");
+  node.textContent = text;
+  node.className = "toast" + (bad ? " bad" : "");
+  node.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { node.hidden = true; }, 3000);
+}
+
+// 왼쪽 메뉴: 조그 / 시스템
+function showView(view) {
+  for (const button of document.querySelectorAll(".menu")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+  }
+  for (const section of document.querySelectorAll(".view")) section.hidden = section.id !== `view-${view}`;
+  if (view === "analysis") void loadAnalysis();
+  if (view === "cutting") { void loadCutConfig(); void pollLastRun(); void loadDbMaterials(); }
+  if (view === "records") void loadRecords();
+  if (view === "transfer") void loadTransfers();
+  if (view === "tuning") void loadTuning();
+  if (view === "system" && window.loadEvents) void loadEvents();   // 처음 열 때는 dev_records.js가 아직 안 읽혀서 거기서 부른다
+}
+
+function setRow(id, text, tone) {
+  const node = byId(id);
+  node.textContent = text;
+  node.className = tone || "";
+}
+
+// 시스템 > 연결: 지금 쓰는 실제 구성(Flask + ROS 2 discovery server)의 값만 보여 준다.
+// 킥백 잠금(line_cut.py가 킥백으로 멈추면 생김): 2초마다. 웹에서는 풀지 않는다(사용자 결정 12-16).
+async function pollKickLock() {
+  try {
+    const { kickback_lock: lock } = await api("/api/status");
+    if (!lock) setRow("sys-kick", "없음", "ok");
+    else setRow("sys-kick", lock.raw ? `잠김 · ${lock.raw}`
+      : `잠김 · ${lock.time || ""} ${lock.material || ""} → 칼·자재·고정 확인 후 ./safe_arm.sh kick-ack`, "bad");
+  } catch {
+    setRow("sys-kick", "—");
+  }
+  setTimeout(pollKickLock, 2000);
+}
+
+async function pollSystem() {
+  setRow("sys-server", `Flask · ${location.host}`, "ok");
+  try {
+    const pose = await api("/api/robot/pose");
+    const fresh = pose.joints_age_s !== null && pose.joints_age_s <= STALE_S;
+    if (pose.ros_error) setRow("sys-robot", `ROS 오류: ${pose.ros_error}`, "bad");
+    else setRow("sys-robot", fresh ? "신호 받는 중" : "신호 없음", fresh ? "ok" : "bad");
+    setRow("sys-discovery", pose.discovery_server
+      ? `${pose.discovery_server} · 도메인 ${pose.domain_id ?? "—"}` : `설정 안 됨 · 도메인 ${pose.domain_id ?? "—"}`);
+    const rate = fresh && Number.isFinite(pose.joints_rate_hz) ? ` · ${pose.joints_rate_hz.toFixed(0)} Hz` : "";
+    setRow("sys-joints", `${pose.joint_topic}${rate || " · 끊김"}`, fresh ? "ok" : "bad");
+    setRow("sys-posx", pose.posx_service_ready ? "준비됨" : "응답 없음", pose.posx_service_ready ? "ok" : "bad");
+    if (pose.alarm_topics) setRow("sys-alarm", `${pose.alarm_topics.join(" · ")} 듣는 중${pose.alarms?.length ? ` · 이번 실행 ${pose.alarms.length}건` : ""}`, "ok");
+    renderJog(pose);
+  } catch {
+    setRow("sys-robot", "서버에 연결하지 못했어요", "bad");
+    for (const id of ["sys-discovery", "sys-joints", "sys-posx"]) setRow(id, "—");
+    renderJog(null);
+  }
+  setTimeout(pollSystem, POLL_MS);
+}
+
+// ---------- 조그 (읽기 전용) ----------
+const fixed = (v, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : "—");
+const isFresh = (age) => age !== null && age !== undefined && age <= STALE_S;
+
+function setText(id, text, stale) {
+  const node = byId(id);
+  node.textContent = text;
+  node.parentElement.classList.toggle("stale", Boolean(stale));
+}
+
+function renderJog(pose) {
+  const jointsOk = pose && pose.joints_deg && isFresh(pose.joints_age_s);
+  const posxOk = pose && pose.posx && isFresh(pose.posx_age_s);
+  const forceOk = pose && pose.force && isFresh(pose.force_age_s);
+  const doOk = pose && isFresh(pose.gripper_outputs_age_s);
+
+  ["x", "y", "z", "a", "b", "c"].forEach((k, i) => setText(`jog-${k}`, pose?.posx ? fixed(pose.posx[i]) : "—", !posxOk));
+  ["sx", "sy", "sz"].forEach((k, i) => setText(`jog-${k}`, pose?.posx ? fixed(pose.posx[i]) : "—", !posxOk));
+  ["fx", "fy", "fz"].forEach((k, i) => setText(`jog-${k}`, pose?.force ? fixed(pose.force[i]) : "—", !forceOk));
+  for (let i = 0; i < 6; i++) setText(`jog-j${i + 1}`, pose?.joints_deg ? fixed(pose.joints_deg[i].deg) : "—", !jointsOk);
+  byId("jog-pose-state").textContent = !pose ? "서버에 연결하지 못했어요."
+    : posxOk ? `해석 번호(sol) ${pose.posx_sol ?? "—"}` : pose.posx ? "위치 값이 1초 넘게 안 바뀌었어요 (흐린 숫자 = 마지막 값)." : "로봇 위치를 아직 못 받았어요.";
+
+  for (const output of pose?.gripper_outputs || [{ index: 1 }, { index: 2 }]) {
+    const node = byId(`jog-do${output.index}`);
+    node.textContent = output.raw === null || output.raw === undefined ? "—" : String(output.raw);
+    node.className = doOk ? "" : "stale";
+  }
+  drawArm(jointsOk ? pose : null, pose);
+}
+
+// 로봇팔 그림: 서버가 로봇 모델로 계산한 관절 원점(arm_points_mm, 베이스 기준 mm) + 칼끝(posx).
+// 옆모습 = 몸통(J1)이 바라보는 방향으로 편 평면(가로 = 그 방향 거리, 세로 = 높이).
+// 위에서 본 모습 = 베이스 X 오른쪽, Y 위쪽(위에서 내려다본 그림, 거울상 아님). 원 = 반지름 1000 mm.
+const SIDE = { minH: -300, maxH: 1000, minZ: -100, maxZ: 1000 };
+const TOP_R = 1000;
+function svgEl(svg, name, attrs, text) {
+  const node = document.createElementNS(SVG, name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  svg.append(node);
+  return node;
+}
+
+function drawArm(pose, anyPose) {
+  const side = byId("arm-side"), top = byId("arm-top");
+  side.replaceChildren(); top.replaceChildren();
+  side.setAttribute("viewBox", `${SIDE.minH} ${-SIDE.maxZ} ${SIDE.maxH - SIDE.minH} ${SIDE.maxZ - SIDE.minZ}`);
+  for (let h = -200; h <= SIDE.maxH; h += 200) svgEl(side, "line", { class: "grid", x1: h, y1: -SIDE.maxZ, x2: h, y2: -SIDE.minZ });
+  for (let z = 0; z <= SIDE.maxZ; z += 200) svgEl(side, "line", { class: z === 0 ? "floor" : "grid", x1: SIDE.minH, y1: -z, x2: SIDE.maxH, y2: -z });
+  svgEl(side, "text", { class: "label", x: SIDE.minH + 20, y: -SIDE.maxZ + 140, "font-size": 56 }, "옆면");
+
+  top.setAttribute("viewBox", `${-TOP_R - 20} ${-TOP_R - 20} ${2 * TOP_R + 40} ${2 * TOP_R + 40}`);
+  svgEl(top, "circle", { class: "reach", r: TOP_R });
+  svgEl(top, "circle", { class: "center", r: 40 });
+
+  byId("arm-state").textContent = pose ? "" : anyPose?.ros_error ? "ROS 오류" : "로봇 신호 없음";
+  if (!pose || !pose.arm_points_mm) return;
+
+  const j1 = pose.joints_deg[0].deg * Math.PI / 180;
+  const along = ([x, y]) => x * Math.cos(j1) + y * Math.sin(j1);
+  const points = [[0, 0, 0], ...pose.arm_points_mm];
+  const tcp = pose.posx && isFresh(pose.posx_age_s) ? pose.posx.slice(0, 3) : null;
+
+  // 옆모습: 받침 → 관절들 → (칼끝)
+  svgEl(side, "rect", { class: "base", x: -70, y: -90, width: 140, height: 90, rx: 10 });
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) < 1) continue;
+    svgEl(side, "line", { class: "link", x1: along(a), y1: -a[2], x2: along(b), y2: -b[2] });
+  }
+  const flange = points[points.length - 1];
+  if (tcp) {
+    svgEl(side, "line", { class: "tool", x1: along(flange), y1: -flange[2], x2: along(tcp), y2: -tcp[2] });
+    svgEl(side, "circle", { class: "tip", cx: along(tcp), cy: -tcp[2], r: 12 });
+  }
+  for (const i of [2, 3, 4, 6]) svgEl(side, "circle", { class: "joint", cx: along(points[i]), cy: -points[i][2], r: 24 });
+
+  // 위에서 본 모습
+  const tx = ([x]) => x, ty = ([, y]) => -y;
+  svgEl(top, "line", { class: "link", x1: 0, y1: 0, x2: tx(flange), y2: ty(flange) });
+  if (tcp) svgEl(top, "circle", { class: "tip", cx: tx(tcp), cy: ty(tcp), r: 55 });
+  svgEl(top, "text", { class: "label", x: 0, y: TOP_R - 160, "text-anchor": "middle", "font-size": 220 }, "평면");
+}
+
+function renderSupply(name) {
+  const { max, digits } = SUPPLIES[name];
+  const value = used[name];
+  const ratio = Math.min(1, value / max);
+  byId(`${name}-used`).textContent = value.toFixed(digits);
+  const bar = byId(`${name}-bar`);
+  bar.style.width = `${ratio * 100}%`;
+  bar.parentElement.setAttribute("aria-valuenow", String(value));
+  bar.parentElement.classList.toggle("warn", ratio >= 0.8 && ratio < 1);
+  bar.parentElement.classList.toggle("full", ratio >= 1);
+}
+
+async function emergencyStop() {
+  try {
+    await api("/api/estop", { method: "POST" });
+    toast("로봇에 정지 신호를 보냈어요.");
+  } catch (error) {
+    toast(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", true);
+  }
+}
+
+// ── 데이터 분석: /api/analysis (선 결과 집계, 읽기 전용). 메뉴가 열려 있을 때만 30초마다 새로 읽는다. ──
+const ANALYSIS_REFRESH_MS = 30000;
+const RESULT_NAMES = { completed: "완료", failed: "실패", aborted: "중단", running: "작업 중" };
+const ORDER_NAMES = { planned: "계획", running: "작업 중", done: "완료", stopped: "멈춤" };
+let period = "7d";
+let analysisTimer;
+let lastDaily = [];
+
+const el = (tag, attrs = {}, text) => {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const kst = (iso) => {   // 서버 시각(UTC) → 한국 시간 "12-15 18:16"
+  if (!iso) return "—";
+  const d = new Date(new Date(iso).getTime() + 9 * 3600 * 1000);
+  const two = (n) => String(n).padStart(2, "0");
+  return `${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+};
+const chip = (status, names = RESULT_NAMES) => el("span", { class: `chip ${status}` }, names[status] || status);
+
+async function loadAnalysis() {
+  clearTimeout(analysisTimer);
+  if (byId("view-analysis").hidden) return;
+  try {
+    const data = await api(`/api/analysis?period=${period}`);
+    renderAnalysis(data);
+  } catch (error) {
+    toast(error.status ? error.message : "분석 자료를 받지 못했어요.", true);
+  }
+  analysisTimer = setTimeout(loadAnalysis, ANALYSIS_REFRESH_MS);
+}
+
+function renderAnalysis(data) {
+  const s = data.summary;
+  byId("kpi-rate").textContent = s.success_rate === null ? "—" : `${Math.round(s.success_rate * 100)}%`;
+  byId("kpi-rate-note").textContent = s.finished ? `끝난 선 ${s.finished}개 중 완료` : "끝난 선 없음";
+  for (const key of ["completed", "failed", "aborted", "estops"]) byId(`kpi-${key}`).textContent = s[key];
+  byId("ana-range").textContent = `${data.from} ~ ${data.to}` + (s.running ? ` · 지금 작업 중인 선 ${s.running}개` : "");
+  lastDaily = data.daily;
+  drawDaily(data.daily);
+  fillDailyTable(data.daily);
+  renderCauses(data.causes);
+  renderOrders(data.orders, data.shapes);
+  renderProblems(data.problems);
+}
+
+// 세로 눈금: 선 개수라 1, 2, 5, 10… 정수 간격만
+function niceStep(max) {
+  for (const base of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]) if (max / base <= 5) return base;
+  return Math.ceil(max / 5);
+}
+
+// 날짜별 쌓은 막대: 아래부터 완료 · 실패 · 중단, 조각 사이 2px 틈, 맨 위 조각만 위쪽 모서리 둥글게
+function drawDaily(daily) {
+  const svg = byId("daily-chart");
+  svg.replaceChildren();
+  hideTip();   // 다시 그리면 예전 막대의 말풍선은 닫는다
+  const width = svg.clientWidth || 800;
+  const height = svg.clientHeight || 220;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const pad = { left: 34, right: 8, top: 10, bottom: 24 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+  const max = Math.max(0, ...daily.map((d) => d.completed + d.failed + d.aborted));
+  const step = niceStep(Math.max(max, 1));
+  const top = Math.max(step, Math.ceil(max / step) * step);
+  const y = (v) => pad.top + plotH - (v / top) * plotH;
+  const add = (name, attrs, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  for (let v = 0; v <= top; v += step) {
+    add("line", { class: "grid", x1: pad.left, x2: width - pad.right, y1: y(v), y2: y(v) });
+    add("text", { class: "axis-label", x: pad.left - 6, y: y(v) + 4, "text-anchor": "end" }, String(v));
+  }
+  if (!max) add("text", { class: "empty-label", x: pad.left + plotW / 2, y: pad.top + plotH / 2, "text-anchor": "middle" }, "이 기간에 끝난 선이 없어요");
+  const slot = plotW / daily.length;
+  const barW = Math.max(4, Math.min(36, slot * 0.6));
+  const labelEvery = Math.ceil(daily.length / Math.max(1, Math.floor(plotW / 56)));
+  daily.forEach((d, i) => {
+    const cx = pad.left + slot * (i + 0.5);
+    const parts = ["completed", "failed", "aborted"].filter((key) => d[key] > 0);
+    let base = 0;
+    parts.forEach((key, j) => {
+      const y0 = y(base);
+      const y1 = y(base + d[key]);
+      base += d[key];
+      const gap = j < parts.length - 1 ? 2 : 0;   // 위 조각과의 틈
+      const h = Math.max(1, y0 - y1 - gap);
+      const x = cx - barW / 2;
+      const r = j === parts.length - 1 ? Math.min(4, barW / 2, h) : 0;
+      const yTop = y1 + gap;
+      add("path", {
+        class: `seg-${key}`,
+        d: `M${x},${y0} V${yTop + r} Q${x},${yTop} ${x + r},${yTop} H${x + barW - r} Q${x + barW},${yTop} ${x + barW},${yTop + r} V${y0} Z`,
+      });
+    });
+    const last = i === daily.length - 1;
+    // 마지막 날은 늘 적되, 바로 앞에 적은 날과 겹치면 앞 것을 적지 않는다
+    if ((i % labelEvery === 0 && (last || daily.length - 1 - i >= labelEvery)) || last) {
+      add("text", { class: "axis-label", x: cx, y: height - 6, "text-anchor": "middle" }, d.day.slice(5));
+    }
+    const hit = add("rect", { class: "hit", x: cx - slot / 2, y: pad.top, width: slot, height: plotH });
+    hit.addEventListener("pointerenter", () => showTip(d, cx, width));
+    hit.addEventListener("pointerleave", hideTip);
+  });
+}
+
+function showTip(d, cx, width) {
+  const tip = byId("chart-tip");
+  tip.replaceChildren(el("b", {}, d.day));
+  for (const key of ["completed", "failed", "aborted"]) {
+    const row = el("div");
+    const name = el("span");
+    name.append(el("i", { class: `dot ${key === "completed" ? "ok" : key === "failed" ? "fail" : "abort"}` }), RESULT_NAMES[key]);
+    row.append(name, el("span", {}, String(d[key])));
+    tip.append(row);
+  }
+  tip.hidden = false;
+  const left = Math.min(Math.max(cx - tip.offsetWidth / 2, 0), width - tip.offsetWidth);
+  tip.style.left = `${left}px`;
+  tip.style.top = "0px";
+}
+function hideTip() { byId("chart-tip").hidden = true; }
+
+function fillDailyTable(daily) {
+  const body = byId("daily-table").querySelector("tbody");
+  body.replaceChildren(...[...daily].reverse().map((d) => {
+    const row = el("tr");
+    row.append(el("td", {}, d.day), el("td", { class: "num" }, String(d.completed)),
+      el("td", { class: "num" }, String(d.failed)), el("td", { class: "num" }, String(d.aborted)));
+    return row;
+  }));
+}
+
+function renderCauses(causes) {
+  const list = byId("causes");
+  if (!causes.length) { list.replaceChildren(el("li", { class: "none" }, "이 기간에 멈춘 선이 없어요")); return; }
+  const max = Math.max(...causes.map((c) => c.failed + c.aborted));
+  list.replaceChildren(...causes.map((c) => {
+    const li = el("li");
+    const head = el("div", { class: "cause-head" });
+    const parts = [c.failed && `실패 ${c.failed}`, c.aborted && `중단 ${c.aborted}`].filter(Boolean).join(" · ");
+    head.append(el("span", {}, c.cause), el("b", {}, parts));
+    const bar = el("div", { class: "cause-bar" });
+    if (c.failed) bar.append(Object.assign(el("i", { class: "failed" }), { style: `width:${(c.failed / max) * 100}%` }));
+    if (c.aborted) bar.append(Object.assign(el("i", { class: "aborted" }), { style: `width:${(c.aborted / max) * 100}%` }));
+    li.append(head, bar);
+    return li;
+  }));
+}
+
+function noneRow(columns, text) {
+  const row = el("tr", { class: "none" });
+  row.append(el("td", { colspan: String(columns) }, text));
+  return row;
+}
+
+function renderOrders(orders, shapes) {
+  const body = byId("orders");
+  body.replaceChildren(...(orders.length ? orders.map((o) => {
+    const row = el("tr");
+    const progress = el("div", { class: "progress" });
+    const bar = el("div", { class: "bar" });
+    bar.append(Object.assign(el("span"), { style: `width:${(o.done_tiles / o.total_tiles) * 100}%` }));
+    progress.append(bar, el("span", {}, `${o.done_tiles} / ${o.total_tiles}장`));
+    const cell = el("td"); cell.append(progress);
+    const state = el("td"); state.append(chip(o.status, ORDER_NAMES));
+    const tries = o.problem_tries ? `${o.tries} (멈춤 ${o.problem_tries})` : String(o.tries);
+    row.append(el("td", {}, `#${o.order_id}`), el("td", {}, kst(o.created_at)), cell, el("td", { class: "num" }, tries), state);
+    return row;
+  }) : [noneRow(5, "이 기간에 접수된 주문이 없어요")]));
+  byId("shapes").replaceChildren(...(shapes.length ? shapes.map((sh) => {
+    const row = el("tr");
+    row.append(el("td", {}, sh.tile_type), el("td", { class: "num" }, String(sh.tries)), el("td", { class: "num" }, String(sh.completed)),
+      el("td", { class: "num" }, `${Math.round((sh.completed / sh.tries) * 100)}%`));
+    return row;
+  }) : [noneRow(4, "아직 끝난 타일 시도가 없어요")]));
+}
+
+function renderProblems(problems) {
+  byId("problems").replaceChildren(...(problems.length ? problems.map((p) => {
+    const row = el("tr");
+    const where = p.order_id ? `주문 #${p.order_id} · ${p.tile_no}번 타일${p.tile_type ? ` (${p.tile_type})` : ""}` : `작업 페이지 · 묶음 ${p.batch_id}`;
+    const result = el("td"); result.append(chip(p.status));
+    const [x1, y1, x2, y2] = p.line.map((v) => Math.round(v));
+    row.append(el("td", { class: "num" }, `#${p.line_id}`), el("td", {}, kst(p.at)), result, el("td", {}, where),
+      el("td", {}, `(${x1}, ${y1}) → (${x2}, ${y2})`), el("td", { class: "msg" }, p.message || "—"));
+    return row;
+  }) : [noneRow(6, "이 기간에 멈춘 선이 없어요")]));
+}
+
+// ── 재단: safe_arm 설정값(/api/cutting/config)과 마지막 실행(/api/robot/last-run). 메뉴가 열려 있을 때만 읽는다. ──
+const PARAM_NAMES = {   // params.py 주석 그대로
+  TCP_NAME: ["TP에서 선택돼 있어야 하는 TCP", ""], CONTACT_N: ["접촉으로 보는 |Fz|", "N"],
+  SIDE_LIMIT: ["끌기 중 수평 힘 한계", "N"], Z_LIMIT: ["끌기 중 Z 힘 한계", "N"],
+  APPROACH_H: ["이 높이(지그 z)까지 빠르게, 아래는 접촉 찾기", "mm"], MAX_DESCENT: ["접촉 찾기 최대 하강", "mm"],
+  APPROACH_VEL: ["접촉 찾기 속도", "mm/s"], HINT_ABOVE: ["매트 높이 다시 쓸 때 빠르게 오는 높이 (매트 +)", "mm"],
+  HINT_DOWN_VEL: ["매트 높이 다시 쓸 때 1패스 깊이까지 속도", "mm/s"], LIFT: ["패스 사이 자재 윗면 위 높이", "mm"],
+  AIR_Z: ["공중 이동 높이 (베이스 z)", "mm"], MOVE_SPEED: ["속도 비율: 공중 이동", "%"], OP_SPEED: ["속도 비율: 접촉 찾기", "%"],
+  CUT_OP_SPEED: ["속도 비율: 끌기", "%"], DOWN_VEL: ["패스 시작 깊이로 내려갈 때", "mm/s"], J6_LIMIT: ["6축 회전 한계", "°"],
+  ROT_TOL: ["회전 뒤 칼날 방향 허용 오차", "°"],
+};
+const RUN_STATES = { running: "실행 중", stopped: "비상정지로 끝냄", ended: "끝남", idle: "실행 없음" };
+let runTimer;
+
+async function loadCutConfig() {
+  try {
+    const config = await api("/api/cutting/config");
+    byId("cut-config-error").hidden = !config.error;
+    byId("cut-config-error").textContent = config.error || "";
+    if (config.error) return;
+    byId("cut-materials").replaceChildren(...Object.entries(config.materials).map(([name, m]) => {
+      const row = el("tr", name === config.current ? { class: "current" } : {});
+      row.append(el("td", {}, name + (name === config.current ? " (지금)" : "")), el("td", { class: "num" }, `${m.thick} mm`),
+        el("td", { class: "num" }, String(m.passes)), el("td", { class: "num" }, `${m.cut_vel} mm/s`),
+        el("td", { class: "num" }, `${m.mat_clear} mm`));
+      return row;
+    }));
+    const rows = config.params.map(([key, value]) => {
+      const [name, unit] = PARAM_NAMES[key] || [key, ""];
+      const row = el("div");
+      row.append(el("dt", { title: key }, name), el("dd", {}, `${value}${unit ? ` ${unit}` : ""}`));
+      return row;
+    });
+    const overrun = el("div");
+    overrun.append(el("dt", { title: "OVERRUN" }, "시작점 앞당김 · 끝점 연장"), el("dd", {}, `${config.overrun_mm} mm (최대 ${config.overrun_max_mm})`));
+    byId("cut-params").replaceChildren(...rows, overrun);
+    byId("cut-script").textContent = `실행 파일: ${config.script}${config.script_found ? "" : " (찾지 못함)"}`;
+  } catch (error) {
+    toast(error.status ? error.message : "재단 설정을 받지 못했어요.", true);
+  }
+}
+
+async function pollLastRun() {
+  clearTimeout(runTimer);
+  if (byId("view-cutting").hidden) return;
+  let running = false;
+  try {
+    const last = await api("/api/robot/last-run");
+    running = last.state === "running";
+    const state = byId("run-state");
+    state.className = `chip ${running ? "running" : last.state === "stopped" ? "aborted" : ""}`;
+    state.textContent = RUN_STATES[last.state] || last.state;
+    const s = last.summary || {};
+    byId("run-line").textContent = last.line_id ? `#${last.line_id}` : "—";
+    byId("run-stage-now").textContent = last.stage ? last.stage.text : "—";
+    const m = s.material;
+    byId("run-material").textContent = m ? `${m.name} · 두께 ${m.thick_mm} mm · ${m.passes}패스 · 끌기 ${m.cut_vel_mm_s} mm/s · 띄움 ${m.mat_clear_mm} mm` : "—";
+    byId("run-matz").textContent = s.mat_z === null || s.mat_z === undefined ? "—" : `${s.mat_z.toFixed(2)} mm${s.mat_z_reused ? " (앞 선 값 다시 씀)" : " (접촉으로 찾음)"}`;
+    byId("run-final").textContent = s.final || (running ? "실행 중" : "—");
+    byId("run-csv").textContent = s.csv || "—";
+    const passes = s.passes || [];
+    byId("run-passes").replaceChildren(...(passes.length ? passes.map((p) => {
+      const li = el("li", { class: p.result === "ok" ? "ok" : "bad" });
+      li.append(el("b", {}, `패스 ${p.pass_no}/${p.passes} · ${p.result === "ok" ? "정상" : p.result}`), el("span", {}, p.text.replace(/^STAGE 패스 \d+\/\d+: \S+?, /, "")));
+      return li;
+    }) : [el("li", { class: "none" }, "패스 기록 없음")]));
+    byId("run-log-path").textContent = last.log || "—";
+    const log = byId("run-log");
+    if (last.lines.length) {
+      log.replaceChildren(...last.lines.map((text) => el("span", text.startsWith("STAGE") ? { class: "stage" } : {}, text + "\n")));
+    } else log.textContent = "아직 실행 기록이 없어요.";
+  } catch (error) {
+    byId("run-state").textContent = "서버 연결 끊김";
+  }
+  runTimer = setTimeout(pollLastRun, running ? 1000 : 5000);   // 실행 중이면 1초, 아니면 5초마다
+}
+
+for (const button of document.querySelectorAll("[data-period]")) {
+  button.addEventListener("click", () => {
+    period = button.dataset.period;
+    for (const other of document.querySelectorAll("[data-period]")) other.setAttribute("aria-pressed", String(other === button));
+    void loadAnalysis();
+  });
+}
+byId("daily-table-toggle").addEventListener("click", (event) => {
+  const on = event.currentTarget.getAttribute("aria-pressed") !== "true";
+  event.currentTarget.setAttribute("aria-pressed", String(on));
+  byId("daily-table").hidden = !on;
+});
+new ResizeObserver(() => { if (!byId("view-analysis").hidden && lastDaily.length) drawDaily(lastDaily); }).observe(byId("daily-chart"));
+
+for (const button of document.querySelectorAll(".menu")) button.addEventListener("click", () => showView(button.dataset.view));
+for (const button of document.querySelectorAll("[data-reset]")) {
+  button.addEventListener("click", () => {
+    used[button.dataset.reset] = 0;
+    renderSupply(button.dataset.reset);
+    toast("교체 완료 — 0으로 바꿨어요.");
+  });
+}
+byId("estop").addEventListener("click", emergencyStop);
+
+showView("system");
+for (const name of Object.keys(SUPPLIES)) renderSupply(name);
+// 그리퍼 열기·닫기 (12-16): 서버가 출력을 1초 켰다 끈다.
+for (const button of document.querySelectorAll(".grip-btn")) {
+  button.addEventListener("click", async () => {
+    const buttons = document.querySelectorAll(".grip-btn");
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: button.dataset.grip }) });   // 성공 알림 없음(12-16), 실패만 알림
+    } catch (error) {
+      toast(error.status ? error.message : "서버에 연결하지 못했어요.", true);
+    } finally {
+      buttons.forEach((b) => { b.disabled = false; });
+    }
+  });
+}
+
+void pollSystem();
+void pollKickLock();

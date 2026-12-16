@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DB 표 목록 (재단셀 설계안 반영본)</title>
+<!-- 이 파일은 "DB 설계.md"에서 만든다. 내용은 .md를 고친 뒤 다시 만든다. -->
+<style>
+  :root { --text: #1d2329; --muted: #5d6874; --line: #d7dde3; --bg: #ffffff; --soft: #f4f6f8; --accent: #2563c9; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.6 system-ui, "Noto Sans KR", sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 24px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p { margin: 8px 0; }
+  .meta { color: var(--muted); }
+  code { font-family: ui-monospace, "DejaVu Sans Mono", monospace; font-size: 13px; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; font-size: 14px; }
+  th, td { border: 1px solid var(--line); padding: 7px 9px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); font-weight: 700; }
+  nav.toc { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 10px 18px; margin: 16px 0; }
+  nav.toc ul { margin: 4px 0; padding-left: 0; list-style: none; columns: 2; }
+  .nw { white-space: nowrap; }
+  a { color: var(--accent); }
+  li { margin: 3px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>DB 표 목록 (재단셀 설계안 반영본)</h1>
+<p class="meta">2026-12-16 · 웹·DB 담당 → 로봇팔 담당. 보내 준 「재단셀_DB_UI_반영.md」 설계안을 <b>실제 DB 구조로 적용했다</b>(<code>web/schema.sql</code>). 자세한 것: <code>docs/DB 설계.md</code>.</p>
+<nav class="toc"><b>목차</b><ul><li><a href="#s1">0. 설계안과 다른 점 (사용자 결정)</a></li><li><a href="#s2">1. 표</a></li><li><a href="#s3">2. 로봇팔 쪽에 부탁할 것</a></li></ul></nav>
+<h2 id="s1">0. 설계안과 다른 점 (사용자 결정)</h2>
+<ul>
+<li>소재는 <b>폼보드·데코타일 2종</b>만. <code>material_key</code>는 <code>materials.py</code> 이름 그대로(<code>폼보드</code>, <code>데코타일</code>) → <code>line_cut.py --material=</code>로 넘김.</li>
+<li>판은 항상 <b>150 × 150</b> → <code>order_items.w_mm</code>·<code>h_mm</code> 뺌.</li>
+<li>사람 결과(<code>parts</code>)는 <b>타일 1장마다 1줄</b>(part_id <code>T1</code>…).</li>
+<li>선마다 측정값(<code>cut_measurements</code>) 뺌.</li>
+<li><code>orders.order_id</code>는 숫자(HMI가 번호를 붙임).</li>
+<li>데이터는 지금 HMI가 돌리는 <b><code>line_cut.py</code> 출력 + 힘 CSV</b>로 채운다. path.json·summary.csv(경로 계획)는 아직 연결 안 함.</li>
+</ul>
+<h2 id="s2">1. 표</h2>
+<table><thead><tr><th class="nw">표</th><th class="nw">한 줄 =</th><th>지금 채워지는 것</th></tr></thead><tbody>
+<tr><td><code>materials</code></td><td class="nw">소재</td><td>이름, 두께·끌기 속도(materials.py), 끌기 속도 비율(params.py). 나머지 예정</td></tr>
+<tr><td><code>orders</code></td><td class="nw">주문 1건</td><td>소재, 상태, 시각, 판 수</td></tr>
+<tr><td><code>order_items</code></td><td>모양 A~G 한 줄</td><td>모양, 장수, 주문 당시 선</td></tr>
+<tr><td><code>sheets</code></td><td class="nw">타일 1장</td><td>예상 시간(추정), 실제 시간(실측). 사용률·경로 비교는 예정</td></tr>
+<tr><td><code>parts</code></td><td>타일 1장의 사람 결과</td><td>관통·품질 1~5·밀림·확인자·메모</td></tr>
+<tr><td><code>cut_batches</code> (웹)</td><td>작업 시작 한 번</td><td>다시 시도하면 새 줄 → <code>--batch=</code></td></tr>
+<tr><td><code>strokes</code></td><td>절단선 1개</td><td>계획(좌표·길이·패스·속도·예상 시간) + 실제(시각·결과·종료 코드·패스 수·실제 시간·도착 오차·매트 높이)</td></tr>
+<tr><td><code>stroke_passes</code></td><td class="nw">패스 1번</td><td>목표 깊이, 최저 z, 끄는 힘·옆 힘 평균·최대, \</td><td class="nw">fz\</td><td>평균, 시간, 결과</td></tr>
+<tr><td><code>force_samples</code></td><td>CSV 한 줄</td><td>CSV 그대로 + 패스 시작점에서 거리</td></tr>
+<tr><td><code>anomalies</code></td><td class="nw">멈춤 1건</td><td>재단 중 멈춤(종료 코드 2)의 이유·그때 위치·힘, source live</td></tr>
+<tr><td><code>tuning_trials</code>, <code>rls_estimates</code></td><td class="nw">7번</td><td class="nw">비어 있음</td></tr>
+<tr><td><code>calibrations</code>, <code>transfers</code>, <code>events</code> (웹)</td><td class="nw">—</td><td>화면 비상정지 등</td></tr>
+</tbody></table>
+<h2 id="s3">2. 로봇팔 쪽에 부탁할 것</h2>
+<ol>
+<li>데코타일 값을 <code>materials.py</code>에 넣어 주면 DB·화면에 자동으로 들어간다(서버 재시작 때).</li>
+<li><code>result</code> 값: 지금 <code>line_cut.py</code>의 이유 문자열(<code>side_force_limit</code>, <code>z_force_limit</code>, <code>no_contact</code>, <code>unexpected_contact</code>, <code>passK_move_N</code>…)을 그대로 저장한다. 설계안의 <code>undercut</code>·<code>jam</code>으로 바꿔 부를지 알려 줘.</li>
+<li>패스 줄의 "연장 끝점과 차이 X mm"를 <b>도착 오차(<code>arrive_err_mm</code>)</b>로 쓰고 있다. 맞는지 확인 부탁.</li>
+<li>로봇 관통 판정·방향 오차를 <code>line_cut.py</code> 출력에 넣어 주면 <code>through_auto</code>·<code>dir_err_deg</code>를 채운다.</li>
+</ol>
+</main>
+</body>
+</html>
