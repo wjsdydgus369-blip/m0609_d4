@@ -62,7 +62,7 @@ HOLD_TIME = 3.0        # --dx 0 --dy 0일 때 끌지 않고 힘 제어만 유지
 LIFT = 20.0            # 끝나고 들어 올리는 높이 mm
 MOVE_VEL, MOVE_ACC = 30, 60   # 시작점 이동·들어 올리기 속도 mm/s, mm/s2 (속도 비율이 곱해짐)
 TOOL_NAME = "Tool Weight"
-TCP_NAME = "knife_tmp"   # 2026-12-13 사용자 지시로 변경(이전 "GripperDA_v2"). 칼끝 대략 TCP(TP 등록값, 축 미확정). FRAME_X1~3은 베이스 위치라 그대로 유효
+TCP_NAME = "knife_tmp_legacy"   # 2026-12-16 새 TCP. 이전: 2026-12-13 사용자 지시로 변경(이전 "GripperDA_v2"). 칼끝 대략 TCP(TP 등록값, 축 미확정). FRAME_X1~3은 베이스 위치라 그대로 유효
 DR_QSTOP = 1           # MoveStop.srv stop_mode: Quick stop (Stop Category 2)
 # 판 기준 사용자 좌표계 (--frame). 베이스 기준 posx를 --here로 읽어 넣는다. 세 점 모두 같은 자세(rx,ry,rz)로 잰다.
 #   X1 = 원점 꼭짓점, X2 = 원점에서 판 모서리를 따라 베이스 +X 쪽 점, X3 = 원점에서 판 모서리를 따라 베이스 +Y 쪽 점

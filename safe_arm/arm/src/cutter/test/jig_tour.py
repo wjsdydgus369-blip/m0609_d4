@@ -29,7 +29,7 @@ for cli in (dr._ros2_get_current_tool, dr._ros2_get_current_tcp, dr._ros2_get_cu
     while not cli.wait_for_service(timeout_sec=2.0):
         print("waiting for", cli.srv_name)
 print("로봇 서비스 연결 완료, tool/tcp:", get_tool(), get_tcp())
-if get_tcp() != "knife_tmp" or CHECK_Z < 0.0:
+if get_tcp() != "knife_tmp_legacy" or CHECK_Z < 0.0:
     print("중단: TCP가 knife_tmp가 아니거나 확인 높이가 0 미만(지그 아래)"); rclpy.shutdown(); sys.exit(1)
 jig = set_user_cart_coord(x1=posx(FRAME_X1), x2=posx(FRAME_X2), x3=posx(FRAME_X3), pos=posx(ORIGIN))
 o = coord_transform(posx([0, 0, 0, 0, 0, 0]), jig, DR_BASE)

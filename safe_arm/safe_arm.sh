@@ -7,6 +7,9 @@
 #   force [옵션]        힘 측정 시험 (test/cut_force_dsr.py, 옛 좌표 주의)
 #   pad  [옵션]         흡착판 집기·옮기기 시험 (test/place_pad.py)
 #   tour [지그 1|2] [높이]  지그 좌표계 등록 + 자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5)
+#   follow x1 y1 x2 y2 [높이] [연장]  HMI 화면 좌표(y 아래 +)로 공중 따라가기 (test/line_follow.py, y는 자재 좌표로 바꿔 넘김, 예: follow 50 0 0 100)
+#   test <이름> [인자]  test 폴더의 시험 스크립트를 같은 ROS 설정(디스커버리 서버)으로 실행 (예: test rz_turn_test -30 30). 이름 없으면 목록
+#   order 파일|check [--hmi] [--start=x,y,각] [--json]  여러 선의 재단 순서·방향 계산 (cutter/logic/order.py, GTSP·OR-Tools, 로봇은 안 움직임. check = 계산 확인)
 #   stop                로봇 정지 (move_stop만 보냄)
 #   web [웹 폴더] [포트] 팀 웹 서버(HMI)를 이 PC의 ROS 설정으로 실행하고 태블릿 주소를 알려 줌
 # PC가 바뀌어도 바로 실행되게: ROS·드라이버·웹 폴더 경로가 이 PC에 없으면 자동으로 찾아 config.env에 넣는다.
@@ -45,7 +48,7 @@ else
   unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 fi
 export ROS_DOMAIN_ID RMW_IMPLEMENTATION
-NEED_ROS=1; case "$CMD" in setup|help|-h) NEED_ROS=0;; esac
+NEED_ROS=1; case "$CMD" in setup|help|-h|order) NEED_ROS=0;; esac
 if [ "$NEED_ROS" = 1 ]; then
   if [ ! -f "$ROS_SETUP" ] || [ ! -f "$WS_DSR/install/setup.bash" ]; then
     echo "이 PC에서 ROS2($ROS_SETUP) 또는 두산 드라이버 빌드($WS_DSR/install)를 찾지 못함"
@@ -112,6 +115,19 @@ PY
   force) cd "$LOGS"; exec python3 -u "$TESTS/cut_force_dsr.py" "$@" ;;
   pad)  cd "$LOGS"; exec python3 -u "$TESTS/place_pad.py" "$@" ;;
   tour) cd "$LOGS"; exec python3 -u "$TESTS/jig_tour.py" "$@" ;;
+  follow)
+    [ $# -ge 4 ] || { echo "사용: ./safe_arm.sh follow x1 y1 x2 y2 [높이] [연장] [--material=이름]  (HMI 화면 좌표, mm)"; exit 1; }
+    Y1=$(awk -v v="$2" 'BEGIN{print -v}'); Y2=$(awk -v v="$4" 'BEGIN{print -v}')
+    echo "HMI ($1,$2)→($3,$4) = 자재 ($1,$Y1)→($3,$Y2)"
+    cd "$LOGS"; exec python3 -u "$TESTS/line_follow.py" "$1" "$Y1" "$3" "$Y2" "${@:5}" ;;
+  test)
+    N="${1:-}"; N="${N%.py}"
+    if [ -z "$N" ] || [ ! -f "$TESTS/$N.py" ]; then echo "test 폴더 시험 스크립트:"; ls "$TESTS" | sed -n 's/\.py$//p' | grep -v "^test_" | sed 's/^/  /'; exit 1; fi
+    shift; cd "$LOGS"; exec python3 -u "$TESTS/$N.py" "$@" ;;
+  order)
+    PY="$HERE/.venv_order/bin/python"; [ -x "$PY" ] || PY=python3   # OR-Tools는 가상환경에만 있음(시스템 numpy를 안 건드리려고). 없으면 최근접 이웃+2-opt만 씀
+    if [ "${1:-}" = "check" ]; then exec env -u PYTHONPATH "$PY" -u "$TESTS/order_check.py"; fi
+    exec env -u PYTHONPATH "$PY" -u "$LOGIC/order.py" "$@" ;;
   stop)
     timeout 10 python3 - <<'PY'
 import rclpy
@@ -135,5 +151,5 @@ PY
     echo "태블릿 주소 (이 PC의 지금 IP):"; for IP in $(hostname -I); do case "$IP" in 172.17.*|*:*) ;; *) echo "  http://$IP:$PORT/hmi";; esac; done
     export SAFE_ARM_DIR="$HERE"
     cd "$WD"; exec python3 -m flask --app app run --host 0.0.0.0 --port "$PORT" ;;
-  *) sed -n '2,12p' "$0" ;;
+  *) sed -n '2,15p' "$0" ;;
 esac

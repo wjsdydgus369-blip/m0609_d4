@@ -5,7 +5,7 @@ import time
 from DSR_ROBOT2 import (get_current_posx, get_tool_force, change_operation_speed, movel, amovel, check_motion,
                         check_force_condition, wait, DR_BASE, DR_AXIS_Z)
 from DR_common2 import posx
-from params import LIFT, SIDE_LIMIT, Z_LIMIT, MOVE_SPEED, CUT_OP_SPEED, MOVE_VEL, MOVE_ACC, DOWN_VEL, DOWN_ACC
+from params import LIFT, SIDE_LIMIT, Z_LIMIT, MOVE_SPEED, CUT_OP_SPEED, MOVE_VEL, MOVE_ACC, DOWN_VEL, DOWN_ACC, END_TOL
 import frame
 import record
 import safety
@@ -53,13 +53,16 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
         elif check_force_condition(DR_AXIS_Z, min=Z_LIMIT, ref=DR_BASE) == 0:
             result = "z_force_limit"
         if result != "ok":
-            safety.quick_stop()
+            if not safety.quick_stop():
+                return "stop_failed"   # 정지 실패: 기다리지 않고 바로 끝낸다
             break
     while check_motion() != 0:
         wait(0.01)
     p, _ = get_current_posx(DR_BASE)
-    record.row(w, "cut", t0, p, get_tool_force(DR_BASE), event="cut_end" if result == "ok" else result, k=k)
     q = frame.base_to_mat(jig, p)
+    if result == "ok" and math.hypot(q[0] - xe, q[1] - ye) > END_TOL:   # 연장 끝점 전에 멈춤 = 밖에서 멈춤(웹 비상정지 등)
+        result = "stopped_early"
+    record.row(w, "cut", t0, p, get_tool_force(DR_BASE), event="cut_end" if result == "ok" else result, k=k)
     print(f"STAGE 패스 {k}/{passes}: {result}, 지그 z {zk:.2f} (윗면에서 {zt - zk:.2f}mm), 끈 거리 {math.dist(pc0[:3], p[:3]):.2f}mm (목표 {target_len:.2f}), 도착 자재 {[round(v, 2) for v in q]}, 연장 끝점과 차이 {math.hypot(q[0] - xe, q[1] - ye):.2f}mm, 진행 방향 힘 평균 {(sum(fal) / len(fal) if fal else 0):.1f} 최대 |{fmax[0]:.1f}|, 옆 최대 |{fmax[1]:.1f}|, |fz| 최대 {fmax[2]:.1f} N, {time.monotonic() - tk:.1f}초")
     if result == "ok" and k < passes:   # 끝점에서 바로 위로
         change_operation_speed(MOVE_SPEED)

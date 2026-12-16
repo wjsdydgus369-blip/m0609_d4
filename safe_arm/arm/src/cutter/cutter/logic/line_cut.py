@@ -2,12 +2,17 @@
 """UI 두 점 실제 재단 (실행부). 로봇 동작은 모듈 안에서 DSR_ROBOT2 함수로만 한다. raw 서비스는 승인된 move_stop만(safety.py).
 
 사용: python3 cutter/logic/line_cut.py x1 y1 x2 y2 [패스 수] [앞당김·연장 mm=positions.OVERRUN] [--선택 인자]
-  x, y: 자재 좌표 mm (원점 = 자재 왼쪽 위, x 0~150, y -150~0). --hmi면 HMI 화면 좌표(y 0~150, 아래 +)
+  x, y: 자재 좌표 mm (원점 = 자재 왼쪽 위, x 0~w, y -h~0, 크기는 materials.py). --hmi면 HMI 화면 좌표(y 0~150, 아래 +)
   --material=이름 : materials.py의 소재(없으면 CURRENT). 두께·패스 수·끌기 속도·띄움 높이를 여기서 읽는다
   --thick=mm      : 소재 표의 두께 대신 이 값
   --batch=번호    : 같은 묶음 번호면 앞 선의 매트 높이를 다시 쓴다(앞 선이 정상 종료일 때만)
   --mat-z=높이    : 매트 접촉 높이(지그 z)를 직접 준다. 접촉 찾기를 건너뛴다
   --hmi           : 웹 HMI가 부를 때. y 부호를 바꾼다
+  --top-contact=높이 : 시작점(앞당긴 점)이 자재 위일 때. 닿은 높이 = 자재 윗면으로 쓴다(매트 높이 = 닿은 높이 - 두께).
+                    닿은 높이가 이 예상 높이(지그 z)와 TOP_TOL 넘게 다르면 중단. --mat-z, --batch 높이 다시 쓰기와 같이 못 씀
+  --mat-clear=mm  : 소재 표의 띄움 대신 이 값 (1패스면 깊이 = 두께 - 띄움, 단계별 재단용)
+  --force=N       : 끌기 중 수평 힘(끌며 자르는 힘) 한계를 이 값으로 낮춘다(Z 한계는 그대로, params 값보다 크게는 못 함)
+  --speed=%       : 공중 이동·끌기 속도 비율을 이 값 이하로 낮춘다(10~100)
 
 순서
   1. 준비·회전: 시작점 LEAD_IN 앞(자재 밖 매트) 위로 공중 이동, 칼날을 선 방향으로 돌림(J6 한계 안에서 가장 적게)
@@ -16,9 +21,10 @@
   3. 재단: 같은 방향으로 PASSES번 끈다. 깊이 = zc + MAT_CLEAR + (두께 - MAT_CLEAR) x (PASSES - k) / PASSES.
      패스 사이에는 자재 윗면 + LIFT로 올려 공중으로 시작 위치에 돌아온다(칼날 회전 없음)
   4. 상승: 결과와 상관없이 AIR_Z까지 올린다
-모듈 (cutter/logic): params(공통 값) materials(소재 값) positions(위치) mat_state(매트 높이 다시 쓰기) record(CSV)
+모듈 (cutter/logic): params(공통 값) materials(소재 값) positions(위치) mat_state(매트 높이 다시 쓰기) record(CSV) db_log(DB, logs/cut_log.db)
   safety(연결·정지·상승) frame(지그 좌표계·변환) blade(칼날 방향·회전) contact(접촉 찾기) cut_pass(패스 하나)
-종료 코드: 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후)
+종료 코드: 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후),
+  3 = 밖에서 멈춤(목표 1mm 전에 동작이 끝남, 움직이지 않고 끝냄), 4 = move_stop 실패(STOP_FAILED 출력, 움직이지 않음 → 물리 비상정지)
 안전: 끌기 중 수평 힘 >= SIDE_LIMIT 또는 |Fz| >= Z_LIMIT이면 move_stop 후 상승. 접촉이 MAX_DESCENT 안에 없으면 중단.
   높이 판정은 없다: 매트보다 높은 물체에 먼저 닿으면 그 높이를 매트로 안다(시작점 앞은 빈 매트여야 함)
 기록: logs/linecut_*.csv (phase, t, 위치, 힘, 진행·옆 성분, event, pass)
@@ -29,8 +35,9 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
 from positions import MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0
 from materials import CURRENT, MATERIALS
-from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC
+from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOP_TOL
 import mat_state
+import db_log
 
 # 1) 인자 읽기·검사 (로봇 연결 전)
 OPT = {a[2:].split("=", 1)[0]: (a.split("=", 1)[1] if "=" in a else "") for a in sys.argv[1:] if a.startswith("--")}   # 선택 인자 --이름=값
@@ -46,19 +53,37 @@ PASSES = int(ARGS[4]) if len(ARGS) > 4 else MAT["passes"]   # 패스 수 (자리
 OV = float(ARGS[5]) if len(ARGS) > 5 else OVERRUN   # 끝점 연장 = 시작점 앞당김 mm (positions: LEAD_IN = OVERRUN)
 LEAD_IN = OV
 THICK = float(OPT.get("thick", MAT["thick"]))   # 소재 두께 mm (--thick > 소재 표)
-MAT_CLEAR = float(MAT["mat_clear"])    # 마지막 패스를 매트 접촉 높이보다 이만큼 위에서 끈다 mm (매트 긁힘 방지)
+MAT_CLEAR = float(OPT.get("mat-clear", MAT["mat_clear"]))    # 마지막 패스를 매트 접촉 높이보다 이만큼 위에서 끈다 mm (매트 긁힘 방지)
 CUT_VEL = float(MAT["cut_vel"])        # 끌기 속도 mm/s (params.CUT_OP_SPEED가 곱해짐)
 MAT_HINT = float(OPT["mat-z"]) if "mat-z" in OPT else None   # 매트 접촉 높이(지그 z)를 직접 줄 때
+TOP_Z = float(OPT["top-contact"]) if OPT.get("top-contact") else None   # 시작점이 자재 위: 닿은 높이를 자재 윗면으로 쓴다(예상 높이, 지그 z)
+if "top-contact" in OPT and (TOP_Z is None or MAT_HINT is not None):
+    print("중단: --top-contact=예상 높이 로 주고, --mat-z와 같이 쓰지 않는다"); sys.exit(1)
 BATCH = OPT.get("batch")
-if not (all(0 <= v <= MATERIAL for v in (X1, X2)) and all(-MATERIAL <= v <= 0 for v in (Y1, Y2))) or (X1, Y1) == (X2, Y2):
-    print("중단: 점이 자재 밖이거나 두 점이 같음"); sys.exit(1)
+MAT_W, MAT_H = MAT.get("w", MATERIAL), MAT.get("h", MATERIAL)   # 소재 크기 (materials.py, 없으면 positions.MATERIAL)
+if not (all(0 <= v <= MAT_W for v in (X1, X2)) and all(-MAT_H <= v <= 0 for v in (Y1, Y2))) or (X1, Y1) == (X2, Y2):
+    print(f"중단: 점이 자재({MAT_W:g}x{MAT_H:g}) 밖이거나 두 점이 같음"); sys.exit(1)
 if MAT_HINT is not None and not -8.0 <= MAT_HINT <= 10.0:
     print(f"매트 높이 {MAT_HINT:g}가 -8~10 밖 → 무시하고 접촉을 찾는다"); MAT_HINT = None
 if not 0.5 <= THICK <= 20.0:
     print(f"중단: 두께 {THICK:g}mm가 0.5~20 밖"); sys.exit(1)
+if not 0.0 <= MAT_CLEAR < THICK:
+    print(f"중단: 띄움 {MAT_CLEAR:g}mm가 0~두께 {THICK:g} 밖"); sys.exit(1)
+import params                          # --force, --speed: 아래 모듈(safety, contact, cut_pass)을 읽기 전에 값만 낮춘다
+if "force" in OPT:                      # 수평(끌며 자르는) 힘 한계만 낮춘다. 수직 Z_LIMIT은 그대로 (사용자 12-16)
+    params.SIDE_LIMIT = min(float(OPT["force"]), params.SIDE_LIMIT)
+    if params.SIDE_LIMIT < 1.0:
+        print(f"중단: 수평 힘 한계 {params.SIDE_LIMIT:g}N이 1N보다 작음"); sys.exit(1)
+if "speed" in OPT:
+    sp = int(float(OPT["speed"]))      # change_operation_speed는 정수만 받음
+    if not 10 <= sp <= 100:
+        print(f"중단: 속도 {sp:g}%가 10~100 밖"); sys.exit(1)
+    params.MOVE_SPEED, params.CUT_OP_SPEED = min(params.MOVE_SPEED, sp), min(params.CUT_OP_SPEED, sp)
+if "force" in OPT or "speed" in OPT:
+    print(f"바꾼 값: 힘 한계 수평·Z {params.SIDE_LIMIT:g}/{params.Z_LIMIT:g}N, 속도 이동 {params.MOVE_SPEED:g}% 끌기 {params.CUT_OP_SPEED:g}% (끌기 실제 {float(MAT['cut_vel']) * params.CUT_OP_SPEED / 100:g}mm/s)")
 if not 1 <= PASSES <= 5:
     print(f"중단: 패스 수 {PASSES}가 1~5 밖"); sys.exit(1)
-if MAT_HINT is None:
+if MAT_HINT is None and TOP_Z is None:
     MAT_HINT = mat_state.load_hint(BATCH, MAT_NAME)
 mat_state.save(BATCH, MAT_NAME, "running")
 print(f"소재 {MAT_NAME}: 두께 {THICK:g}mm, {PASSES}패스, 끌기 {CUT_VEL:g}mm/s, 띄움 {MAT_CLEAR:g}mm" + (f", 묶음 {BATCH}" if BATCH else "") + (f", 매트 높이 다시 씀 {MAT_HINT:.2f}" if MAT_HINT is not None else ""))
@@ -77,7 +102,7 @@ from DR_common2 import posx
 import safety, frame, blade, contact, cut_pass, record
 safety.connect(node)
 if not safety.tcp_ok():
-    print("중단: TCP가 knife_tmp가 아님"); rclpy.shutdown(); sys.exit(1)
+    print(f"중단: TCP가 {TCP_NAME}가 아님"); rclpy.shutdown(); sys.exit(1)
 jig = frame.register_jig()   # 이상이면 이유를 출력하고 None
 if jig is None:
     rclpy.shutdown(); sys.exit(1)
@@ -107,6 +132,12 @@ print(f"  준비·이동·회전 {time.monotonic() - T0:.1f}초")
 f, w, out = record.open_log()
 if MAT_HINT is None:
     result, zc = contact.find_mat(jig, XS, YS, ori, w, T0)
+    if result == "ok" and TOP_Z is not None:   # 닿은 곳이 자재 윗면 → 매트 높이로 바꿔 아래 계산을 그대로 쓴다
+        if abs(zc - TOP_Z) > TOP_TOL:
+            print(f"중단: 닿은 높이 {zc:.2f}가 예상 윗면 {TOP_Z:.2f}와 {TOP_TOL:g}mm 넘게 다름"); result = "top_mismatch"
+        else:
+            print(f"  윗면 접촉: 닿은 높이 {zc:.2f} = 자재 윗면 → 매트 높이 {zc - THICK:.2f}, 이번 깊이 윗면에서 {THICK - MAT_CLEAR:g}mm까지")
+            zc -= THICK
 else:
     zc = MAT_HINT
     result = contact.reuse_mat(jig, XS, YS, ori, zc, cut_pass.depth(zc, 1, PASSES, THICK, MAT_CLEAR), w, T0)
@@ -123,10 +154,17 @@ if zt:
     print(f"  재단 전체 {time.monotonic() - t2:.1f}초 ({PASSES}패스)")
 f.close()
 
-# 6) 상승 (중단이어도 항상)
-r2 = safety.lift_to_air()
+# 6) 상승 (중단이어도 올린다. 밖에서 멈췄거나 정지가 실패했으면 움직이지 않는다)
+r2 = None if result in ("stopped_early", "stop_failed") else safety.lift_to_air()
 print(f"기록 {os.path.normpath(out)}")
 mat_state.save(BATCH, MAT_NAME, "ok" if result == "ok" and r2 == 0 else "failed", zc if result == "ok" else None)
+CODE = 0 if result == "ok" and r2 == 0 else 3 if result == "stopped_early" else 4 if result == "stop_failed" else 2   # 위 종료 코드
+db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
+                 "cut_vel": CUT_VEL, "mat_clear": MAT_CLEAR, "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
+                 "tcp_name": TCP_NAME, "mat_z": zc, "mat_z_reused": MAT_HINT is not None, "rot_target": target,
+                 "rot_err": blade.wrap180(target - blade.blade_angle([0, 0, 0] + ori, h_yaw)),
+                 "depths": [cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR) for k in range(1, PASSES + 1)] if zc is not None else [],
+                 "start": (XS, YS), "end": (XE, YE), "result": result, "lift": r2, "exit_code": CODE, "total_s": time.monotonic() - T0}, out)
 print(f"전체 {time.monotonic() - T0:.1f}초, " + ("끝" if result == "ok" and r2 == 0 else f"중단 ({result}, 상승 {r2})"))
 rclpy.shutdown()
-sys.exit(0 if result == "ok" and r2 == 0 else 2)   # 0 = 끝, 2 = 재단 중단(웹이 failed로 기록), 1 = 시작 전 중단
+sys.exit(CODE)

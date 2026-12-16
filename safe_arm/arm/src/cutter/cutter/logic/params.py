@@ -1,5 +1,5 @@
 """line_cut 공통 값 (값만, def/class 없음). 소재마다 바뀌는 값은 materials.py, 위치·좌표계 값은 positions.py."""
-TCP_NAME = "knife_tmp"                 # TP에서 선택돼 있어야 하는 TCP
+TCP_NAME = "knife_tmp_legacy"          # TP에서 선택돼 있어야 하는 TCP (2026-12-16 케이블 타이로 묶은 커터 날 기준 새 TCP, 이전 "knife_tmp")
 LIFT = 5.0                             # 패스 사이 자재 윗면 위로 올리는 높이 mm
 H = 0.0                                # 지그 좌표 z 0 = 지그 윗면(JIG_Z) = 자재 윗면(가정). 하강 전 계산용
 APPROACH_H = 12.0                      # 이 높이(지그 z)까지는 빠르게, 그 아래는 접촉을 찾으며 천천히
@@ -19,3 +19,6 @@ J6_LIMIT = 350.0                       # M0609 6축 ±360 (미확인) 보다 10�
 HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]   # 칼날 방향 0도 기준 관절 (팀원 blade_direction.py HOME_DEG와 같음)
 MIN_DOWN = 0.7                         # 공구 z축 아래 성분 −cos(b) 최소 (팀원 MIN_DOWNWARD와 같음)
 ROT_TOL = 1.0                          # 회전 뒤 칼날 방향 허용 오차 도
+TOP_TOL = 1.2                          # --top-contact: 닿은 높이와 예상 윗면 높이의 허용 차이 mm (12-16 실측: 매트는 판 윗면보다 약 2mm 낮게 잡힘 → 매트에 닿으면 걸러짐)
+END_TOL = 1.0                          # 목표 도착 허용 오차 mm. 넘으면 밖에서 멈춘 것으로 본다(정상 패스 끝점 차이 0.03~0.11, 12-15 기록)
+STOP_TRIES, STOP_WAIT = 3, 1.0         # move_stop 시도 횟수, 한 번 응답 기다리는 초

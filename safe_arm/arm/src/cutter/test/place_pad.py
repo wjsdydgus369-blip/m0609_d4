@@ -10,7 +10,7 @@
  6) 순응 유지한 채 WAIT_S초 대기 (사람이 손으로 자재를 떼어냄, 순응이라 당겨도 로봇이 버티지 않고 따라옴)
  7) 순응 해제 → z +50 들어 올리고 끝
 2026-12-13 1차: 순응 켠 채 amovel → 0mm(no_contact). 그래서 순응은 접촉·정지 후에 켠다.
-사용: python3 place_pad.py [--tcp knife_tmp] [--force 10] [--wait 15]
+사용: python3 place_pad.py [--tcp knife_tmp_legacy] [--force 10] [--wait 15]
 """
 import argparse
 import time
@@ -33,7 +33,7 @@ MOVE_VEL, MOVE_ACC = 30, 60
 STX = [3000, 3000, 500, 200, 200, 200]   # 순응 강성: X·Y 단단하게, Z만 부드럽게 (N/m, Nm/rad)
 
 ap = argparse.ArgumentParser()
-ap.add_argument("--tcp", default="knife_tmp", help="사진을 찍을 때 TP에서 선택돼 있던 TCP 이름")
+ap.add_argument("--tcp", default="knife_tmp_legacy", help="사진을 찍을 때 TP에서 선택돼 있던 TCP 이름")
 ap.add_argument("--force", type=float, default=10.0, help="접촉으로 볼 |Fz| N")
 ap.add_argument("--wait", type=float, default=15.0, help="놓기 위치에서 기다리는 시간 s")
 ap.add_argument("--op-speed", type=int, default=35, help="하강(작업) 속도 비율 %%")

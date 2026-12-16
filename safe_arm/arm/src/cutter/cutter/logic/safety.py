@@ -5,7 +5,7 @@ from dsr_msgs2.srv import MoveStop
 import DSR_ROBOT2 as dr
 from DSR_ROBOT2 import get_tcp, get_current_posx, change_operation_speed, movel, DR_BASE, DR_MV_MOD_REL
 from DR_common2 import posx
-from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC
+from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, STOP_TRIES, STOP_WAIT
 
 _node = None
 _stop_cli = None
@@ -29,9 +29,14 @@ def tcp_ok():
 
 
 def quick_stop():
-    """진행 중인 amovel을 Quick stop으로 멈춘다"""
-    fut = _stop_cli.call_async(MoveStop.Request(stop_mode=DR_QSTOP))
-    rclpy.spin_until_future_complete(_node, fut)
+    """진행 중인 amovel을 Quick stop으로 멈춘다 → 성공 True. STOP_WAIT초 안에 성공 응답이 없으면 STOP_TRIES번까지 다시 보내고, 끝내 실패면 False"""
+    for _ in range(STOP_TRIES):
+        fut = _stop_cli.call_async(MoveStop.Request(stop_mode=DR_QSTOP))
+        rclpy.spin_until_future_complete(_node, fut, timeout_sec=STOP_WAIT)
+        if fut.done() and fut.result() is not None and fut.result().success:
+            return True
+    print("STOP_FAILED: move_stop 응답 없음 또는 실패 → 물리 비상정지를 누르세요")
+    return False
 
 
 def lift_to_air():
