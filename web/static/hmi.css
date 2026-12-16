@@ -334,6 +334,10 @@ button:disabled { cursor: not-allowed; }
 .view-legend i { display: inline-block; width: 14px; height: 6px; border-radius: 3px; margin-left: 8px; }
 .view-legend .lg-knife { background: #f2a93b; margin-left: 0; }
 .view-legend .lg-tile { background: #d8c7a0; }
+.view-legend .lg-x { background: #ff5a5f; }
+.view-legend .lg-y { background: #3ddc84; }
+.view-legend .lg-z { background: #4d9bff; }
+.view-buttons button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); }
 .view-error { position: absolute; inset: auto 12px 36px; margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a1416; color: #ffb4b6; font-weight: 700; }
 .robot-3d.stale canvas { filter: grayscale(1) brightness(.7); }
 @media (max-width: 900px) { .robot-cards { grid-template-columns: 1fr; grid-auto-rows: minmax(320px, auto); } }
@@ -388,7 +392,8 @@ button:disabled { cursor: not-allowed; }
 .order-tile .board { fill: var(--board); stroke: var(--board-edge); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .order-tile .cut { stroke: var(--red); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .order-card .order-tile { grid-column: 1; }
-.order-side { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.order-side { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+.material-box { display: grid; gap: 6px; }
 .order-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
 .order-list li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--bg); }
 .order-list li .order-tile { width: 34px; height: 34px; }
@@ -432,6 +437,11 @@ button:disabled { cursor: not-allowed; }
 .run-main { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .run-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .run-steps span { padding: 9px; border-radius: 10px; background: var(--bg); text-align: center; font-weight: 800; color: var(--muted); }
+.run-steps span.on { background: var(--blue); color: #fff; }
+.run-info p.warn { color: var(--amber); }
+.run-mid { display: grid; gap: 12px; align-content: center; min-width: 0; }
+.run-stage { margin: 0; padding: 8px 12px; border-radius: 9px; background: #1d3550; color: var(--text); font-weight: 800; font-size: 17px; }
+.run-start:disabled { opacity: .45; box-shadow: none; }
 .run-now { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 132px; gap: 16px; align-items: center; min-height: 0; }
 .run-now .order-tile { height: 100%; max-height: 260px; }
 .run-info b { font-size: 26px; }
@@ -444,8 +454,39 @@ button:disabled { cursor: not-allowed; }
 .run-bar { height: 12px; border-radius: 99px; background: var(--bg); overflow: hidden; }
 .run-bar i { display: block; height: 100%; width: 0; background: var(--green); }
 .run-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
-.run-list li { display: grid; grid-template-columns: 26px 32px 1fr auto; gap: 10px; align-items: center; padding: 5px 10px; border-radius: 10px; background: var(--bg); font-size: 15px; }
+.run-list li { display: grid; grid-template-columns: 26px 32px 1fr auto auto; gap: 10px; align-items: center; padding: 5px 10px; border-radius: 10px; background: var(--bg); font-size: 15px; }
+.run-list li > span:nth-child(3) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-list li.now { box-shadow: inset 0 0 0 2px var(--blue); }
 .run-list li .order-tile { width: 32px; height: 32px; }
 .run-list .no { color: var(--muted); font-variant-numeric: tabular-nums; }
 .badge { padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 800; color: var(--muted); border: 1px solid var(--line); }
+
+/* 주문서: 소재 고르기 (12-16, 폼보드·데코타일) */
+.material-pick { display: flex; align-items: center; gap: 10px; }
+.material-label { color: var(--muted); font-size: 14px; font-weight: 800; }
+.material-buttons { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; flex: 1; }
+.material-buttons button { height: 44px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 16px; font-weight: 800; }
+.material-buttons button[aria-checked="true"] { background: #13304f; border-color: var(--blue); color: #fff; box-shadow: inset 0 0 0 1px var(--blue); }
+.material-warn { margin: 0; padding: 6px 10px; border-radius: 8px; background: #4a3410; color: #f7c06b; font-size: 13px; }
+
+/* 주문서 ③: 타일 결과 버튼과 입력 창 */
+.run-list li .result-btn { border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); color: var(--text); font-size: 13px; font-weight: 800; padding: 4px 10px; white-space: nowrap; }
+.run-list li .result-btn.todo { border-color: var(--amber); color: #f7c06b; }
+.result-dialog { width: min(560px, 92vw); max-height: 92vh; overflow: auto; padding: 0; border: 1px solid var(--line); border-radius: 16px; background: var(--panel); color: var(--text); }
+.result-dialog::backdrop { background: rgb(0 0 0 / .6); }
+.result-dialog form { display: grid; gap: 12px; padding: 18px 20px; }
+.result-dialog h2 { margin: 0; font-size: 20px; }
+.result-auto { margin: 0; color: var(--muted); font-size: 13px; }
+.result-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.result-row legend { width: 100%; margin-bottom: 6px; font-size: 14px; font-weight: 800; color: var(--muted); }
+.result-row label { flex: 1 1 0; min-width: 0; }
+.result-row input { position: absolute; opacity: 0; pointer-events: none; }
+.result-row span { display: grid; place-items: center; height: 48px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); font-size: 18px; font-weight: 800; }
+.result-row input:checked + span { background: #13304f; border-color: var(--blue); color: #fff; }
+.result-row input:focus-visible + span { outline: 3px solid var(--blue); outline-offset: 2px; }
+.result-texts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 8px; }
+.result-texts input { width: 100%; }
+.result-texts label { display: grid; gap: 4px; color: var(--muted); font-size: 13px; font-weight: 800; }
+.result-texts input { height: 44px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 16px; }
+.result-error { margin: 0; color: #ff8a8d; font-size: 14px; }
+.result-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

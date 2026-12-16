@@ -7,6 +7,7 @@
   <title>개발자 페이지 · m0609_d4</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dev.css') }}">
   <script src="{{ url_for('static', filename='dev.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='dev_records.js') }}" defer></script>
 </head>
 <body>
   <header class="top">
@@ -27,6 +28,15 @@
     </button>
     <button type="button" class="menu" data-view="system" aria-pressed="true">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>시스템
+    </button>
+    <button type="button" class="menu" data-view="cutting" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 14 10M14 10l3-6 3 3-6 3M4 20h6"/></svg>재단
+    </button>
+    <button type="button" class="menu" data-view="records" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>재단 기록
+    </button>
+    <button type="button" class="menu" data-view="analysis" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>데이터 분석
     </button>
 
     <section class="control" aria-label="제어권">
@@ -101,6 +111,193 @@
           <div class="bar" role="progressbar" aria-label="양면테이프 사용" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span id="tape-bar"></span></div>
           <button type="button" class="ghost" data-reset="tape">교체 완료</button>
         </div>
+      </article>
+    </section>
+
+    <section id="view-cutting" class="view cutting" hidden>
+      <article class="card">
+        <h2 class="card-title">재단 설정 <small>safe_arm 값 파일 · 읽기 전용 · 바꾸면 다음 선부터 적용</small></h2>
+        <p id="cut-config-error" class="note bad-text" hidden></p>
+        <h3 class="sub-title">소재 <small>materials.py</small></h3>
+        <table class="table">
+          <thead><tr><th>소재</th><th class="num">두께</th><th class="num">패스</th><th class="num">끌기 속도</th><th class="num">띄움</th></tr></thead>
+          <tbody id="cut-materials"></tbody>
+        </table>
+        <h3 class="sub-title">소재 기준값 <small>DB materials · 반복 시험 평균·편차가 여기 들어감</small></h3>
+        <table class="table">
+          <thead><tr><th>소재</th><th class="num">두께</th><th class="num">1회 깊이</th><th class="num">정상 끄는 힘 평균/최대</th><th class="num">반복 n · 평균 ± 편차</th></tr></thead>
+          <tbody id="db-materials"></tbody>
+        </table>
+        <h3 class="sub-title">공통 값 <small>params.py · positions.py</small></h3>
+        <dl id="cut-params" class="rows"></dl>
+        <p id="cut-script" class="note"></p>
+      </article>
+
+      <article class="card">
+        <div class="ana-head">
+          <h2 class="card-title">마지막 실행 <small>line_cut.py 출력</small></h2>
+          <span id="run-state" class="chip">—</span>
+        </div>
+        <dl class="rows">
+          <div><dt>선 번호</dt><dd id="run-line">—</dd></div>
+          <div><dt>지금 단계</dt><dd id="run-stage-now">—</dd></div>
+          <div><dt>소재 설정</dt><dd id="run-material">—</dd></div>
+          <div><dt>매트 높이 (지그 z)</dt><dd id="run-matz">—</dd></div>
+          <div><dt>결과</dt><dd id="run-final">—</dd></div>
+          <div><dt>CSV 기록</dt><dd id="run-csv">—</dd></div>
+        </dl>
+        <h3 class="sub-title">패스별 결과</h3>
+        <ol id="run-passes" class="passes"></ol>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">실행 로그 <small id="run-log-path">—</small></h2>
+        <pre id="run-log" class="log">아직 실행 기록이 없어요.</pre>
+      </article>
+    </section>
+
+    <!-- 재단 기록 (팀원 재단셀 설계안 화면 A~E, 12-16). 값마다 실측 / 추정 / 예정 표시 -->
+    <section id="view-records" class="view records" hidden>
+      <article class="card wide">
+        <div class="ana-head">
+          <h2 class="card-title">주문 목록 <small>A · 주문을 누르면 아래에 판·절단선·힘이 나와요</small></h2>
+          <p class="tag-legend"><span class="tag measured">실측</span>로봇이 재거나 사람이 확인 <span class="tag estimate">추정</span>계획 때 계산 <span class="tag planned">예정</span>아직 데이터 없음</p>
+        </div>
+        <table class="table pick">
+          <thead><tr><th>주문</th><th>소재</th><th class="num">품목 · 개수</th><th class="num">판</th><th>상태</th>
+            <th class="num">예상 시간 <span class="tag estimate">추정</span></th><th class="num">실제 시간 <span class="tag measured">실측</span></th><th class="num">정지</th></tr></thead>
+          <tbody id="rec-orders"></tbody>
+        </table>
+      </article>
+
+      <article id="rec-detail-empty" class="card wide"><p class="note">위 목록에서 주문을 고르세요.</p></article>
+
+      <article class="card rec-detail" hidden>
+        <h2 class="card-title">판 배치와 경로 <small id="rec-order-title">B</small></h2>
+        <div id="rec-sheets" class="sheet-pick" role="tablist" aria-label="판 고르기"></div>
+        <div class="tile-row">
+          <svg id="rec-tile" class="rec-tile" viewBox="-14 -14 178 178" role="img" aria-label="판 배치와 절단 순서"></svg>
+          <dl id="rec-sheet-info" class="rows"></dl>
+        </div>
+        <p class="legend"><span class="key arrow"></span>절단선(순서 번호, 화살표 = 긋는 방향) <span class="key air"></span>공중 이동</p>
+        <h3 class="sub-title">공중 이동 시간 비교 <span class="tag estimate">추정</span></h3>
+        <p class="note">이 주문: 경로 계획(OR-Tools)이 아직 연결되지 않아 <span class="tag planned">예정</span> · 아래는 팀원 벤치마크 30건 평균</p>
+        <div id="rec-travel" class="hbars"></div>
+      </article>
+
+      <article class="card rec-detail" hidden>
+        <h2 class="card-title">이상 감지 <small>E · 선마다 판정</small></h2>
+        <ul id="rec-verdicts" class="verdicts"></ul>
+        <p class="note">지금 판정 = line_cut.py가 멈춘 이유(실기 실시간, source live). 급락·상승 기울기 규칙과 걸림(jam) 기준은 <span class="tag planned">예정</span></p>
+      </article>
+
+      <article class="card wide rec-detail" hidden>
+        <h2 class="card-title">절단선 <small>C · 줄을 누르면 힘 그래프 · 회색 = 공중 따라가기(12-15까지)</small></h2>
+        <div class="table-scroll">
+          <table class="table pick strokes">
+            <thead><tr><th>판</th><th class="num">시도</th><th class="num">순서</th><th>시작 → 끝 (지그 mm)</th><th class="num">길이</th>
+              <th class="num">패스 계획/실제</th><th>회차별 깊이 (윗면에서)</th><th class="num">속도</th>
+              <th class="num">예상 <span class="tag estimate">추정</span></th><th class="num">실제 <span class="tag measured">실측</span></th>
+              <th class="num">도착 오차</th><th>결과</th><th>판정</th></tr></thead>
+            <tbody id="rec-strokes"></tbody>
+            <tfoot id="rec-strokes-sum"></tfoot>
+          </table>
+        </div>
+      </article>
+
+      <article class="card wide rec-detail" hidden>
+        <h2 class="card-title">힘 그래프 <small id="rec-force-title">D · 위 표에서 선을 고르세요</small></h2>
+        <div class="force-layout">
+          <div class="chart-wrap">
+            <p id="rec-force-legend" class="legend"></p>
+            <svg id="rec-force" class="chart force" role="img" aria-label="거리별 힘 그래프"></svg>
+            <div id="rec-force-tip" class="chart-tip" hidden></div>
+          </div>
+          <div>
+            <h3 class="sub-title">패스별 요약 <span class="tag measured">실측</span></h3>
+            <table class="table">
+              <thead><tr><th>패스</th><th class="num">끄는 힘 평균/최대</th><th class="num">옆 힘 평균/최대</th><th class="num">|fz| 평균</th><th class="num">최저 z</th><th class="num">시간</th></tr></thead>
+              <tbody id="rec-pass-table"></tbody>
+            </table>
+            <h3 class="sub-title">비교 <span class="tag measured">실측</span> <small>팀원 12-15</small></h3>
+            <dl class="rows" id="rec-reference"></dl>
+          </div>
+        </div>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">정지 이력 <small>E · 전체, 최근 100건</small></h2>
+        <table class="table">
+          <thead><tr><th>시각</th><th>주문 · 판 · 선</th><th>이유</th><th class="num">패스</th><th class="num">위치 (자재 mm)</th>
+            <th class="num">그때 힘 fx / fy / fz (N)</th><th class="num">값 / 기준</th><th>출처</th></tr></thead>
+          <tbody id="rec-stops"></tbody>
+        </table>
+      </article>
+    </section>
+
+    <section id="view-analysis" class="view analysis" hidden>
+      <article class="card wide">
+        <div class="ana-head">
+          <h2 class="card-title">데이터 분석 <small>선 결과 기준 · 12-15까지 기록은 공중 따라가기, 12-16부터 실제 재단</small></h2>
+          <div class="period" role="group" aria-label="기간">
+            <button type="button" data-period="today" aria-pressed="false">오늘</button>
+            <button type="button" data-period="7d" aria-pressed="true">7일</button>
+            <button type="button" data-period="30d" aria-pressed="false">30일</button>
+            <button type="button" data-period="all" aria-pressed="false">전체</button>
+          </div>
+        </div>
+        <div class="kpis">
+          <div class="kpi"><span>성공률</span><b id="kpi-rate">—</b><small id="kpi-rate-note">끝난 선 중 완료</small></div>
+          <div class="kpi"><span><i class="dot ok"></i>완료</span><b id="kpi-completed">—</b><small>선</small></div>
+          <div class="kpi"><span><i class="dot fail"></i>실패</span><b id="kpi-failed">—</b><small>선</small></div>
+          <div class="kpi"><span><i class="dot abort"></i>중단</span><b id="kpi-aborted">—</b><small>선</small></div>
+          <div class="kpi"><span>비상정지 누름</span><b id="kpi-estops">—</b><small>번</small></div>
+        </div>
+        <p id="ana-range" class="note"></p>
+      </article>
+
+      <article class="card wide">
+        <div class="ana-head">
+          <h2 class="card-title">날짜별 결과 <small>선 개수 · 한국 시간</small></h2>
+          <div class="legend" aria-label="범례">
+            <span><i class="dot ok"></i>완료</span><span><i class="dot fail"></i>실패</span><span><i class="dot abort"></i>중단</span>
+            <button type="button" id="daily-table-toggle" class="ghost small" aria-pressed="false">표로 보기</button>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          <svg id="daily-chart" class="chart" role="img" aria-label="날짜별 완료·실패·중단 선 개수 막대그래프"></svg>
+          <div id="chart-tip" class="chart-tip" hidden></div>
+        </div>
+        <table id="daily-table" class="table" hidden>
+          <thead><tr><th>날짜</th><th class="num">완료</th><th class="num">실패</th><th class="num">중단</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">실패·중단 원인 <small>멈춘 선의 메시지별</small></h2>
+        <ul id="causes" class="causes"></ul>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">주문별 진행 <small>주문서 ③에서 시작한 타일</small></h2>
+        <table class="table">
+          <thead><tr><th>주문</th><th>접수 시각</th><th>타일 완료</th><th class="num">시도</th><th>상태</th></tr></thead>
+          <tbody id="orders"></tbody>
+        </table>
+        <h3 class="sub-title">모양별 결과 <small>타일 시도 기준</small></h3>
+        <table class="table">
+          <thead><tr><th>모양</th><th class="num">시도</th><th class="num">완료</th><th class="num">성공률</th></tr></thead>
+          <tbody id="shapes"></tbody>
+        </table>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">실패·중단 목록 <small>최근 100개</small></h2>
+        <table class="table">
+          <thead><tr><th class="num">선</th><th>시각</th><th>결과</th><th>어디서</th><th>선 (mm)</th><th>메시지</th></tr></thead>
+          <tbody id="problems"></tbody>
+        </table>
       </article>
     </section>
   </main>

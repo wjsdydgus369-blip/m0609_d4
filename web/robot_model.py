@@ -6,6 +6,7 @@
   팀원 positions.py에 관절값과 TP 위치가 같이 적힌 두 점(JIG_CENTER 공중, JIG2 공중)에서
   순기구학으로 거꾸로 계산했고 두 점이 0.5 mm 안에서 맞았다 (2026-12-15). TP 등록값은 아니다.
 - 지그·자재 위치: safe_arm의 positions.py(팀원 값)를 그때그때 읽는다. 여기에 숫자를 복사해 두지 않는다.
+- 좌표축 표시: TCP 축 = 플랜지 축(위 두 점에서 TP A·B·C와 플랜지 자세가 같았음), 지그 사용자 좌표계 = set_user_cart_coord와 같은 계산.
 """
 
 import os
@@ -70,6 +71,22 @@ def load_model():
     return {"base_link": "base_link", "links": links, "joints": joints, "tcp_in_flange_mm": TCP_IN_FLANGE_MM}
 
 
+def _unit(v):
+    norm = sum(c * c for c in v) ** 0.5
+    return [c / norm for c in v]
+
+
+def _cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def user_frame_axes(x1, x2, x3):
+    """두산 set_user_cart_coord(x1, x2, x3, pos)와 같은 방식: X = x1→x2, Z = X × (x1→x3), Y = Z × X."""
+    ax = _unit([x2[i] - x1[i] for i in range(3)])
+    az = _unit(_cross(ax, [x3[i] - x1[i] for i in range(3)]))
+    return ax, _cross(az, ax), az
+
+
 def load_jig():
     """지그1 위 자재(150 × 150) 자리. TP BASE 기준 mm. 읽지 못하면 None과 이유."""
     try:
@@ -79,6 +96,10 @@ def load_jig():
             "axis_angle_rad": values["PHI"],                 # 지그 X축이 베이스 X축에서 돈 각도
             "size_mm": values["MATERIAL"],
             "z_mm": values["JIG_Z"],
+            # 재단 스크립트(line_follow.py, jig_tour.py)가 등록하는 지그1 사용자 좌표계: 원점 JIG1_ORIGIN, 축 JIG_FRAME_X1~3
+            "frame": dict(zip(("x_axis", "y_axis", "z_axis"),
+                              user_frame_axes(values["JIG_FRAME_X1"][:3], values["JIG_FRAME_X2"][:3], values["JIG_FRAME_X3"][:3])),
+                          origin=values["JIG1_ORIGIN"][:3]),
             "source": str(POSITIONS),
         }, None
     except (OSError, KeyError, SyntaxError, TypeError) as error:

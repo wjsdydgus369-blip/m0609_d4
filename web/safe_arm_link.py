@@ -1,14 +1,20 @@
-"""HMI 대기열의 선 하나를 safe_arm 로봇 스크립트로 넘긴다 (2026-12-14, 김주환 쪽 로봇팔 코드 연결).
+"""HMI 대기열의 선 하나를 safe_arm 로봇 스크립트로 넘긴다 (2026-12-14 연결, 2026-12-16 실제 재단으로 바꿈).
 
-- 지금은 자르지 않는다: safe_arm의 test/line_follow.py가 지그 윗면 몇 mm 위에서 칼날을 선 방향으로 돌린 뒤 따라간다.
-- 좌표: HMI 화면은 원점 = 자재 왼쪽 위 모서리, X 오른쪽, Y 아래. safe_arm 자재 좌표는 자재가 +X, -Y 쪽이라 (x, -y)로 넘긴다.
-  (safe_arm이 지그 원점 + 보정값으로 바꿔 움직인다, 2026-12-15)
+- 실제 재단(사용자 결정 12-16): safe_arm cutter/logic/line_cut.py (팀원 12-16 모듈화, dev/arm 76beed0).
+  `python3 -u line_cut.py x1 y1 x2 y2 --hmi [--batch=묶음번호]` — HMI 화면 좌표를 그대로 넘기고 --hmi로 스크립트가 y 부호를 바꾼다.
+  같은 묶음이면 스크립트가 앞 선의 매트 높이를 다시 쓴다(logs/mat_state.json).
+- 종료 코드(line_cut.py): 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후).
+- 진행: 표준 출력의 `STAGE 준비 / 회전 / 하강 / 패스 k/P` 줄로 지금 단계를 알린다(GET 응답의 stage).
 - 한 번에 하나만 돈다. 화면 비상정지(POST /api/estop)는 stop_script()로 이 스크립트를 끝내고 로봇에 move_stop을 보낸다.
-- 기록: line_id(POST /api/batches가 준 선 번호)를 같이 받으면 cut_lines 상태를 running → completed/failed/aborted로 남긴다.
-  공중 따라가기라 cut_runs(실제 재단 실행)에는 넣지 않는다 (2026-12-15, 사용자·로봇팔 결정).
+  스크립트를 끝내면 상승도 하지 않으므로 칼이 그 자리에 남는다.
+- 기록(12-16 재단셀 DB): line_id(= strokes.stroke_pk)를 같이 받으면 strokes 상태를 running → completed/failed/aborted로 남기고,
+  끝나면 cutcell.record_run이 로그·힘 CSV로 strokes 실제 열 · stroke_passes · force_samples · anomalies를 채운다.
+- 소재: 주문서에서 시작한 선이면 그 주문 소재를 --material로 넘긴다(작업 페이지는 materials.py CURRENT).
 """
 
 import os
+import re
+import runpy
 import subprocess
 import sys
 import threading
@@ -16,13 +22,13 @@ from pathlib import Path
 
 from flask import Blueprint, abort, current_app, request
 
+import cutcell
 import records
+from cutcell import LOG_DIR, LOGIC_DIR
 
-SAFE_ARM = Path(os.environ.get("SAFE_ARM_DIR") or Path.home() / "ws_cobot_pjt/safe_arm")
-SCRIPT = SAFE_ARM / "arm/src/cutter/test/line_follow.py"
-LOG_DIR = SAFE_ARM / "arm/src/cutter/logs"
-FOLLOW_HEIGHT_MM = 5.0       # 지그 윗면 위 높이 (사용자 결정 2026-12-14)
+SCRIPT = LOGIC_DIR / "line_cut.py"
 TILE_MM = 150.0
+STAGE = re.compile(r"^STAGE (준비|회전|하강|패스 (\d+)/(\d+)):")
 
 bp = Blueprint("safe_arm_link", __name__)
 run = {"process": None, "log": None, "line": None, "line_id": None, "stopped": False}
@@ -44,22 +50,25 @@ def follow_line():
     db_path = current_app.config.get("DB_PATH")
     if line_id is not None:
         with records.connect(db_path) as connection:
-            row = connection.execute("SELECT x1_mm, y1_mm, x2_mm, y2_mm, status FROM cut_lines WHERE line_id = ?",
-                                     (line_id,)).fetchone()
+            row = connection.execute(
+                "SELECT s.batch_id, s.start_x, s.start_y, s.end_x, s.end_y, s.status, b.material_key "
+                "FROM strokes s JOIN cut_batches b USING (batch_id) WHERE s.stroke_pk = ?", (line_id,)).fetchone()
         if row is None:
             abort(404, description=f"#{line_id} 선 기록이 없어요.")
-        if (row["x1_mm"], row["y1_mm"], row["x2_mm"], row["y2_mm"]) != (x1, y1, x2, y2):
+        if (row["start_x"], -row["start_y"], row["end_x"], -row["end_y"]) != (x1, y1, x2, y2):
             abort(400, description=f"#{line_id} 선 좌표가 저장된 값과 달라요.")
         if row["status"] != "waiting":
             abort(409, description=f"#{line_id} 선은 이미 실행했어요.")
+    batch_id = row["batch_id"] if line_id is not None else None
+    material = row["material_key"] if line_id is not None else None
     _start_lock.acquire()
     try:
-        return _start(x1, y1, x2, y2, line_id, db_path)
+        return _start(x1, y1, x2, y2, line_id, batch_id, db_path, material)
     finally:
         _start_lock.release()
 
 
-def _start(x1, y1, x2, y2, line_id, db_path):
+def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None):
     if run["process"] is not None and run["process"].poll() is None:
         abort(409, description="로봇이 이미 움직이는 중이에요.")
     if not SCRIPT.is_file():
@@ -72,13 +81,15 @@ def _start(x1, y1, x2, y2, line_id, db_path):
     env = dict(os.environ, WEB_DIR=str(Path(__file__).resolve().parent),
                PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]))
     LOG_DIR.mkdir(parents=True, exist_ok=True)
-    run["log"] = LOG_DIR / f"line_follow_{os.getpid()}_{len(list(LOG_DIR.glob('line_follow_*.log'))) + 1:03d}.log"
+    run["log"] = LOG_DIR / f"line_cut_web_{os.getpid()}_{len(list(LOG_DIR.glob('line_cut_web_*.log'))) + 1:03d}.log"
     run["line"] = {"x1": x1, "y1": y1, "x2": x2, "y2": y2}
     run["line_id"] = line_id
     run["stopped"] = False
     with open(run["log"], "w") as log:
         process = subprocess.Popen(
-            [sys.executable, "-u", str(SCRIPT), str(x1), str(-y1), str(x2), str(-y2), str(FOLLOW_HEIGHT_MM)],
+            [sys.executable, "-u", str(SCRIPT), str(x1), str(y1), str(x2), str(y2), "--hmi"]
+            + ([f"--batch={batch_id}"] if batch_id is not None else [])
+            + ([f"--material={material}"] if material else []),
             stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
     run["process"] = process
     if line_id is not None:
@@ -87,23 +98,53 @@ def _start(x1, y1, x2, y2, line_id, db_path):
     return {"started": True, "line": run["line"], "line_id": line_id}
 
 
+def read_log(path):
+    try:
+        return [t for t in Path(path).read_text(errors="replace").splitlines() if t.strip() and not t.startswith("_")]
+    except OSError:
+        return []
+
+
+def current_stage(lines):
+    """마지막 STAGE 줄로 지금 단계: {"name": 준비|회전|하강|패스, "pass": k, "passes": P, "text": 화면 문구}."""
+    for text in reversed(lines):
+        match = STAGE.match(text)
+        if match:
+            if match.group(2):
+                k, total = int(match.group(2)), int(match.group(3))
+                return {"name": "패스", "pass": k, "passes": total, "text": f"패스 {k}/{total}"}
+            return {"name": match.group(1), "pass": None, "passes": None, "text": match.group(1)}
+    return None
+
+
+def run_summary(lines):
+    """로그 전체 → 소재 설정, 매트 높이(지그 z), 패스 줄, CSV 경로, 마지막 결과 줄."""
+    return cutcell.parse_output(lines)
+
+
 def _record_when_done(process, log_path, line_id, db_path):
-    """스크립트가 끝나면 선 상태를 남긴다: 0 → completed, 비상정지로 끝냄 → aborted, 그 밖 → failed(로그 마지막 줄)."""
+    """스크립트가 끝나면 선 상태와 재단 결과를 남긴다.
+    0 → completed, 비상정지로 끝냄 → aborted, 1 → failed(시작 전), 2 → failed(재단 중), 메시지 = 로그 마지막 줄."""
     code = process.wait()
+    lines = read_log(log_path)
+    aborted = run["process"] is process and run["stopped"]
     if code == 0:
         status, message = "completed", None
-    elif run["process"] is process and run["stopped"]:
+    elif aborted:
         status, message = "aborted", "화면 비상정지로 멈춤"
     else:
-        try:
-            lines = [t for t in log_path.read_text(errors="replace").splitlines() if t.strip() and not t.startswith("_")]
-        except OSError:
-            lines = []
         status, message = "failed", f"종료 코드 {code}" + (f": {lines[-1].strip()}" if lines else "")
     try:
-        records.finish_line(db_path, line_id, status, message)
-    except Exception as error:   # 기록 실패가 서버를 멈추게 하지 않도록
+        with records.connect(db_path) as connection:
+            records.finish_line(connection, line_id, status, message)
+            cutcell.record_run(connection, line_id, code, aborted, lines, process.pid)
+    except Exception as error:   # 기록 실패가 서버를 멈추게 하지 않도록 (상태만이라도 남김)
         print(f"[safe_arm_link] #{line_id} 기록 실패: {error}", file=sys.stderr)
+        try:
+            with records.connect(db_path) as connection:
+                records.finish_line(connection, line_id, status, message)
+        except Exception as again:
+            print(f"[safe_arm_link] #{line_id} 상태 기록도 실패: {again}", file=sys.stderr)
 
 
 def is_running():
@@ -120,9 +161,43 @@ def follow_line_status():
     if run["process"] is None:
         return {"state": "idle", "line": None, "lines": []}
     code = run["process"].poll()
-    lines = [t for t in run["log"].read_text(errors="replace").splitlines() if t and not t.startswith("_")]
+    lines = read_log(run["log"])
     state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
-    return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:]}
+    return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:],
+            "stage": current_stage(lines), "exit_code": code}
+
+
+@bp.get("/api/robot/last-run")
+def last_run():
+    """개발자 페이지: 마지막(또는 지금) 재단 실행의 전체 로그와 뽑은 값. 이 서버가 켜진 뒤 실행이 없으면 가장 최근 로그 파일."""
+    path = run["log"]
+    if path is None:
+        logs = sorted(LOG_DIR.glob("line_cut_web_*.log"), key=lambda p: p.stat().st_mtime) if LOG_DIR.is_dir() else []
+        path = logs[-1] if logs else None
+    if path is None:
+        return {"log": None, "lines": [], "summary": None, "state": "idle"}
+    lines = read_log(path)
+    state = ("running" if is_running() else ("stopped" if run["stopped"] else "ended")) if path == run["log"] else "ended"
+    return {"log": str(path), "state": state, "line_id": run["line_id"] if path == run["log"] else None,
+            "lines": lines[-200:], "stage": current_stage(lines), "summary": run_summary(lines)}
+
+
+@bp.get("/api/cutting/config")
+def cutting_config():
+    """개발자 페이지: 재단 설정값(safe_arm materials.py · params.py · positions.py의 OVERRUN), 읽기 전용."""
+    values = {}
+    for name in ("materials", "params", "positions"):
+        try:
+            values[name] = runpy.run_path(str(LOGIC_DIR / f"{name}.py"))
+        except Exception as error:
+            return {"error": f"{name}.py를 읽지 못했어요: {error}", "script": str(SCRIPT)}
+    materials, params, positions = values["materials"], values["params"], values["positions"]
+    keys = ["TCP_NAME", "CONTACT_N", "SIDE_LIMIT", "Z_LIMIT", "APPROACH_H", "MAX_DESCENT", "APPROACH_VEL", "HINT_ABOVE",
+            "HINT_DOWN_VEL", "LIFT", "AIR_Z", "MOVE_SPEED", "OP_SPEED", "CUT_OP_SPEED", "DOWN_VEL", "J6_LIMIT", "ROT_TOL"]
+    return {"script": str(SCRIPT), "script_found": SCRIPT.is_file(),
+            "current": materials.get("CURRENT"), "materials": materials.get("MATERIALS", {}),
+            "params": [[key, params[key]] for key in keys if key in params],   # 순서 유지(JSON 객체는 키가 정렬됨)
+            "overrun_mm": positions.get("OVERRUN"), "overrun_max_mm": positions.get("OVERRUN_MAX")}
 
 
 def stop_script(wait_s=2.0):

@@ -24,16 +24,16 @@ python3 -m venv .venv
 
 다른 조원 PC에서 조회해야 하면 서버 PC의 Wi-Fi IPv4 주소를 확인하고 Flask의 `--host <서버_PC_IP>`로 그 주소에 바인딩한다. 조원은 `http://<서버_PC_IP>:5000`으로 접속한다. 이 방식은 인증을 추가하지 않은 실습용이므로 신뢰하는 실습망에서만 사용한다.
 
-## DB 설계 초안 (두 점 선 · 대기열 · 로봇 실행 기록)
+## DB 구조 (재단셀, 12-16)
 
-[`docs/DB 설계.md`](<docs/DB 설계.md>) / [`docs/DB 설계.html`](<docs/DB 설계.html>) — 로봇팔 담당 문서 「로봇팔 쪽에서 DB에 남기려는 값」에 대한 답. **초안이고 실제 DB에는 아직 적용하지 않았다.** 테이블 8개(`cut_batches`, `cut_lines`, `cut_runs`, `run_samples`, `transfers`, `events`, `calibrations`, `cut_measurements`), 언제 받는지(사람이 누를 때 / 실행이 끝날 때 한꺼번에 / ROS 이벤트), 실행 중 샘플은 서버가 20 Hz로 고름(0.05초마다 힘이 가장 큰 줄 + 사건 줄 + 단계 바뀐 첫 줄), 측정 결과는 선 하나에 붙임. HTML은 `.md`를 고친 뒤 `cd docs && python3 md2html.py "DB 설계.md" "DB 설계.html"`로 다시 만든다.
+[`docs/DB 설계.md`](<docs/DB 설계.md>) / [`docs/DB 설계.html`](<docs/DB 설계.html>) — 팀원 설계안(재단셀_DB_UI_반영.md)을 메인 DB로 적용. 표: `materials`(폼보드·데코타일), `orders`, `order_items`, `sheets`(타일 1장), `parts`(사람 결과, 타일마다), `cut_batches`(작업 시작 한 번), `strokes`(절단선), `stroke_passes`, `force_samples`, `anomalies`, `tuning_trials`·`rls_estimates`(비움), `calibrations`, `transfers`, `events`. 판은 150 × 150 고정. 12-15 구조 DB는 서버가 켜질 때 백업 후 자동으로 옮긴다(`cutcell.migrate_old`). 선이 끝나면 `cutcell.record_run`이 `line_cut.py` 로그와 힘 CSV로 결과를 채운다. 팀원에게 보낼 요약: `docs/DB_표_목록.md`. HTML은 `.md`를 고친 뒤 `cd docs && python3 md2html.py "DB 설계.md" "DB 설계.html"`.
 
 ## 개발자 페이지 (노트북, `/analysis`)
 
 2026-12-14 사용자 시안으로 예전 "데이터 분석" 화면을 대체했다(예전 화면 코드는 git 기록에 있다). 이 페이지는 로봇을 읽기만 한다(비상정지 버튼 제외).
 
 - 위쪽: 제목 "개발자 페이지"와 **비상정지** 버튼만. 비상정지는 `POST /api/estop`(지금은 로봇 미연결이라 503 → 아래 알림에 "물리 비상정지 버튼을 누르세요").
-- 왼쪽 메뉴: **조그**, **시스템**. 아래에 **제어권** 칸(개발자 / "제어권 반환"). 제어권 반환 버튼은 조그 기능을 만들 때 연결한다(지금은 꺼짐).
+- 왼쪽 메뉴: **조그**, **시스템**, **재단**, **재단 기록**, **데이터 분석**(셋 다 12-16 추가). 아래에 **제어권** 칸(개발자 / "제어권 반환"). 제어권 반환 버튼은 조그 기능을 만들 때 연결한다(지금은 꺼짐).
 - **조그 (지금은 읽기 전용)**: 사용자 시안 중 보여 주는 부분만 만들었다. 0.2초마다 `/api/robot/pose`를 읽는다.
   - 현재 위치 X·Y·Z·A·B·C(베이스 기준, `get_current_posx`)와 해석 번호(sol).
   - 그리퍼: 제어기 디지털 출력 1(쥐기)·2(놓기)를 `io/get_ctrl_box_digital_output`으로 읽은 **원래 숫자**. 서비스 주석은 0 = ON, 드라이버 코드는 DRFL 값을 그대로 넘겨서(보통 1 = ON) 뜻이 엇갈린다 → 실제 로봇에서 확인 후 "쥠/놓음"으로 바꿀 것.
@@ -42,6 +42,15 @@ python3 -m venv .venv
   - 값이 1초 넘게 안 바뀌면 숫자를 흐리게 하고 그림은 "로봇 신호 없음".
   - **조그 버튼(관절·작업 이동, 홈, 안전 자세, 그리퍼 열기·닫기)은 아직 없다.** 웹이 로봇을 처음 움직이는 기능이라 안전 규칙(손 떼거나 연결이 끊기면 멈춤, 최대 속도, 제어권, 안전 자세 값, 담당)을 정한 뒤 만든다. 드라이버에는 `motion/jog`(관절 0~5·작업 6~11, 베이스/툴 기준, 속도 %, 0 = 멈춤), `move_line`, `move_home`, `io/set_ctrl_box_digital_output`이 있다. 지그 좌표계는 로봇에 사용자 좌표계를 등록해야 쓸 수 있다.
 - **시스템 > 연결**: 지금 쓰는 실제 구성 값만 1초마다 보여 준다 — 로봇 신호(관절 값이 1초 안에 왔는지), 서버(Flask, 접속 주소), Discovery server 주소·도메인, 관절 토픽과 수신 속도(Hz), TCP 위치 서비스. 시안의 시뮬레이션 속도·rosbridge는 우리 구성에 없어서 뺐다.
+- **재단 (12-16, 읽기 전용)**: 재단 설정(safe_arm `materials.py` 소재 표 · `params.py` 공통 값 · 앞당김·연장, 이름은 파일 주석 그대로)과 마지막 실행(상태, 선 번호, 지금 단계, 소재 설정, 매트 높이 — 접촉으로 찾음/앞 선 값, 결과, CSV 경로, 패스별 결과, 실행 로그). 실행 중이면 1초, 아니면 5초마다 새로 읽음.
+- **재단 기록 (12-16, 읽기 전용, 팀원 재단셀 설계안 화면 A~E)**: A 주문 목록 → 주문을 누르면 B 판 배치(절단 순서 번호·화살표·공중 이동 점선, 판 정보, 공중 이동 비교 = 팀원 벤치마크), E 선마다 판정, C 절단선 표(시도별, 패스 계획/실제, 회차별 깊이, 예상/실제 시간, 도착 오차, 결과) → 선을 누르면 D 힘 그래프(거리 기준, 패스별 색, 실선 끄는 힘·점선 옆 힘, 접촉 판정·수평 힘 정지 기준선, 이상 지점, 십자선 툴팁) + 패스별 요약 표 + 팀원 비교값. 맨 아래 정지 이력. 값 옆에 실측/추정/예정 표시. 패스 색은 dataviz 기본 다크 1~3번(색약 검사 통과).
+- **재단** 메뉴에 DB 소재 기준값 표(두께·1회 깊이·정상 힘·반복 시험)도 있다.
+- **데이터 분석 (12-16, 읽기 전용)**: `GET /api/analysis?period=today|7d|30d|all` 하나로 받고, 메뉴가 열려 있을 때만 30초마다 새로 읽는다. 날짜는 한국 시간, 선의 날짜 = 시작 시각(없으면 만든 시각). 대기 중인 선은 세지 않는다. **지금 기록은 공중 따라가기 결과(자르지 않음)**라고 화면에 적어 둠.
+  - 요약: 성공률(끝난 선 중 완료), 완료·실패·중단 선 개수, 비상정지 누른 횟수(`events.estop_pressed`).
+  - 날짜별 결과: 완료(초록)·실패(빨강)·중단(주황) 쌓은 막대, 빈 날도 0, 막대에 손대면 말풍선, "표로 보기".
+  - 실패·중단 원인: 멈춘 선의 메시지별 개수. "종료 코드 N: …"은 종료 코드별로 묶음.
+  - 주문별 진행: 기간 안에 접수된 주문의 완료 타일 수 / 전체, 시도 수(멈춤 수), 상태. 모양별 결과: 타일 시도 중 완료 비율.
+  - 실패·중단 목록: 최근 100개(선 번호, 시각, 결과, 주문·타일 또는 작업 페이지 묶음, 선 좌표, 메시지).
 - **시스템 > 소모품**: 칼날 누적 절단 `/ 20 m`, 양면테이프 사용 `/ 20 회`(최대치 = 시안 그대로). "교체 완료"로 0. 값은 이 화면에만 있고 **새로고침하면 0**(사용자 결정). 실제 작업이 끝날 때 늘리는 방법은 로봇 작업 연동 때 정한다(지금은 늘어나지 않음). 80% 이상 주황, 다 차면 빨강.
 
 ## HMI (작업자 화면, `/hmi`)
@@ -82,10 +91,14 @@ HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 �
 
 1. **① 주문 넣기**: "주문서 만들기"를 누르면 모양 A~G 개수가 무작위로 정해진다(모양마다 0~5개, 전체 2~8장. 전체 장수를 먼저 고르게 고른 뒤 모양을 하나씩 뽑음). 마음에 들면 "확인".
 2. **② 주문서**: 확인하면 자동으로 넘어온다. 주문번호·시각·모양별 개수·자를 선 수·합계.
-3. **③ 기계 작업**: 주문을 타일 1장씩(모양 A→G 순서) 풀어 보여 준다. 목록은 모두 "대기"(작업 보내기 연결 전). 로봇 연결 여부와 칼날 방향만 실제 값. "작업 시작"은 안내만 띄운다.
+3. **③ 기계 작업**: 주문을 타일 1장씩(모양 A→G 순서) 풀어 보여 준다. 타일 상태(대기·작업 중·완료·실패·중단·미완료)는 서버 DB 기준.
+   - **"작업 시작" 한 번 = 지금 타일 1장**(사용자 결정 12-15): 사람이 타일을 지그에 올리고 누른다 → 그 모양의 선(주문 당시 tile.json)을 묶음으로 저장(`POST /api/orders/<id>/tiles/<n>/start`) → 선마다 로봇에 보냄(작업 페이지와 같은 `follow-line`). **로봇 동작은 실제 재단**(12-16부터 safe_arm `line_cut.py`). 진행 중에는 "선 1/2 · 패스 1/2"처럼 단계를 보여 준다.
+   - 실패·비상정지면 그 자리에서 멈추고, 다시 누르면 그 타일부터 다시. 모든 타일이 끝나면 주문 "완료".
 
 - ②·③ 탭은 첫 주문을 확인하기 전에는 잠겨 있다.
-- "확인"을 누르면 서버 DB(`orders`, `order_items`)에 저장하고 서버가 준 주문번호(`order_id`)를 쓴다. 저장에 실패하면 ②로 넘어가지 않는다. 같은 탭에서는 새로고침해도 화면이 유지(`sessionStorage`). 주문과 실제 재단은 아직 잇지 않았다.
+- ①에서 **소재(폼보드·데코타일)를 골라야** "확인"이 눌린다(12-16). 데코타일은 아직 `materials.py`에 값이 없어서 경고가 뜨고, 재단하면 로봇이 움직이기 전에 멈춘다.
+- "확인"을 누르면 서버 DB(`orders`, `order_items`, `sheets`, `parts`)에 저장하고 서버가 준 주문번호(`order_id`)를 쓴다. 저장에 실패하면 ②로 넘어가지 않는다. 같은 탭에서는 새로고침해도 화면이 유지(`sessionStorage`). 주문 상태: 계획 → 작업 중(첫 타일 시작) → 완료(모든 타일 완료).
+- ③에서 타일이 끝나면 **결과 입력 창**이 바로 뜬다(관통 예/아니오, 품질 1~5, 밀림 예/아니오, 확인자, 메모 → `parts`). "나중에"로 닫아도 목록의 "결과 입력" 버튼으로 넣거나 고칠 수 있다. 위에 로봇 자동값(도착 오차, 패스 수)을 읽기 전용으로 보여 준다.
 - `tile.json`: 단위 mm, 원점 왼쪽 위, X →, Y ↓ (HMI와 같음). 받은 원본(cm, 왼쪽 아래 원점)을 (10x, 150 − 10y)로 바꿨다.
 - 구상 시안: `docs/주문서 구상.html` (개수를 −/+로 정하던 첫 시안. 실제 화면은 위처럼 무작위 + 확인 방식).
 
@@ -97,13 +110,14 @@ HMI 왼쪽 위 "로봇 상태" 버튼(로그 페이지 버튼 아래)으로 이�
 - **칼끝(TCP) 위치 X·Y·Z(mm), A·B·C(도), 자세 번호**: 위치 토픽이 없어서(실시간 토픽 꺼짐) 읽기 서비스 `/dsr01/dsr_controller2/aux_control/get_current_posx`(베이스 기준)를 5 Hz로 부른다. 지금 선택된 TCP 기준이며 티칭패드 BASE 값과 같다.
 - 1초 넘게 새 값이 없으면 숫자가 흐려지고 "끊김"으로 바뀐다. 아래 표에 받는 곳별 상태·주기·마지막 수신, ROS_DOMAIN_ID와 discovery server 주소를 보여 준다.
 - 구현: `robot_monitor.py` — Flask 프로세스 안에서 ROS 2 노드(`hmi_robot_monitor`)를 백그라운드 스레드로 돌린다. 처음 `/api/robot/pose`를 부를 때 시작한다.
-
-**ROS 환경**: 로봇 드라이버는 다른 기기(discovery server `172.24.0.149:11811`, 로봇과 유선 연결)에서 돌고, 이 서버는 discovery server를 통해 토픽을 받는다. 서버를 띄울 때 ROS 환경이 있어야 한다.
 - **실시간 3D 로봇 모습 (12-15)**: 두산 공식 로봇 모양(`dsr_description2`의 `m0609.urdf` + `meshes/m0609_white/*.dae`, Apache 2.0)을 실제 관절값으로 움직인다. 티칭 펜던트 화면을 가져온 게 아니라 두산이 ROS용으로 공개한 같은 모델이다.
   - 관절값은 `/api/robot/joints/stream`(SSE, 초당 20번)으로 받고 그 사이를 부드럽게 이어 그린다. 손가락으로 돌리기·두 손가락 확대, "처음 시점 / 위에서 / 지그 가까이" 버튼.
   - 칼(주황 막대): 플랜지에서 칼끝 (1.5, −10.5, 211.2) mm. 팀원 `positions.py`의 관절값 + TP 위치 두 쌍(JIG_CENTER, JIG2, 둘 다 공중)에서 거꾸로 계산, 두 점이 0.5 mm 안에서 맞음. TP 등록값은 아님.
+  - 좌표축(X 빨강 · Y 초록 · Z 파랑, "좌표축" 버튼으로 끄고 켬): **BASE**(로봇 바닥), **TCP**(칼끝, 축은 플랜지와 같은 방향 — 위 두 점에서 TP A·B·C와 플랜지 자세가 같았음), **지그** 사용자 좌표계(재단 스크립트가 등록하는 것: 원점 `JIG1_ORIGIN`, 축 `JIG_FRAME_X1~3`를 두산 `set_user_cart_coord`와 같게 계산 — X = X1→X2, Z = X × (X1→X3), Y = Z × X).
   - 자재 150 mm 네모와 빨간 점(자재 원점) = safe_arm `positions.py`의 `MATERIAL_POINT`, `PHI`, `JIG_Z`를 그때그때 읽는다(숫자 복사 안 함).
   - 파일: `robot_model.py`(모델·지그 값), `static/hmi_robot_3d.js`, `static/vendor/three/`(three.js 0.169.0, MIT, npm 무결성 확인 후 그대로 넣음). 태블릿은 인터넷 없이 이 서버에서 받는다.
+
+**ROS 환경**: 로봇 드라이버는 다른 기기(discovery server `172.24.0.149:11811`, 로봇과 유선 연결)에서 돌고, 이 서버는 discovery server를 통해 토픽을 받는다. 서버를 띄울 때 ROS 환경이 있어야 한다.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -122,16 +136,24 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/tiles` | `tile.json` 그대로 (타일 종류 A~G별 자르는 선) |
 | `GET /api/status` | 로봇 연결 여부(관절값을 1초 안에 받았으면 true), 진행 단계(`ready`, `cutting`, `moving`, `done`, `aborted`) |
 | `GET /api/robot/pose` | 로봇 관절 6개(도), 칼끝 위치(베이스 기준), 받는 곳별 수신 상태 (읽기 전용) |
-| `POST /api/orders` | 주문서 "확인" `{counts: {A: 2, …}}` (모양마다 0~5, 전체 2~8) → 주문 저장, 주문번호(`order_id`) 돌려줌 |
-| `GET /api/orders/<order_id>` | 주문 한 건과 모양별 개수 |
 | `GET /api/robot/joints/stream` | 관절 6개(도)를 초당 20번 계속 보냄(SSE, 연결 하나 최대 5분, 끊기면 브라우저가 다시 붙음). 로봇 상태 페이지 3D 그림용 |
 | `GET /api/robot/model` | 3D 그림용 로봇 관절 구조·모양 파일 이름(m0609.urdf), 칼끝 위치, 지그 자리(positions.py) |
 | `GET /robot-model/mesh/<이름>` | 두산 로봇 모양 파일(.dae), `MF0609_숫자_숫자.dae`만 |
+| `GET /api/materials` | 소재 표(폼보드·데코타일) + `in_script`(materials.py에 값이 있는지) + CURRENT |
+| `POST /api/orders` | 주문서 "확인" `{counts: {A: 2, …}, material_key}` (모양마다 0~5, 전체 2~8, 소재 필수) → 주문·판·결과 자리 저장, 주문번호(`order_id`) 돌려줌 |
+| `GET /api/orders/<order_id>` | 주문 한 건, 소재, 모양별 개수, 타일마다 상태·사람 결과·자동값(`tiles`) |
+| `PUT /api/orders/<order_id>/tiles/<tile_no>/result` | 타일 결과 `{through_checked: bool, quality_score: 1~5, slip: bool, inspector?, note?}`. 그 타일이 완료된 뒤만(아니면 409) |
+| `GET /api/cutcell/orders` | 개발자 "재단 기록" A: 주문 목록(소재, 품목·개수, 판, 상태, 예상·실제 시간, 정지 수) + 작업 페이지 선 수 |
+| `GET /api/cutcell/orders/<order_id>` | B·C·E: 판, 품목, 절단선(모든 시도, 패스 요약·이상 포함). 0 = 작업 페이지 선 |
+| `GET /api/cutcell/strokes/<stroke_pk>/forces` | D: 끌기 힘 점(거리, 끄는·옆 힘, fz, 패스, 최대 3000개), 패스 요약, 이상, 비교값 |
+| `GET /api/cutcell/anomalies` | E: 정지 이력 최근 100건 |
+| `POST /api/orders/<order_id>/tiles/<tile_no>/start` | 주문서 ③ "작업 시작": 그 타일 모양의 선을 묶음으로 저장하고 선 번호를 돌려줌. 이미 끝난 타일은 409 |
 | `POST /api/batches` | HMI "작업 시작" `{lines: [{x1, y1, x2, y2}, …]}` → 묶음 1개 + 선 N개 저장, `{batch_id, lines: [{line_id, seq}]}` |
+| `GET /api/analysis?period=` | 개발자 페이지 데이터 분석: 요약·날짜별·원인·주문별·실패 목록 (today/7d/30d/all, 한국 날짜) |
 | `GET /api/lines?limit=50&offset=0&status=&line_id=` | 선 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
-| `GET /api/lines/<line_id>` | 선 한 개 + `measurable`(실제로 자른 선인지) + `measurement` |
-| `PUT /api/lines/<line_id>/measurement` | 측정값 저장·수정 `{cut_result: "full"\|"partial"\|"none", depth_mm, memo}`. 자른 실행이 없는 선은 409 |
-| `POST /api/robot/follow-line` | `{x1, y1, x2, y2, line_id?}` (HMI 좌표 mm) — `line_id`를 주면 그 선의 상태·시각을 DB에 기록. 선 하나를 safe_arm `line_follow.py`로 실행(지그 위 5 mm 공중 따라가기). 400 형식·범위, 409 실행 중, 503 스크립트 없음. 자세한 것: `docs/safe_arm_연동.md` |
-| `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 |
+| `POST /api/robot/follow-line` | `{x1, y1, x2, y2, line_id?}` (HMI 좌표 mm) — `line_id`를 주면 그 선의 상태·시각을 DB에 기록. 선 하나를 safe_arm `line_cut.py --hmi --batch=묶음 [--material=주문 소재]`로 **실제 재단**(12-16, 이전은 `line_follow.py` 공중 따라가기). 종료 코드 0 완료, 1·2 실패, 비상정지 중단. 끝나면 로그·힘 CSV로 `strokes`·`stroke_passes`·`force_samples`·`anomalies` 저장. `line_id` = `strokes.stroke_pk`. 400 형식·범위, 409 실행 중, 503 스크립트 없음. 자세한 것: `docs/safe_arm_연동.md` |
+| `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 + 지금 단계 `stage`(준비·회전·하강·패스 k/P) |
+| `GET /api/robot/last-run` | 개발자 페이지 "재단": 마지막 실행 로그 200줄 + 소재 설정·매트 높이·패스 결과·CSV 경로·마지막 결과 |
+| `GET /api/cutting/config` | 개발자 페이지 "재단": safe_arm `materials.py`·`params.py`·OVERRUN 값 (읽기 전용) |
 | `POST /api/estop` | 화면 비상정지: 로봇에 `move_stop`(Quick stop) → 실행 중 스크립트 끝내기 → 한 번 더 `move_stop`. 정지 서비스가 없으면 503. 누를 때마다 `events`에 `estop_pressed` 기록 |
 | `POST /api/logs/reset` | `{confirm: true}` — 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김) |

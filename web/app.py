@@ -9,6 +9,7 @@ from datetime import datetime
 
 import time
 
+import cutcell
 from flask import Flask, Response, abort, g, render_template, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
@@ -25,8 +26,8 @@ BOARD_HEIGHT_MM = 150.0
 TILE_TYPES_PATH = Path(__file__).with_name("tile.json")   # 타일 종류 A~G와 자르는 선 (mm, 왼쪽 위 원점, Y ↓)
 ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 
-CUT_RESULTS = ("full", "partial", "none")
 MEMO_MAX = 500
+NAME_MAX = 40
 
 
 def number_value(value, field):
@@ -68,26 +69,8 @@ def coord_value(value, field):
     return number
 
 
-def validate_measurement(data):
-    if not isinstance(data, dict) or set(data) - {"cut_result", "depth_mm", "memo"}:
-        abort(400, description="cut_result, depth_mm, memo만 보낼 수 있어요.")
-    if data.get("cut_result") not in CUT_RESULTS:
-        abort(400, description="잘린 정도는 완전 분리, 일부 잘림, 안 잘림 중 하나를 골라야 해요.")
-    if "depth_mm" not in data:
-        abort(400, description="깊이(mm)를 입력해야 해요.")
-    depth = number_value(data["depth_mm"], "깊이")
-    if depth < 0:
-        abort(400, description="깊이는 0 이상이어야 해요.")
-    memo = data.get("memo")
-    if memo is not None and not isinstance(memo, str):
-        abort(400, description="메모는 글자여야 해요.")
-    memo = (memo or "").strip() or None
-    if memo and len(memo) > MEMO_MAX:
-        abort(400, description=f"메모는 {MEMO_MAX}자까지 쓸 수 있어요.")
-    return data["cut_result"], depth, memo
-
-
 _blade = None
+JOINT_STREAM_HZ = 20   # 로봇 상태 페이지 3D 그림 갱신 (관절 토픽은 약 110 Hz로 들어옴)
 
 
 def blade():
@@ -98,12 +81,13 @@ def blade():
         _blade = BladeDirection()
     return _blade
 
-JOINT_STREAM_HZ = 20   # 로봇 상태 페이지 3D 그림 갱신 (관절 토픽은 약 110 Hz로 들어옴)
 
 def create_app():
     app = Flask(__name__)
-    from safe_arm_link import bp as safe_arm_bp   # 대기열의 선을 safe_arm 로봇 스크립트로 넘김 (공중 따라가기)
+    from safe_arm_link import bp as safe_arm_bp   # 대기열의 선을 safe_arm line_cut.py로 넘김 (실제 재단)
+    from cutcell_api import bp as cutcell_bp     # 개발자 페이지 재단셀 화면 (읽기 전용)
     app.register_blueprint(safe_arm_bp)
+    app.register_blueprint(cutcell_bp)
     db_path = Path(os.environ.get("CUTTING_DB_PATH") or Path(app.instance_path) / "cutting.db")
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -125,7 +109,12 @@ def create_app():
     with app.app_context():
         schema = Path(app.root_path) / "schema.sql"
         replace_old_tables(database(), db_path.parent / "backups")
-        database().executescript(schema.read_text(encoding="utf-8"))
+        if cutcell.needs_migration(database()):   # 12-15 구조 → 재단셀 구조 (12-16, 사용자 결정), 백업 후 옮김
+            moved = cutcell.migrate_old(database(), schema.read_text(encoding="utf-8"), db_path.parent / "backups")
+            print(f"[db] 재단셀 구조로 옮김: {moved}")
+        else:
+            database().executescript(schema.read_text(encoding="utf-8"))
+        cutcell.sync_materials(database())
         import records
         records.fail_unfinished(str(db_path))   # 전에 "작업 중"이던 선은 결과를 모름 → 실패
 
@@ -146,20 +135,20 @@ def create_app():
         # 개발자 페이지 (노트북): 조그 · 시스템. 예전 작업 분석 화면을 대체했다(2026-12-14, 사용자 결정).
         return render_template("dev.html")
 
-    def line_or_404(connection, line_id):
-        row = connection.execute("SELECT * FROM cut_lines WHERE line_id = ?", (line_id,)).fetchone()
-        if row is None:
-            abort(404, description=f"#{line_id} 선 기록이 없어요.")
-        return row
-
-    def measurable(connection, line_id):
-        # 사람이 잴 수 있는 선 = 로봇이 실제로 자른 실행(cut_runs)이 끝난 선. 공중 따라가기는 cut_runs에 안 들어간다.
-        return connection.execute("SELECT 1 FROM cut_runs WHERE line_id = ? LIMIT 1", (line_id,)).fetchone() is not None
+    @app.get("/api/materials")
+    def material_list():
+        """소재 표 (폼보드·데코타일). in_script = safe_arm materials.py에 값이 있어 재단할 수 있는지."""
+        materials, _, _ = cutcell.read_values()
+        script = materials.get("MATERIALS", {})
+        rows = database().execute("SELECT * FROM materials ORDER BY rowid").fetchall()
+        return {"materials": [{**dict(row), "in_script": row["material_key"] in script,
+                               "passes": script.get(row["material_key"], {}).get("passes")} for row in rows],
+                "current": materials.get("CURRENT")}
 
     @app.post("/api/batches")
     def create_batch():
-        """HMI "작업 시작": 대기열을 묶음 1개 + 선 N개로 저장하고 선 번호를 돌려준다.
-        받는 값: {lines: [{x1, y1, x2, y2}, ...]} (화면 좌표 mm). 지그 좌표는 지금 규칙 (x, -y)로 같이 남긴다."""
+        """HMI 작업 페이지 "작업 시작": 대기열을 묶음 1개 + 절단선 N개로 저장하고 선 번호(stroke_pk)를 돌려준다.
+        받는 값: {lines: [{x1, y1, x2, y2}, ...]} (화면 좌표 mm). 소재는 materials.py CURRENT."""
         data = request.get_json(silent=True)
         lines = data.get("lines") if isinstance(data, dict) else None
         if not isinstance(lines, list) or not 1 <= len(lines) <= BATCH_LINES_MAX:
@@ -173,50 +162,29 @@ def create_app():
                 abort(400, description=f"{number}번 선: 두 점이 같아요.")
             points.append((x1, y1, x2, y2))
         with database() as connection:
-            batch_id = connection.execute(
-                "INSERT INTO cut_batches (board_width_mm, board_height_mm, status) VALUES (?, ?, 'queued')",
-                (BOARD_WIDTH_MM, BOARD_HEIGHT_MM)).lastrowid
-            saved = []
-            for seq, (x1, y1, x2, y2) in enumerate(points, 1):
-                line_id = connection.execute(
-                    "INSERT INTO cut_lines (batch_id, seq, x1_mm, y1_mm, x2_mm, y2_mm, jig_x1_mm, jig_y1_mm, jig_x2_mm, jig_y2_mm) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (batch_id, seq, x1, y1, x2, y2, x1, -y1, x2, -y2)).lastrowid
-                saved.append({"line_id": line_id, "seq": seq})
-        return {"batch_id": batch_id, "lines": saved}, 201
+            return save_batch(connection, points), 201
 
-    @app.get("/api/lines/<int:line_id>")
-    def line_detail(line_id):
-        connection = database()
-        row = line_or_404(connection, line_id)
-        measurement = connection.execute(
-            "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE line_id = ?", (line_id,)
-        ).fetchone()
-        return {**dict(row), "measurable": measurable(connection, line_id),
-                "measurement": dict(measurement) if measurement else None}
-
-    @app.put("/api/lines/<int:line_id>/measurement")
-    def save_measurement(line_id):
-        """사람이 잰 절단 결과 저장. 처음이면 새로 넣고, 있으면 고치고 updated_at을 바꾼다."""
-        cut_result, depth, memo = validate_measurement(request.get_json(silent=True))
-        with database() as connection:
-            line_or_404(connection, line_id)
-            if not measurable(connection, line_id):
-                abort(409, description="로봇이 실제로 자른 선만 측정값을 넣을 수 있어요(공중 따라가기는 안 돼요).")
-            connection.execute(
-                "INSERT INTO cut_measurements (line_id, cut_result, depth_mm, memo) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(line_id) DO UPDATE SET cut_result = excluded.cut_result, depth_mm = excluded.depth_mm, "
-                "memo = excluded.memo, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')",
-                (line_id, cut_result, depth, memo),
-            )
-            saved = connection.execute(
-                "SELECT cut_result, depth_mm, memo, measured_at, updated_at FROM cut_measurements WHERE line_id = ?", (line_id,)
-            ).fetchone()
-        return dict(saved)
+    def save_batch(connection, points, order_id=None, sheet_no=None, material_key=None):
+        """묶음 1개 + 절단선 N개 저장. 좌표는 지그 좌표 (x, −y)로, 계획 값(길이·패스·속도·예상 시간)을 같이 남긴다.
+        돌려주는 선 좌표는 화면 좌표(로봇에 보낼 때 그대로 씀)."""
+        batch_id = connection.execute(
+            "INSERT INTO cut_batches (status, order_id, sheet_no, material_key) VALUES ('queued', ?, ?, ?)",
+            (order_id, sheet_no, material_key)).lastrowid
+        values = cutcell.read_values()
+        saved = []
+        for seq, (x1, y1, x2, y2) in enumerate(points, 1):
+            plan = cutcell.plan_stroke(material_key, x1, y1, x2, y2, values=values)
+            columns = ["batch_id", "order_id", "sheet_no", "seq", "part_id", "material_key", *plan]
+            row = [batch_id, order_id, sheet_no, seq, f"T{sheet_no}" if sheet_no else None, material_key, *plan.values()]
+            stroke_pk = connection.execute(
+                f"INSERT INTO strokes ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})", row).lastrowid
+            saved.append({"line_id": stroke_pk, "seq": seq, "x1": x1, "y1": y1, "x2": x2, "y2": y2})
+        return {"batch_id": batch_id, "lines": saved}
 
     @app.post("/api/orders")
     def create_order():
-        """주문서 "확인": {counts: {A: n, ...}} (모양마다 0~5, 전체 2~8). 주문번호를 붙이고 그때 tile.json 선을 같이 남긴다."""
+        """주문서 "확인": {counts: {A: n, ...}, material_key: 폼보드|데코타일} (모양마다 0~5, 전체 2~8).
+        주문번호를 붙이고 그때 tile.json 선을 같이 남긴다. 판(sheets)과 결과 입력 자리(parts)도 만든다."""
         data = request.get_json(silent=True)
         counts = data.get("counts") if isinstance(data, dict) else None
         if not isinstance(counts, dict) or set(counts) - set(TILE_TYPES):
@@ -226,17 +194,26 @@ def create_app():
         total = sum(counts.values())
         if not ORDER_TOTAL_MIN <= total <= ORDER_TOTAL_MAX:
             abort(400, description=f"전체 {ORDER_TOTAL_MIN}~{ORDER_TOTAL_MAX}장이어야 해요.")
+        material = data.get("material_key")
+        connection = database()
+        if not isinstance(material, str) or connection.execute(
+                "SELECT 1 FROM materials WHERE material_key = ?", (material,)).fetchone() is None:
+            abort(400, description="소재를 골라야 해요(폼보드 또는 데코타일).")
         try:
             types = json.loads(TILE_TYPES_PATH.read_text(encoding="utf-8"))["types"]
         except (OSError, ValueError, KeyError):
             abort(500, description="tile.json을 읽지 못했어요.")
-        with database() as connection:
-            order_id = connection.execute("INSERT INTO orders (total_tiles) VALUES (?)", (total,)).lastrowid
+        with connection:
+            order_id = connection.execute("INSERT INTO orders (total_tiles, material_key) VALUES (?, ?)",
+                                          (total, material)).lastrowid
+            item_no = 0
             for tile_type in TILE_TYPES:
                 if counts.get(tile_type):
+                    item_no += 1
                     connection.execute(
-                        "INSERT INTO order_items (order_id, tile_type, count, cuts_json) VALUES (?, ?, ?, ?)",
-                        (order_id, tile_type, counts[tile_type], json.dumps(types[tile_type]["cuts"])))
+                        "INSERT INTO order_items (order_id, item_no, name, qty, cuts_json) VALUES (?, ?, ?, ?, ?)",
+                        (order_id, item_no, tile_type, counts[tile_type], json.dumps(types[tile_type]["cuts"])))
+            cutcell.make_sheets(connection, order_id)
             row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
         return dict(row), 201
 
@@ -246,9 +223,101 @@ def create_app():
         row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
         if row is None:
             abort(404, description=f"#{order_id} 주문이 없어요.")
-        items = connection.execute("SELECT tile_type, count FROM order_items WHERE order_id = ? ORDER BY tile_type",
+        items = connection.execute("SELECT item_no, name, qty FROM order_items WHERE order_id = ? ORDER BY item_no",
                                    (order_id,)).fetchall()
-        return {**dict(row), "items": [dict(item) for item in items]}
+        return {**dict(row), "items": [dict(item) for item in items], "tiles": order_tiles(connection, order_id)}
+
+    def order_tiles(connection, order_id):
+        """판(타일)마다 상태: 그 판의 마지막 묶음 상태. 묶음이 없으면 waiting.
+        묶음이 running인데 로봇 스크립트가 안 돌고 있으면(화면을 떠나 남은 선을 못 보냄) incomplete.
+        result = 사람이 넣은 결과(관통·품질·밀림·메모), 없으면 None."""
+        from safe_arm_link import is_running
+        last = {row["sheet_no"]: row["status"] for row in connection.execute(
+            "SELECT sheet_no, status FROM cut_batches WHERE order_id = ? ORDER BY batch_id", (order_id,))}
+        parts = {row["sheet_no"]: row for row in connection.execute(
+            "SELECT sheet_no, through_checked, quality_score, slip, inspector, checked_at, note FROM parts WHERE order_id = ?",
+            (order_id,))}
+        # 자동값(읽기 전용): 마지막 완료 묶음의 도착 오차 최대, 로봇 관통 판정(아직 line_cut.py에 없음 → None)
+        auto = {row["sheet_no"]: {"arrive_err_mm": row["arrive"], "through_auto": row["through"], "passes_done": row["passes"]}
+                for row in connection.execute(
+                    """SELECT b.sheet_no, max(s.arrive_err_mm) AS arrive, min(s.through_auto) AS through, sum(s.passes_done) AS passes
+                       FROM cut_batches b JOIN strokes s USING (batch_id)
+                       WHERE b.order_id = ? AND b.status = 'completed'
+                         AND b.batch_id = (SELECT max(batch_id) FROM cut_batches x WHERE x.order_id = b.order_id
+                                           AND x.sheet_no = b.sheet_no AND x.status = 'completed')
+                       GROUP BY b.sheet_no""", (order_id,))}
+        tiles = []
+        for sheet_no, (_item, tile_type, _cuts, _copy) in enumerate(cutcell.order_sequence(connection, order_id), 1):
+            status = last.get(sheet_no, "waiting")
+            if status in ("queued", "running"):
+                status = "running" if is_running() else "incomplete"
+            part = parts.get(sheet_no)
+            result = dict(part) if part and part["checked_at"] else None
+            if result:
+                result.pop("sheet_no")
+            tiles.append({"tile_no": sheet_no, "tile_type": tile_type, "status": status, "result": result,
+                          "auto": auto.get(sheet_no)})
+        return tiles
+
+    @app.post("/api/orders/<int:order_id>/tiles/<int:tile_no>/start")
+    def start_order_tile(order_id, tile_no):
+        """주문서 ③ "작업 시작": 그 판(타일) 모양의 선(주문 당시 tile.json)을 묶음 1개로 저장하고 선 번호를 돌려준다.
+        로봇에 보내는 것은 화면이 선마다 POST /api/robot/follow-line으로 한다(작업 페이지와 같은 길). 소재 = 주문 소재."""
+        with database() as connection:
+            row = connection.execute("SELECT status, material_key FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+            if row is None:
+                abort(404, description=f"#{order_id} 주문이 없어요.")
+            if row["material_key"] is None:
+                abort(409, description=f"#{order_id} 주문은 소재가 정해지지 않아(12-16 이전 주문) 재단할 수 없어요.")
+            sequence = cutcell.order_sequence(connection, order_id)
+            if not 1 <= tile_no <= len(sequence):
+                abort(400, description=f"타일 번호는 1~{len(sequence)}이어야 해요.")
+            done = connection.execute("SELECT 1 FROM cut_batches WHERE order_id = ? AND sheet_no = ? AND status = 'completed'",
+                                      (order_id, tile_no)).fetchone()
+            if done:
+                abort(409, description=f"{tile_no}번 타일은 이미 끝났어요.")
+            _item, tile_type, cuts, _copy = sequence[tile_no - 1]
+            points = [(*cut["from"], *cut["to"]) for cut in cuts]
+            saved = save_batch(connection, points, order_id, tile_no, row["material_key"])
+            connection.execute("UPDATE orders SET status = 'running' WHERE order_id = ? AND status = 'planned'", (order_id,))
+        return {**saved, "tile_no": tile_no, "tile_type": tile_type}, 201
+
+    @app.put("/api/orders/<int:order_id>/tiles/<int:tile_no>/result")
+    def save_tile_result(order_id, tile_no):
+        """사람 결과 입력(타일 1장마다, 12-16 사용자 결정): {through_checked: bool, quality_score: 1~5, slip: bool,
+        inspector?: 글자, note?: 글자}. 그 타일 재단이 끝난(완료) 뒤에만. 다시 보내면 고친다."""
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) - {"through_checked", "quality_score", "slip", "inspector", "note"}:
+            abort(400, description="through_checked, quality_score, slip, inspector, note만 보낼 수 있어요.")
+        if type(data.get("through_checked")) is not bool or type(data.get("slip")) is not bool:
+            abort(400, description="관통 여부와 밀림 여부는 예/아니오로 골라야 해요.")
+        score = data.get("quality_score")
+        if type(score) is not int or not 1 <= score <= 5:
+            abort(400, description="품질 점수는 1~5 중 하나를 골라야 해요.")
+        texts = {}
+        for key, limit in (("inspector", NAME_MAX), ("note", MEMO_MAX)):
+            value = data.get(key)
+            if value is not None and not isinstance(value, str):
+                abort(400, description=f"{key}는 글자여야 해요.")
+            value = (value or "").strip() or None
+            if value and len(value) > limit:
+                abort(400, description=f"{'확인자' if key == 'inspector' else '메모'}는 {limit}자까지 쓸 수 있어요.")
+            texts[key] = value
+        with database() as connection:
+            part = connection.execute("SELECT 1 FROM parts WHERE order_id = ? AND sheet_no = ?", (order_id, tile_no)).fetchone()
+            if part is None:
+                abort(404, description=f"#{order_id} 주문의 {tile_no}번 타일이 없어요.")
+            done = connection.execute("SELECT 1 FROM cut_batches WHERE order_id = ? AND sheet_no = ? AND status = 'completed'",
+                                      (order_id, tile_no)).fetchone()
+            if not done:
+                abort(409, description=f"{tile_no}번 타일은 재단이 끝난 뒤에 결과를 넣을 수 있어요.")
+            connection.execute(
+                """UPDATE parts SET through_checked = ?, quality_score = ?, slip = ?, inspector = ?, note = ?,
+                       checked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE order_id = ? AND sheet_no = ?""",
+                (int(data["through_checked"]), score, int(data["slip"]), texts["inspector"], texts["note"], order_id, tile_no))
+            saved = connection.execute("SELECT through_checked, quality_score, slip, inspector, checked_at, note FROM parts "
+                                       "WHERE order_id = ? AND sheet_no = ?", (order_id, tile_no)).fetchone()
+        return dict(saved)
 
     @app.get("/api/hmi/config")
     def hmi_config():
@@ -302,62 +371,6 @@ def create_app():
         snapshot["blade_error"] = blade().error
         return snapshot
 
-    @app.get("/api/lines")
-    def list_lines():
-        """선 기록 최신순 목록(로그 페이지). status(결과)와 line_id(번호, 정확히 일치)로 거를 수 있다."""
-        try:
-            limit = int(request.args.get("limit", 50))
-            offset = int(request.args.get("offset", 0))
-            line_id = request.args.get("line_id")
-            line_id = None if line_id in (None, "") else int(line_id)
-        except ValueError:
-            abort(400, description="limit, offset, line_id는 정수여야 해요.")
-        if not 1 <= limit <= 200 or not 0 <= offset <= 2**63 - 1:
-            abort(400, description="limit은 1~200, offset은 0 이상이어야 해요.")
-        status = request.args.get("status") or None
-        if status is not None and status not in LINE_STATUSES:
-            abort(400, description="status가 올바르지 않아요.")
-        where, params = [], []
-        if status:
-            where.append("status = ?")
-            params.append(status)
-        if line_id is not None:
-            if not 0 <= line_id <= 2**63 - 1:
-                abort(400, description="번호가 올바르지 않아요.")
-            where.append("line_id = ?")
-            params.append(line_id)
-        clause = (" WHERE " + " AND ".join(where)) if where else ""
-        connection = database()
-        rows = connection.execute(
-            "SELECT line_id, batch_id, seq, x1_mm, y1_mm, x2_mm, y2_mm, status, message, created_at, started_at, ended_at "
-            f"FROM cut_lines{clause} ORDER BY line_id DESC LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        ).fetchall()
-        total = connection.execute(f"SELECT count(*) FROM cut_lines{clause}", params).fetchone()[0]
-        return {"lines": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
-
-    @app.post("/api/logs/reset")
-    def reset_logs():
-        """작업 기록 전체 삭제(묶음·선·실행·샘플·옮기기·측정·이벤트). 주문서와 보정값은 남긴다.
-        지우기 전에 DB 전체를 instance/backups/에 날짜·시각 이름으로 백업한다."""
-        if request.get_json(silent=True) != {"confirm": True}:
-            abort(400, description="초기화하려면 confirm: true를 보내야 해요.")
-        from safe_arm_link import is_running
-        if is_running():
-            abort(409, description="로봇이 움직이는 중에는 기록을 지울 수 없어요.")
-        backup_dir = db_path.parent / "backups"   # DB 파일 옆 backups/ (기본: instance/backups)
-        backup_dir.mkdir(parents=True, exist_ok=True)
-        backup_path = backup_dir / f"cutting-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"
-        connection = database()
-        with sqlite3.connect(backup_path) as backup:
-            connection.backup(backup)
-        backup.close()
-        with connection:
-            deleted = connection.execute("SELECT count(*) FROM cut_lines").fetchone()[0]
-            connection.execute("DELETE FROM events")
-            connection.execute("DELETE FROM cut_batches")   # 선·실행·샘플·옮기기·측정은 따라 지워진다(ON DELETE CASCADE)
-            connection.execute("DELETE FROM sqlite_sequence WHERE name IN "
-                               "('cut_batches', 'cut_lines', 'cut_runs', 'transfers', 'events')")
     # ── 로봇 상태 페이지 3D 그림 (읽기 전용) ──
     @app.get("/api/robot/model")
     def robot_model_info():
@@ -397,6 +410,153 @@ def create_app():
         return Response(events(), mimetype="text/event-stream",
                         headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
+    # ── 개발자 페이지 > 데이터 분석 (읽기 전용 집계) ──
+    @app.get("/api/analysis")
+    def analysis_summary():
+        """기간(today/7d/30d/all) 안의 선 결과 요약, 날짜별 결과, 실패·중단 원인과 목록, 주문별 진행.
+        날짜는 한국 시간(UTC+9) 기준. 선의 날짜 = 시작 시각(없으면 만든 시각). 대기 중인 선은 세지 않는다."""
+        period = request.args.get("period", "7d")
+        days = {"today": 1, "7d": 7, "30d": 30, "all": None}
+        if period not in days:
+            abort(400, description="period는 today, 7d, 30d, all 중 하나예요.")
+        connection = database()
+        day_of = "date(COALESCE(l.started_at, l.created_at), '+9 hours')"
+        today = connection.execute("SELECT date('now', '+9 hours')").fetchone()[0]
+        if days[period] is None:
+            first = connection.execute(f"SELECT MIN({day_of}) FROM strokes l WHERE l.status != 'waiting'").fetchone()[0]
+            start = first or today
+        else:
+            start = connection.execute("SELECT date(?, ?)", (today, f"-{days[period] - 1} days")).fetchone()[0]
+        lines = connection.execute(
+            f"""SELECT l.stroke_pk AS line_id, l.batch_id, l.seq, l.status, l.message, l.start_x AS x1_mm, -l.start_y AS y1_mm,
+                       l.end_x AS x2_mm, -l.end_y AS y2_mm, l.mode,
+                       COALESCE(l.started_at, l.created_at) AS at, {day_of} AS day, b.order_id, b.sheet_no AS tile_no
+                FROM strokes l JOIN cut_batches b ON b.batch_id = l.batch_id
+                WHERE l.status != 'waiting' AND {day_of} BETWEEN ? AND ?
+                ORDER BY at DESC, l.stroke_pk DESC""", (start, today)).fetchall()
+
+        counts = {status: 0 for status in ("completed", "failed", "aborted", "running")}
+        daily = {}
+        day = start
+        while day <= today:   # 빈 날도 0으로 채움
+            daily[day] = {"completed": 0, "failed": 0, "aborted": 0}
+            day = connection.execute("SELECT date(?, '+1 day')", (day,)).fetchone()[0]
+        causes = {}
+        for line in lines:
+            counts[line["status"]] = counts.get(line["status"], 0) + 1
+            if line["status"] in daily.get(line["day"], {}):
+                daily[line["day"]][line["status"]] += 1
+            if line["status"] in ("failed", "aborted"):
+                message = line["message"] or "이유 없음"
+                key = message.split(":", 1)[0] if message.startswith("종료 코드") else message   # 종료 코드별로 묶음
+                cause = causes.setdefault(key, {"cause": key, "failed": 0, "aborted": 0})
+                cause[line["status"]] += 1
+        finished = counts["completed"] + counts["failed"] + counts["aborted"]
+
+        tile_types = {}
+        def tile_type(order_id, tile_no):
+            if order_id not in tile_types:
+                tile_types[order_id] = [name for _item, name, _cuts, _copy in cutcell.order_sequence(connection, order_id)]
+            types = tile_types[order_id]
+            return types[tile_no - 1] if tile_no and 0 < tile_no <= len(types) else None
+
+        problems = [{
+            "line_id": line["line_id"], "batch_id": line["batch_id"], "seq": line["seq"], "status": line["status"],
+            "message": line["message"], "at": line["at"], "order_id": line["order_id"], "tile_no": line["tile_no"],
+            "tile_type": tile_type(line["order_id"], line["tile_no"]) if line["order_id"] else None,
+            "line": [line["x1_mm"], line["y1_mm"], line["x2_mm"], line["y2_mm"]],
+        } for line in lines if line["status"] in ("failed", "aborted")][:100]
+
+        orders = []
+        shapes = {}
+        for order in connection.execute(
+                "SELECT order_id, created_at, total_tiles, status FROM orders "
+                "WHERE date(created_at, '+9 hours') BETWEEN ? AND ? ORDER BY order_id DESC", (start, today)):
+            batches = connection.execute("SELECT sheet_no AS tile_no, status FROM cut_batches WHERE order_id = ? ORDER BY batch_id",
+                                         (order["order_id"],)).fetchall()
+            done = {batch["tile_no"] for batch in batches if batch["status"] == "completed"}
+            for batch in batches:
+                name = tile_type(order["order_id"], batch["tile_no"])
+                if name and batch["status"] in ("completed", "failed", "aborted"):
+                    shape = shapes.setdefault(name, {"tile_type": name, "tries": 0, "completed": 0})
+                    shape["tries"] += 1
+                    shape["completed"] += batch["status"] == "completed"
+            orders.append({**dict(order), "done_tiles": len(done), "tries": len(batches),
+                           "problem_tries": sum(batch["status"] in ("failed", "aborted") for batch in batches)})
+        estops = connection.execute(
+            "SELECT COUNT(*) FROM events WHERE kind = 'estop_pressed' AND date(occurred_at, '+9 hours') BETWEEN ? AND ?",
+            (start, today)).fetchone()[0]
+        return {
+            "period": period, "from": start, "to": today,
+            "summary": {**counts, "finished": finished, "estops": estops,
+                        "success_rate": counts["completed"] / finished if finished else None},
+            "daily": [{"day": day, **values} for day, values in daily.items()],
+            "causes": sorted(causes.values(), key=lambda c: -(c["failed"] + c["aborted"])),
+            "problems": problems,
+            "orders": orders,
+            "shapes": [shapes[name] for name in sorted(shapes)],
+        }
+
+    @app.get("/api/lines")
+    def list_lines():
+        """선 기록 최신순 목록(로그 페이지). status(결과)와 line_id(번호, 정확히 일치)로 거를 수 있다."""
+        try:
+            limit = int(request.args.get("limit", 50))
+            offset = int(request.args.get("offset", 0))
+            line_id = request.args.get("line_id")
+            line_id = None if line_id in (None, "") else int(line_id)
+        except ValueError:
+            abort(400, description="limit, offset, line_id는 정수여야 해요.")
+        if not 1 <= limit <= 200 or not 0 <= offset <= 2**63 - 1:
+            abort(400, description="limit은 1~200, offset은 0 이상이어야 해요.")
+        status = request.args.get("status") or None
+        if status is not None and status not in LINE_STATUSES:
+            abort(400, description="status가 올바르지 않아요.")
+        where, params = [], []
+        if status:
+            where.append("status = ?")
+            params.append(status)
+        if line_id is not None:
+            if not 0 <= line_id <= 2**63 - 1:
+                abort(400, description="번호가 올바르지 않아요.")
+            where.append("stroke_pk = ?")
+            params.append(line_id)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        connection = database()
+        rows = connection.execute(
+            "SELECT stroke_pk AS line_id, batch_id, seq, start_x AS x1_mm, -start_y AS y1_mm, end_x AS x2_mm, -end_y AS y2_mm, "
+            "status, message, created_at, started_at, ended_at, mode, result "
+            f"FROM strokes{clause} ORDER BY stroke_pk DESC LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        ).fetchall()
+        total = connection.execute(f"SELECT count(*) FROM strokes{clause}", params).fetchone()[0]
+        return {"lines": [dict(row) for row in rows], "total": total, "limit": limit, "offset": offset}
+
+    @app.post("/api/logs/reset")
+    def reset_logs():
+        """작업 기록 전체 삭제(묶음·절단선·패스·힘·이상·옮기기·이벤트, 사람 결과). 주문서·판·소재·보정값은 남긴다(주문 상태는 계획으로).
+        지우기 전에 DB 전체를 instance/backups/에 날짜·시각 이름으로 백업한다."""
+        if request.get_json(silent=True) != {"confirm": True}:
+            abort(400, description="초기화하려면 confirm: true를 보내야 해요.")
+        from safe_arm_link import is_running
+        if is_running():
+            abort(409, description="로봇이 움직이는 중에는 기록을 지울 수 없어요.")
+        backup_dir = db_path.parent / "backups"   # DB 파일 옆 backups/ (기본: instance/backups)
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        backup_path = backup_dir / f"cutting-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.db"
+        connection = database()
+        with sqlite3.connect(backup_path) as backup:
+            connection.backup(backup)
+        backup.close()
+        with connection:
+            deleted = connection.execute("SELECT count(*) FROM strokes").fetchone()[0]
+            connection.execute("DELETE FROM events")
+            connection.execute("UPDATE orders SET status = 'planned'")   # 타일 기록이 지워지니 주문도 계획 상태로
+            connection.execute("UPDATE sheets SET actual_total_s = NULL")
+            connection.execute("UPDATE parts SET through_checked = NULL, quality_score = NULL, slip = NULL, inspector = NULL, "
+                               "checked_at = NULL, note = NULL")   # 지운 재단의 사람 결과도 같이
+            connection.execute("DELETE FROM cut_batches")   # 절단선·패스·힘·이상·옮기기는 따라 지워진다(ON DELETE CASCADE)
+            connection.execute("DELETE FROM sqlite_sequence WHERE name IN ('cut_batches', 'strokes', 'anomalies', 'transfers', 'events')")
         return {"deleted": deleted, "backup": backup_path.name}
 
     @app.post("/api/estop")
@@ -411,7 +571,7 @@ def create_app():
         script_stopped = stop_script()   # 진행 중이던 선은 지켜보는 스레드가 aborted로 기록한다
         second_ok, second_error = monitor.move_stop() if script_stopped else (first_ok, first_error)
         records.add_event(app.config["DB_PATH"], "web", "estop_pressed", reason="operator",
-                          success=first_ok or second_ok, line_id=line_id,
+                          success=first_ok or second_ok, stroke_pk=line_id,
                           detail={"script_stopped": script_stopped, "error": None if (first_ok or second_ok) else first_error})
         if not (first_ok or second_ok):
             done = " 실행 중이던 로봇 스크립트는 끝냈어요." if script_stopped else ""
@@ -420,7 +580,7 @@ def create_app():
 
     @app.get("/health")
     def health():
-        database().execute("SELECT 1 FROM cut_lines LIMIT 1").fetchone()
+        database().execute("SELECT 1 FROM strokes LIMIT 1").fetchone()
         return {"status": "ok"}
 
     return app

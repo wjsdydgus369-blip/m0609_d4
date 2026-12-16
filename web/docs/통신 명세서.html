@@ -377,13 +377,17 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
       <tr><td class="mono">GET /api/robot/joints/stream</td><td>태블릿</td><td>로봇 상태 페이지 3D 그림: 관절 6개(도)를 계속 보냄(SSE)</td><td class="num">초당 20번</td><td>읽기 전용</td></tr>
       <tr><td class="mono">GET /api/robot/model</td><td>태블릿</td><td>3D 그림용 로봇 구조(m0609.urdf), 칼끝 위치, 지그 자리</td><td>페이지 열 때</td><td></td></tr>
       <tr><td class="mono">POST /api/batches</td><td>태블릿</td><td>작업 시작: 대기열을 묶음 1개 + 선 N개로 저장, 선 번호 돌려줌</td><td>누를 때</td><td></td></tr>
-      <tr><td class="mono">POST /api/orders</td><td>태블릿</td><td>주문서 "확인": 모양별 개수 저장, 주문번호 돌려줌</td><td>누를 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/orders</td><td>태블릿</td><td>주문서 "확인": 소재·모양별 개수 저장, 주문번호 돌려줌</td><td>누를 때</td><td>400 소재 없음</td></tr>
+      <tr><td class="mono">PUT /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/result</td><td>태블릿</td><td>타일 결과 입력: 관통·품질 1~5·밀림·확인자·메모</td><td>타일 완료 뒤</td><td>409 아직 안 끝남</td></tr>
+      <tr><td class="mono">GET /api/materials</td><td>태블릿·노트북</td><td>소재 표</td><td>페이지 열 때</td><td></td></tr>
+      <tr><td class="mono">GET /api/cutcell/…</td><td>노트북</td><td>개발자 "재단 기록": 주문 목록, 주문 상세(판·절단선), 선 힘 그래프, 정지 이력</td><td>메뉴·주문·선 고를 때</td><td></td></tr>
+      <tr><td class="mono">POST /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/start</td><td>태블릿</td><td>주문서 ③ 작업 시작: 지금 타일 모양의 선을 묶음으로 저장 → 선마다 follow-line</td><td>누를 때</td><td>지금은 공중 따라가기</td></tr>
       <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음): 로봇에 <span class="mono">motion/move_stop</span>(stop_mode 1) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지</td><td>누를 때</td><td>정지 서비스가 없으면 503</td></tr>
-      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2, line_id}</span>를 safe_arm <span class="mono">line_follow.py</span>로 실행 (지그 위 5 mm 공중, 좌표는 (x, −y)로 넘김)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
+      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2, line_id}</span>를 safe_arm <span class="mono">line_cut.py x1 y1 x2 y2 --hmi --batch=묶음</span>으로 실제 재단 (12-16, 이전은 line_follow.py 공중)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
       <tr><td class="mono">GET /api/robot/follow-line</td><td>태블릿</td><td>실행 상태 <span class="mono">idle·running·done·failed·stopped</span> + 로그 마지막 12줄</td><td class="num">1초마다 (실행 중)</td><td></td></tr>
+      <tr><td class="mono">GET /api/analysis?period=</td><td>노트북</td><td>개발자 페이지 데이터 분석: 요약·날짜별 결과·실패 원인·주문별 진행·실패 목록</td><td>메뉴 열 때, 30초마다</td><td>읽기 전용</td></tr>
       <tr><td class="mono">GET /api/lines</td><td>태블릿</td><td>사용 이력 목록 (선 기준, 50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
       <tr><td class="mono">POST /api/logs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김)</td><td>누를 때</td><td></td></tr>
-      <tr><td class="mono">GET /api/lines/&lt;id&gt;, PUT …/measurement</td><td>—</td><td>선 한 개 + 측정값 / 측정값 저장 (자른 선만)</td><td>—</td><td>쓰는 화면 없음</td></tr>
       <tr><td class="mono">GET /health</td><td>서비스</td><td>서버 살아 있는지</td><td>켤 때</td><td></td></tr>
     </tbody>
   </table>
@@ -394,15 +398,17 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
   <table>
     <thead><tr><th>테이블</th><th>한 줄 = </th><th>주요 열</th><th>누가 쓰나</th></tr></thead>
     <tbody>
-      <tr><td class="mono">orders, order_items</td><td>주문서 한 건 / 모양 한 줄</td><td>주문번호, 시각, 전체 장수 / 모양, 개수, 그때 tile.json 선</td><td>태블릿 주문서 "확인"</td></tr>
-      <tr><td class="mono">cut_batches</td><td>"작업 시작" 한 번</td><td>타일 크기, 상태, 시각</td><td>태블릿 작업 시작</td></tr>
-      <tr><td class="mono">cut_lines</td><td>대기열의 선 하나</td><td>화면 좌표, 지그 좌표, 순서, 상태(<code>waiting</code>·<code>running</code>·<code>completed</code>·<code>failed</code>·<code>aborted</code>), 메시지, 시작·끝 시각</td><td>태블릿 작업 시작, 서버(로봇 스크립트 끝날 때)</td></tr>
+      <tr><td class="mono">materials</td><td>소재 (폼보드·데코타일)</td><td>두께, 끌기 속도(materials.py에서), 반복 시험 값(예정)</td><td>서버 시작 때</td></tr>
+      <tr><td class="mono">orders, order_items</td><td>주문 한 건 / 모양 한 줄</td><td>소재, 상태(planned·running·done), 판 수 / 모양, 장수, 그때 tile.json 선</td><td>태블릿 주문서 "확인"</td></tr>
+      <tr><td class="mono">sheets, parts</td><td>타일 1장 / 그 타일의 사람 결과</td><td>예상·실제 시간 / 관통, 품질 1~5, 밀림, 확인자, 메모</td><td>"확인" 때 만듦, 서버(실제 시간), 태블릿 ③ 결과 입력</td></tr>
+      <tr><td class="mono">cut_batches</td><td>"작업 시작" 한 번</td><td>상태, 주문·판, 소재</td><td>태블릿 작업 시작</td></tr>
+      <tr><td class="mono">strokes</td><td>절단선 하나</td><td>지그 좌표, 계획(길이·패스·속도·예상 시간), 상태, 결과, 종료 코드, 실제 시간, 도착 오차, 매트 높이</td><td>태블릿 작업 시작, 서버(스크립트 끝날 때)</td></tr>
+      <tr><td class="mono">stroke_passes, force_samples, anomalies</td><td>패스 요약 / 힘 CSV 한 줄 / 멈춤 한 건</td><td>힘 평균·최대·깊이 / 위치·힘 / 이유·그때 위치·힘</td><td>서버(line_cut.py 로그 + 힘 CSV)</td></tr>
       <tr><td class="mono">events</td><td>일어난 일 하나</td><td>종류(지금은 <code>estop_pressed</code>만), 시각, 진행 중이던 묶음·선</td><td>서버</td></tr>
-      <tr><td class="mono">cut_measurements</td><td>선 하나의 절단 결과 측정</td><td>잘린 정도(<code>full</code>·<code>partial</code>·<code>none</code>), 깊이 mm, 메모</td><td>(쓰는 화면 없음)</td></tr>
-      <tr><td class="mono">cut_runs, run_samples, transfers, calibrations</td><td>재단 실행 / 순간 위치·힘 / 옮기기 / 보정값</td><td>열만 있음 (<code>docs/DB 설계.md</code>)</td><td><span class="tag no">미구현</span> 로봇 → 웹 넘기는 방식 미정</td></tr>
+      <tr><td class="mono">tuning_trials, rls_estimates, transfers, calibrations</td><td>7번 튜닝 / 소재 추정 / 옮기기 / 보정값</td><td>열만 있음 (<code>docs/DB 설계.md</code>)</td><td><span class="tag no">미구현</span></td></tr>
     </tbody>
   </table>
-  <p>공중 따라가기(지금 HMI "작업 시작")는 재단 실행(<code>cut_runs</code>)에 넣지 않고 선 상태로만 남긴다.</p>
+  <p>12-16 재단셀 구조(팀원 설계안)로 바꿨다. 12-15까지의 기록은 서버가 켜질 때 옮겼고, 그때의 공중 따라가기 선은 <code>strokes.mode = air</code>.</p>
 
   <!-- 9 -->
   <h2 id="startup">9. 켜는 순서와 주의</h2>

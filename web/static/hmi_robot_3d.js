@@ -47,9 +47,46 @@ scene.add(sun);
 const grid = new THREE.GridHelper(1600, 16, 0x51606c, 0x2b353e);   // 칸 100 mm
 grid.rotation.x = Math.PI / 2;
 scene.add(grid);
-const axes = new THREE.AxesHelper(200);   // 베이스 X 빨강, Y 초록, Z 파랑
-axes.position.z = 1;
-scene.add(axes);
+
+// ── 좌표축 (X 빨강, Y 초록, Z 파랑 = 티칭 펜던트와 같은 색) ──
+const AXIS_COLORS = [0xff5a5f, 0x3ddc84, 0x4d9bff];
+const frames = [];   // 켜고 끄기용
+
+function textSprite(text, color) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128; canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+  ctx.font = "bold 40px sans-serif";
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.lineWidth = 8; ctx.strokeStyle = "rgba(10,14,18,.9)";
+  ctx.strokeText(text, 64, 32);
+  ctx.fillStyle = color; ctx.fillText(text, 64, 32);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas), depthTest: false }));
+  sprite.scale.set(56, 28, 1);
+  sprite.renderOrder = 10;
+  return sprite;
+}
+
+// 좌표계 하나: 원점에서 X·Y·Z 화살표 + 글자. axes를 안 주면 부모 그룹 축 그대로.
+function makeFrame(name, length, axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]) {
+  const group = new THREE.Group();
+  axes.forEach((axis, i) => {
+    const dir = new THREE.Vector3(...axis).normalize();
+    const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(), length, AXIS_COLORS[i], length * 0.18, length * 0.09);
+    arrow.traverse((node) => { if (node.material) { node.material.depthTest = false; node.renderOrder = 9; } });
+    const label = textSprite("XYZ"[i], "#" + AXIS_COLORS[i].toString(16).padStart(6, "0"));
+    label.position.copy(dir.clone().multiplyScalar(length + 18));
+    group.add(arrow, label);
+  });
+  const title = textSprite(name, "#e6edf3");
+  title.scale.set(96, 48, 1);
+  title.center.set(1.05, 1.1);   // 원점 왼쪽 아래에 이름
+  group.add(title);
+  frames.push(group);
+  return group;
+}
+
+scene.add(makeFrame("BASE", 150));
 
 const VIEWS = {
   front: { eye: [1000, -760, 640], target: [230, 0, 300] },
@@ -65,8 +102,13 @@ function setView(name) {
   controls.update();
 }
 
-document.querySelectorAll(".view-buttons button").forEach((button) => {
+document.querySelectorAll(".view-buttons button[data-view]").forEach((button) => {
   button.addEventListener("click", () => setView(button.dataset.view));
+});
+byId("axes-toggle").addEventListener("click", (event) => {
+  const on = event.currentTarget.getAttribute("aria-pressed") !== "true";
+  event.currentTarget.setAttribute("aria-pressed", String(on));
+  frames.forEach((frame) => { frame.visible = on; });
 });
 
 function resize() {
@@ -116,8 +158,11 @@ function addKnife(flange, tcp) {
   rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip.clone().normalize());
   const point = new THREE.Mesh(new THREE.SphereGeometry(8, 20, 12), new THREE.MeshStandardMaterial({ color: KNIFE, emissive: 0x5a3500 }));
   point.name = "knife-tip";   // 시험 때 칼끝 위치 확인용 (scene.getObjectByName)
+  // TCP 좌표계: 칼끝에 두고 축은 플랜지와 같은 방향 (TP A·B·C와 플랜지 자세가 같았음, robot_model.py)
+  const tcpFrame = makeFrame("TCP", 70);
+  tcpFrame.position.copy(tip);
   point.position.copy(tip);
-  flange.add(rod, point);
+  flange.add(rod, point, tcpFrame);
 }
 
 function addJig(jig) {
@@ -139,6 +184,12 @@ function addJig(jig) {
   const origin = new THREE.Mesh(new THREE.SphereGeometry(5, 16, 10), new THREE.MeshBasicMaterial({ color: 0xff5a5f }));
   origin.position.set(x0, y0, z + 1);   // 자재 원점(HMI 왼쪽 위 모서리)
   scene.add(tile, origin);
+  if (jig.frame) {
+    // 재단 스크립트가 등록하는 지그1 사용자 좌표계 (원점 JIG1_ORIGIN, 축은 set_user_cart_coord와 같은 계산)
+    const user = makeFrame("지그", 100, [jig.frame.x_axis, jig.frame.y_axis, jig.frame.z_axis]);
+    user.position.set(...jig.frame.origin);
+    scene.add(user);
+  }
   VIEWS.jig = { eye: [center.x + 380, center.y - 420, z + 360], target: [center.x, center.y, z] };
 }
 

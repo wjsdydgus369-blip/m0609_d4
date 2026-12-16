@@ -33,16 +33,21 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 - Flask Blueprint 하나에 API 2개가 있다.
   - `POST /api/robot/follow-line`
     - 받는 값: `{x1, y1, x2, y2, line_id}` (HMI 대기열과 같은 형식, mm, 0~150). `line_id`는 HMI가 작업 시작 때 `POST /api/batches`로 받은 선 번호(없어도 동작, 그때는 DB 기록 안 함)
-    - 하는 일: safe_arm의 `arm/src/cutter/test/line_follow.py`를 별도 프로세스로 실행한다.
+    - 하는 일: safe_arm의 `arm/src/cutter/cutter/logic/line_cut.py`(실제 재단, 12-16부터)를 별도 프로세스로 실행한다: `python3 -u line_cut.py x1 y1 x2 y2 --hmi --batch=<묶음 번호>`. 12-15까지는 `test/line_follow.py`(공중 따라가기)였다.
   - `GET /api/robot/follow-line`
-    - 돌려주는 값: `{state: idle|running|done|failed|stopped, line, lines}`. `lines`는 로그 마지막 12줄이다. `stopped` = 화면 비상정지로 끝냄.
+    - 돌려주는 값: `{state: idle|running|done|failed|stopped, line, line_id, lines, stage, exit_code}`. `lines`는 로그 마지막 12줄, `stage`는 마지막 `STAGE` 줄로 본 지금 단계(준비·회전·하강·패스 k/P). `stopped` = 화면 비상정지로 끝냄.
+  - `GET /api/robot/last-run` (12-16): 마지막 실행의 로그 200줄 + 뽑은 값(소재 설정, MAT_Z, 패스 줄, CSV 경로, 마지막 결과 줄). 개발자 페이지 "재단".
+  - `GET /api/cutting/config` (12-16): `materials.py`·`params.py`·`positions.py`(OVERRUN) 값, 읽기 전용.
 - 오류 응답:
   - 400: 숫자가 아님 / 점이 0~150 밖 / 두 점이 같음
   - 409: 이미 실행 중 / 이미 실행한 선
   - 404·400: `line_id`가 DB에 없음 / 좌표가 저장된 값과 다름
   - 503: safe_arm 스크립트가 없음
-- 좌표 변환: HMI 화면(Y 아래)을 safe_arm 자재 좌표(Y 위)로 바꿔 `(x, −y)`로 넘긴다.
-- 로그: `safe_arm/arm/src/cutter/logs/line_follow_<서버PID>_<번호>.log`
+- 좌표: HMI 화면 좌표를 그대로 넘기고 `--hmi`로 스크립트가 y 부호를 바꾼다(12-16). `--batch`는 그 선의 묶음 번호(같은 묶음이면 스크립트가 앞 선 매트 높이를 다시 씀).
+- 종료 코드: 0 → `completed`, 1(움직이기 전 중단)·2(재단 중 중단) → `failed`, 화면 비상정지로 끝냄 → `aborted`.
+- 결과 기록(12-16 재단셀 DB): 스크립트가 끝나면 `cutcell.record_run`이 로그(`소재`·`MAT_Z`·`STAGE 패스`·`기록`·`전체` 줄)와 힘 CSV(`logs/linecut_날짜_pid.csv`, 비상정지로 끝나 `기록` 줄이 없으면 같은 pid 이름)를 읽어 `strokes` 실제 열 · `stroke_passes` · `force_samples` · `anomalies`(종료 코드 2만) · `sheets.actual_total_s`를 채운다. 주문서에서 시작한 선은 `--material=주문 소재`도 넘긴다.
+- 화면 비상정지는 스크립트를 끝내므로 상승하지 않는다(칼이 그 자리에 남음).
+- 로그: `safe_arm/arm/src/cutter/logs/line_cut_web_<서버PID>_<번호>.log`
 - safe_arm 위치: 환경 변수 `SAFE_ARM_DIR`. 없으면 `~/ws_cobot_pjt/safe_arm`을 쓴다.
 
 **왜 이렇게 했나**
@@ -99,3 +104,5 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 - 12-15 오후: 이 노트북(5000)에 safe_arm 폴더(dev/arm 30df4ce)와 `SAFE_ARM_DIR` 설정 완료(systemd 서비스).
 - 12-15 오후: DB 기록 추가 — 작업 시작 → 묶음·선 저장, `follow-line`에 `line_id`, 스크립트가 끝나면 서버가 선 상태를 기록(종료 코드 0 → completed, 화면 비상정지 → aborted, 그 밖 → failed + 로그 마지막 줄). 공중 따라가기는 재단 기록(`cut_runs`)에 넣지 않는다. 자세한 것: `docs/DB_표_목록.md`.
 - 아직: 실제 로봇으로 "작업 시작"·화면 비상정지 시험.
+- 12-16: 실제 재단으로 교체(사용자 결정) — 팀원 12-16 모듈화 문서·dev/arm `76beed0`의 `line_cut.py`. 단계 표시(작업 페이지 대기열·주문서 ③), 패스 결과 `cut_runs` 저장, 개발자 페이지 "재단" 메뉴(설정값·마지막 실행). 모듈화 문서 2-10의 "중단돼도 종료 코드 0" 문제는 코드(76beed0)에서 이미 2로 고쳐져 있음.
+- 12-16 오후: DB를 팀원 재단셀 설계안 구조로 바꿈(`docs/DB 설계.md`). `line_id` = `strokes.stroke_pk`. 주문 소재를 `--material`로 넘김.
