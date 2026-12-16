@@ -23,7 +23,7 @@ function currentStudy() {
 }
 
 function renderTuning() {
-  const { studies, plan } = TUNE.data;
+  const { studies } = TUNE.data;
   const picker = byId("tune-studies");
   picker.replaceChildren(...studies.map((s) => {
     const button = el("button", { type: "button", role: "tab", "aria-selected": String(s.study === TUNE.study) }, s.study ?? "(이름 없음)");
@@ -45,29 +45,18 @@ function renderTuning() {
     return div;
   };
   if (!best) {
-    rows.replaceChildren(row("상태", trials.length ? "아직 조건을 지킨 시도가 없어요." : "실험 결과 없음", "planned"),
-      row("시작 조건", `${plan.speed.start} mm/s · ${plan.depth.start} mm (지금 설정)`));
+    rows.replaceChildren(row("상태", trials.length ? "아직 조건을 지킨 시도가 없어요." : "실험 결과 없음", "planned"));
   } else {
     const done = trials.filter((t) => t.state === "COMPLETE" || t.time_s !== null).length;
     rows.replaceChildren(row("연구", `${study.study}${best.material_key ? ` · ${best.material_key}` : ""}`),
       row("끄는 속도", `${fmt1(best.cut_speed_mm_s)} mm/s`, "measured"),
       row("1회 깊이", `${Number(best.step_mm).toFixed(2)} mm`, "measured"),
-      row(`시험 선 ${plan.line_mm} mm 시간`, secText(best.time_s), "measured"),
+      row("시간", secText(best.time_s), "measured"),
       row("품질 · 밀림", `${best.quality ?? "—"} / 5 · ${best.slip === null ? "—" : best.slip ? "밀림" : "없음"}`),
       row("시도", `#${best.trial_no} (기록된 시도 ${done}개 중)${study.best_from === "computed" ? " · 웹이 계산" : ""}`));
   }
 
-  // 탐색 범위 · 조건 (팀원 문서 값)
-  byId("tune-plan-source").textContent = plan.source;
-  byId("tune-plan").replaceChildren(
-    row("끄는 속도", `${plan.speed.min} ~ ${plan.speed.max} mm/s, ${plan.speed.step}씩`),
-    row("1회 깊이", `${plan.depth.min} ~ ${plan.depth.max} mm, ${plan.depth.step}씩 (패스 수는 관통 판정으로)`),
-    row("목표", `시험 직선 ${plan.line_mm} mm 자르는 시간을 가장 짧게`),
-    row("지킬 조건", `정상 종료·관통, 걸림 정지 없음, 옆 힘 경고 없음, 밀림 없음, 품질 ${plan.quality_min} 이상`),
-    row("실패한 시도", `시간 ${plan.fail_time_s}초로 기록 (다음 제안이 피함)`),
-    row("처음 넓게 보기", `${plan.startup_trials}번, 그 뒤 TPE`));
-
-  drawTuneChart(trials, best, plan);
+  drawTuneChart(trials, best);
   renderTrialTable(trials, best);
 }
 
@@ -79,7 +68,7 @@ function trialKind(t) {
 function renderTrialTable(trials, best) {
   const body = byId("tune-trials");
   if (!trials.length) {
-    body.replaceChildren(emptyRow(9, "실험 결과 없음 (예정) — 팀원 tune.py 기록이 들어오면 여기에 쌓여요."));
+    body.replaceChildren(emptyRow(9, "실험 결과 없음 (예정)"));
     return;
   }
   body.replaceChildren(...trials.slice().reverse().map((t) => {
@@ -94,7 +83,7 @@ function renderTrialTable(trials, best) {
   }));
 }
 
-function drawTuneChart(trials, best, plan) {
+function drawTuneChart(trials, best) {
   const svg = byId("tune-chart"), tip = byId("tune-tip");
   tip.hidden = true;
   svg.replaceChildren();
@@ -102,11 +91,19 @@ function drawTuneChart(trials, best, plan) {
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   const m = { l: 52, r: 20, t: 14, b: 40 };
 
-  // 축 범위 = 탐색 범위 + 들어온 값 (범위를 넓혀도 점이 잘리지 않게)
+  const legend = byId("tune-legend");
+  legend.replaceChildren(...[["ok", "조건 충족"], ["bad", "조건 위반"], ["wait", "결과 기다림"], ["best", "최적"]].map(([k, text]) => {
+    const span = el("span", { class: "lg" }); span.append(el("i", { class: `dot ${k}` }), text); return span;
+  }));
+  // 축 범위 = 들어온 값만 (탐색 범위는 아직 안 정해짐, 12-16 팀원 답)
   const xs = trials.map((t) => t.cut_speed_mm_s).filter(Number.isFinite);
   const ys = trials.map((t) => t.step_mm).filter(Number.isFinite);
-  const xMin = Math.min(plan.speed.min, ...xs) - 0.5, xMax = Math.max(plan.speed.max, ...xs) + 0.5;
-  const yMin = Math.min(plan.depth.min, ...ys) - 0.25, yMax = Math.max(plan.depth.max, ...ys) + 0.25;
+  if (!xs.length || !ys.length) {
+    recSvg("text", { class: "empty-label", x: width / 2, y: height / 2, "text-anchor": "middle" }, svg, "실험 결과 없음 (예정)");
+    return;
+  }
+  const xMin = Math.min(...xs) - 0.5, xMax = Math.max(...xs) + 0.5;
+  const yMin = Math.min(...ys) - 0.25, yMax = Math.max(...ys) + 0.25;
   const X = (v) => m.l + (v - xMin) / (xMax - xMin) * (width - m.l - m.r);
   const Y = (v) => height - m.b - (v - yMin) / (yMax - yMin) * (height - m.t - m.b);
 
@@ -120,22 +117,6 @@ function drawTuneChart(trials, best, plan) {
   }
   recSvg("text", { class: "axis-label", x: (m.l + width - m.r) / 2, y: height - 6, "text-anchor": "middle" }, svg, "끄는 속도 (mm/s)");
   recSvg("text", { class: "axis-label", x: 12, y: m.t + 4 }, svg, "깊이 (mm)");
-  recSvg("rect", { class: "tune-range", x: X(plan.speed.min), y: Y(plan.depth.max),
-    width: X(plan.speed.max) - X(plan.speed.min), height: Y(plan.depth.min) - Y(plan.depth.max) }, svg);
-  // 시작 조건(지금 설정) 십자 표시
-  const sx = X(plan.speed.start), sy = Y(plan.depth.start);
-  recSvg("path", { class: "tune-start", d: `M${sx - 6} ${sy}h12M${sx} ${sy - 6}v12` }, svg);
-
-  const legend = byId("tune-legend");
-  legend.replaceChildren(...[["ok", "조건 충족"], ["bad", "조건 위반"], ["wait", "결과 기다림"], ["best", "최적"]].map(([k, text]) => {
-    const span = el("span", { class: "lg" }); span.append(el("i", { class: `dot ${k}` }), text); return span;
-  }), el("span", { class: "lg" }, "+ 시작 조건"));
-
-  if (!trials.length) {
-    recSvg("text", { class: "empty-label", x: (m.l + width - m.r) / 2, y: (m.t + height - m.b) / 2, "text-anchor": "middle" }, svg,
-      "실험 결과 없음 (예정)");
-    return;
-  }
   for (const t of trials) {
     if (!Number.isFinite(t.cut_speed_mm_s) || !Number.isFinite(t.step_mm)) continue;
     const cx = X(t.cut_speed_mm_s), cy = Y(t.step_mm), kind = trialKind(t);

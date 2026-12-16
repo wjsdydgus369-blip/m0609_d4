@@ -203,8 +203,8 @@
         </div>
         <p class="legend"><span class="key arrow"></span>절단선(순서 번호, 화살표 = 긋는 방향) <span class="key air"></span>공중 이동</p>
         <h3 class="sub-title">공중 이동 시간 비교 <span class="tag estimate">추정</span></h3>
-        <p class="note">이 주문: 경로 계획(OR-Tools)이 아직 연결되지 않아 <span class="tag planned">예정</span> · 아래는 팀원 벤치마크 30건 평균</p>
-        <div id="rec-travel" class="hbars"></div>
+        <p id="rec-travel-note" class="note"></p>
+        <div id="rec-travel-sheet" class="hbars"></div>
       </article>
 
       <article class="card rec-detail" hidden>
@@ -287,19 +287,14 @@
     </section>
 
     <section id="view-tuning" class="view records" hidden>
-      <article class="card">
+      <article class="card wide">
         <h2 class="card-title">현재 최적 조건 <small id="tune-study-label">Optuna · 조건을 지킨 시도 중 가장 빠른 것</small></h2>
         <div id="tune-studies" class="sheet-pick" role="tablist" aria-label="연구 고르기"></div>
         <dl id="tune-best" class="rows"></dl>
       </article>
 
-      <article class="card">
-        <h2 class="card-title">탐색 범위 · 조건 <small id="tune-plan-source"></small></h2>
-        <dl id="tune-plan" class="rows"></dl>
-      </article>
-
       <article class="card wide">
-        <h2 class="card-title">속도 × 1회 깊이 <small>점 = 시도 하나 · 점선 상자 = 탐색 범위</small></h2>
+        <h2 class="card-title">속도 × 1회 깊이 <small>점 = 시도 하나</small></h2>
         <p id="tune-legend" class="legend"></p>
         <div class="chart-wrap">
           <svg id="tune-chart" class="chart tune" role="img" aria-label="시도별 끄는 속도와 1회 깊이"></svg>

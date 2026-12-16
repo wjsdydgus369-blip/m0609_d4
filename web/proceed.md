@@ -503,6 +503,20 @@
     - 시험(도메인 81 가짜 출력 서비스): 닫기 → index 1 value 1, 1.0초 뒤 value 0. 열기 → index 2 같은 순서. 겹침 409, 잘못된 action 400. 두 화면에서 눌러 확인. 실제 로봇에는 아직 안 보냄.
     - 실제 서버 반영(로봇 idle 확인 → 재시작): 페이지·API 200, 작업 페이지·개발자 페이지에 그리퍼 버튼·킥백 잠금 줄 보임, `/api/status` kickback_lock null. 잘못된 action만 보내 400 확인(그리퍼 신호는 안 보냄). 그때 로봇 드라이버 꺼짐(robot_connected false).
 
+70. **(12-16) 팀원 order.py로 경로 비교 (사용자 결정: 비교·표시만, 주문서만, OR-Tools 설치)**
+    - order.py(dev/arm 8fc6e1b): 선 목록 → 자르는 순서·방향(GTSP). OR-Tools와 최근접+2-opt 중 짧은 쪽, 입력순과 비교. 계산만, 로봇 안 부름. 비용 = 공중 이동 + 칼날 회전(계산 추정).
+    - OR-Tools: `~/rokey_ws/ws_cobot_pjt/safe_arm/.venv_order`(safe_arm.sh order와 같은 곳)에 ortools 9.15 설치. 시스템 파이썬은 안 건드림.
+    - 트러블슈팅: `python3 -m venv`가 ensurepip 없음으로 실패 → 웹 .venv와 같은 방식으로 pip 없이 만든 뒤 `web/.venv/bin/python -m pip --python .venv_order/bin/python install ortools`.
+    - 웹: `cutcell.fill_paths` — 주문을 만들면 백그라운드 스레드에서 품목(모양)마다 order.py `--hmi --json`을 한 번 돌려 sheets(chosen_method, travel_input_s·nn2opt·ortools, solve_s)와 orders.path_json(추천 순서 등)을 채움. 주문 응답은 바로(0.03초). 자르는 순서·방향(strokes.seq·direction)은 바꾸지 않음.
+    - 화면: 재단 기록 B "공중 이동 시간 비교" — 이 판의 입력순/최근접+2-opt/OR-Tools(✓ = 고른 방법), 추천 순서(예: 4(역) → 2 → 3 → 1), 계산 시간. 아래에 팀원 벤치마크 30건. 시작 위치는 order.py 기본(자재 원점, 칼날 0°).
+    - 시험(테스트 서버, 테스트 폴더에 order.py 복사 + venv 링크): A·G·F 주문 → 품목 3개 모두 ortools, G: 입력순 11.2초 → 7.0초.
+
+71. **(12-16) Optuna 질문 답변 반영 — 맞지 않는 문구 빼기, 띄움 값 저장**
+    - 팀원 답(`팀원_질문_Optuna_12-16_답변.md`): 웹이 부르는 line_cut.py는 Optuna 문서 전제와 다름(끄는 속도·1회 깊이 인자 없음, 패스 수 고정, 21 N 규칙 없음 → 40 N·킥백). tune.py 등은 팀 저장소에 없음(권민석 님). 결과 전달은 "파일로 남기고 웹이 읽기" 제안. 경로 벤치마크 219/128/105초는 느린 속도(15 mm/s) 계산. "기록 먼저, Optuna 나중"(Study.add_trial) 제안. 결정은 김주환 님.
+    - 사용자 결정: 맞지 않는 문구는 화면에서 없앰. 조건 튜닝의 "탐색 범위 · 조건" 카드·점선 범위 상자·시작 조건 십자·"시험 선 105 mm" 문구 삭제(API `plan`·`TUNING_PLAN`도 삭제, 축은 들어온 값으로). 재단 기록 B의 팀원 벤치마크 30건 막대 삭제(`BENCHMARK` 삭제) → 이 판의 order.py 비교만 남김.
+    - "기록 먼저"에 빠져 있던 값: 마지막 패스 띄움. `strokes.mat_clear_mm` 추가(스크립트 "소재 … 띄움 x mm" 줄). 있는 DB에는 `cutcell.add_new_columns`가 서버 켤 때 ALTER TABLE로 붙임(CREATE TABLE IF NOT EXISTS는 열을 안 붙여서).
+    - 시험(테스트 서버): 가짜 재단 1선 → mat_clear_mm 0.4 저장. 페이지·API에 plan·benchmark 없음 확인. 화면 캡처는 중간에 세션이 끊겨 못 함(HTML·API로 확인).
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |

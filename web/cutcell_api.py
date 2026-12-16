@@ -16,8 +16,6 @@ import records
 
 bp = Blueprint("cutcell_api", __name__)
 FORCE_POINTS_MAX = 3000   # 그래프에 보낼 최대 점 수 (넘으면 고르게 솎음)
-BENCHMARK = {   # 팀원 계산(벤치마크 30건 평균, 계산 추정) — 재단셀_DB_UI_반영.md 화면 B
-    "travel_input_s": 219, "travel_nn2opt_s": 128, "travel_ortools_s": 105, "solve_s": 6.2, "n": 30}
 REFERENCE = {"pass1_max_n": 18.8, "pass3_max_n": 7.5}   # 팀원 실측 비교값(12-15) — 화면 D
 
 
@@ -96,7 +94,7 @@ def order_detail(order_id):
         s["samples"] = samples.get(s["stroke_pk"], 0)
         s["screen"] = [s["start_x"], -s["start_y"], s["end_x"], -s["end_y"]]
     _, params, positions = cutcell.read_values()
-    return {"order": order, "items": items, "sheets": sheets, "strokes": strokes, "benchmark": BENCHMARK,
+    return {"order": order, "items": items, "sheets": sheets, "strokes": strokes,
             "prep_s": cutcell.PREP_S, "move_speed_pct": params.get("MOVE_SPEED"), "overrun_mm": positions.get("OVERRUN")}
 
 
@@ -153,16 +151,6 @@ def transfer_list():
     return {"transfers": [dict(r) for r in rows], "script_ready": False}
 
 
-# 팀원 문서 "Optuna 절단 조건 탐색 · 경로 벤치마크 · 실험 방법"(12-15)의 config/tuning.yaml 값 — 화면 안내용.
-# 실제 tuning.yaml을 받으면 그 파일에서 읽도록 바꾼다.
-TUNING_PLAN = {
-    "source": "팀원 문서 12-15 (config/tuning.yaml)",
-    "speed": {"min": 3.0, "max": 8.0, "step": 0.5, "start": 5.0},
-    "depth": {"min": 1.5, "max": 3.0, "step": 0.25, "start": 2.5},
-    "quality_min": 4, "fail_time_s": 600, "startup_trials": 6, "line_mm": 105,
-}
-
-
 @bp.get("/api/cutcell/tuning")
 def tuning():
     """Optuna 시도 기록(tuning_trials). 연구(study)별로 묶고, 조건을 지킨 시도 중 가장 빠른 것을 best로 표시."""
@@ -178,4 +166,4 @@ def tuning():
         best = marked[-1] if marked else (min(ok, key=lambda t: t["time_s"]) if ok else None)
         result.append({"study": name, "trials": trials, "best_trial": best["trial_no"] if best else None,
                        "best_from": "is_best" if marked else ("computed" if best else None)})
-    return {"studies": result, "plan": TUNING_PLAN}
+    return {"studies": result}

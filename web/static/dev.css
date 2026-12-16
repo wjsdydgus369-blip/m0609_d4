@@ -265,3 +265,4 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 #tune-trials tr.best td { background: #1d3550; }
 .grip-row { display: flex; gap: 8px; margin: 10px 0 4px; }
 .grip-row .ghost { height: 34px; padding: 0 14px; font-size: 13px; }
+#rec-travel-sheet { margin-bottom: 14px; }

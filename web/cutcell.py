@@ -13,6 +13,7 @@ import os
 import re
 import runpy
 import sqlite3
+import subprocess
 from datetime import datetime
 from pathlib import Path
 
@@ -52,6 +53,18 @@ def read_values():
 OLD_TABLES = ("orders", "order_items", "cut_batches", "cut_lines", "cut_runs", "run_samples", "cut_measurements",
               "events", "transfers")
 ORDER_STATUS = {"received": "planned", "running": "running", "completed": "done"}
+
+
+# 표를 만든 뒤 추가한 열 (CREATE TABLE IF NOT EXISTS는 있는 표에 열을 안 붙임). (표, 열, 타입)
+NEW_COLUMNS = [("strokes", "mat_clear_mm", "REAL")]   # 12-16: 마지막 패스 띄움 (Optuna "기록 먼저"에 필요)
+
+
+def add_new_columns(connection):
+    for table, column, kind in NEW_COLUMNS:
+        have = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if column not in have:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+    connection.commit()
 
 
 def needs_migration(connection):
@@ -177,6 +190,50 @@ def make_sheets(connection, order_id):
                            "VALUES (?, ?, ?, ?, ?, 0, ?)", (order_id, sheet_no, f"T{sheet_no}", item_no, copy, square))
 
 
+# ── 경로 계획 비교 (팀원 order.py, 12-16 사용자 결정: 비교·표시만, 자르는 순서는 바꾸지 않음, 주문서만) ──
+ORDER_PY = LOGIC_DIR / "order.py"
+ORDER_VENV_PY = SAFE_ARM / ".venv_order/bin/python"   # OR-Tools가 있는 가상환경(safe_arm.sh order와 같음). 없으면 python3 → 최근접+2-opt만
+ORDER_TIMEOUT_S = 60
+
+
+def run_order_py(cuts):
+    """선 목록(HMI 화면 좌표 {"from": [x, y], "to": [x, y]}) → order.py --hmi --json 결과(dict).
+    시작 위치는 order.py 기본값(자재 원점, 칼날 0°). 로봇·ROS는 부르지 않는다."""
+    python = str(ORDER_VENV_PY) if ORDER_VENV_PY.exists() else "python3"
+    text = "".join(f"{c['from'][0]} {c['from'][1]} {c['to'][0]} {c['to'][1]}\n" for c in cuts)
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    done = subprocess.run([python, "-u", str(ORDER_PY), "-", "--hmi", "--json"], input=text, capture_output=True,
+                          text=True, timeout=ORDER_TIMEOUT_S, env=env, cwd=str(LOGIC_DIR))
+    if done.returncode != 0:
+        raise RuntimeError((done.stderr or done.stdout).strip()[-300:] or f"order.py 종료 코드 {done.returncode}")
+    return json.loads(done.stdout.strip().splitlines()[-1])
+
+
+def fill_paths(db_path, order_id):
+    """주문의 품목(모양)마다 order.py를 한 번 돌려 sheets의 경로 비교 열과 orders.path_json을 채운다.
+    주문을 만든 뒤 백그라운드 스레드에서 부른다(OR-Tools는 품목마다 약 3초)."""
+    with sqlite3.connect(db_path, timeout=5) as c:
+        items = c.execute("SELECT item_no, name, cuts_json FROM order_items WHERE order_id = ? ORDER BY item_no",
+                          (order_id,)).fetchall()
+    results = {}
+    for item_no, name, cuts_json in items:
+        try:
+            results[item_no] = {"name": name, **run_order_py(json.loads(cuts_json))}
+        except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            results[item_no] = {"name": name, "error": str(error)[:300]}
+    with sqlite3.connect(db_path, timeout=5) as c:
+        for item_no, r in results.items():
+            cmp = r.get("compare") or {}
+            c.execute("""UPDATE sheets SET chosen_method = ?, travel_input_s = ?, travel_nn2opt_s = ?, travel_ortools_s = ?,
+                             solve_s = ? WHERE order_id = ? AND item_no = ?""",
+                      (r.get("method"), (cmp.get("input") or {}).get("time_s"), (cmp.get("nn2opt") or {}).get("time_s"),
+                       (cmp.get("ortools") or {}).get("time_s"), (cmp.get("ortools") or {}).get("calc_s"), order_id, item_no))
+        c.execute("UPDATE orders SET path_json = ? WHERE order_id = ?",
+                  (json.dumps({"tool": "order.py --hmi --json", "start": "자재 원점, 칼날 0° (order.py 기본)",
+                               "use": "비교·표시만 (자르는 순서는 그대로)", "items": results}, ensure_ascii=False), order_id))
+    return results
+
+
 # ── 결과 읽기 ──
 def parse_output(lines):
     """line_cut.py 표준 출력 → 소재·매트 높이·패스·CSV·마지막 줄."""
@@ -277,14 +334,15 @@ def record_run(connection, stroke_pk, code, aborted, lines, pid):
         """UPDATE strokes SET exit_code = ?, result = ?, passes_done = ?, actual_time_s = ?, log_file = ?, arrive_err_mm = ?,
                material_key = COALESCE(?, material_key), mat_z_mm = ?, mat_z_reused = ?,
                cut_speed_mm_s = COALESCE(?, cut_speed_mm_s), planned_passes = COALESCE(planned_passes, ?),
-               contact_force_n = ?, side_limit_n = ?, z_limit_n = ?, tcp_name = ?, dir_err_deg = ?, through_auto = ?
+               contact_force_n = ?, side_limit_n = ?, z_limit_n = ?, tcp_name = ?, dir_err_deg = ?, through_auto = ?,
+               mat_clear_mm = ?
            WHERE stroke_pk = ?""",
         (code, result, len(passes), (max(times) - min(times)) if times else None, str(csv_path) if csv_path else None,
          passes[-1]["arrive_err_mm"] if passes else None, material["name"] if material else None, parsed["mat_z"],
          int(parsed["mat_z_reused"]) if parsed["mat_z"] is not None else None,
          material["cut_vel_mm_s"] if material else None, material["passes"] if material else None,
          params.get("CONTACT_N"), params.get("SIDE_LIMIT"), params.get("Z_LIMIT"), params.get("TCP_NAME"),
-         parsed["dir_err_deg"], parsed["through"], stroke_pk))
+         parsed["dir_err_deg"], parsed["through"], material["mat_clear_mm"] if material else None, stroke_pk))
 
     # 힘 원본 + 패스별 요약
     start_xy = {}

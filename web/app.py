@@ -114,6 +114,7 @@ def create_app():
             print(f"[db] 재단셀 구조로 옮김: {moved}")
         else:
             database().executescript(schema.read_text(encoding="utf-8"))
+        cutcell.add_new_columns(database())
         cutcell.sync_materials(database())
         import records
         records.fail_unfinished(str(db_path))   # 전에 "작업 중"이던 선은 결과를 모름 → 실패
@@ -224,7 +225,16 @@ def create_app():
                         (order_id, item_no, tile_type, counts[tile_type], json.dumps(types[tile_type]["cuts"])))
             cutcell.make_sheets(connection, order_id)
             row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        # 경로 비교(order.py, 품목마다 약 3초)는 응답을 기다리게 하지 않으려고 뒤에서 채운다.
+        import threading
+        threading.Thread(target=fill_paths_safely, args=(order_id,), daemon=True).start()
         return dict(row), 201
+
+    def fill_paths_safely(order_id):
+        try:
+            cutcell.fill_paths(str(db_path), order_id)
+        except Exception as error:   # 계산 실패가 주문을 막지 않게
+            print(f"[order.py] #{order_id} 경로 비교 실패: {error}")
 
     @app.get("/api/orders/<int:order_id>")
     def order_detail(order_id):

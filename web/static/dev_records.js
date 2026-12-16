@@ -172,18 +172,39 @@ function renderSheet() {
   } else {
     row("선", `최근 ${REC.detail.strokes.length}개 중 마지막 묶음`);
   }
-  // 공중 이동 비교: 팀원 벤치마크 (추정)
-  const bench = REC.detail.benchmark;
-  const bars = [["입력순", bench.travel_input_s], ["최근접 + 2-opt", bench.travel_nn2opt_s], ["OR-Tools", bench.travel_ortools_s]];
-  const max = Math.max(...bars.map(([, v]) => v));
-  byId("rec-travel").replaceChildren(...bars.map(([name, v]) => {
+  // 공중 이동 비교: 이 판(order.py 계산) + 팀원 벤치마크 (둘 다 추정)
+  renderSheetTravel(sheet);
+}
+
+const METHOD_NAMES = { input: "입력순", nn2opt: "최근접 + 2-opt", ortools: "OR-Tools" };
+function hbarRows(bars, chosen) {
+  const max = Math.max(...bars.map(([, v]) => v || 0)) || 1;
+  return bars.map(([key, v]) => {
     const div = el("div", { class: "hbar" });
     const track = el("span", { class: "hbar-track" });
-    const fill = el("i", { style: `width:${(v / max) * 100}%` });
-    track.append(fill);
-    div.append(el("span", { class: "hbar-name" }, name), track, el("b", {}, `${v}초`));
+    if (v !== null && v !== undefined) track.append(el("i", { style: `width:${(v / max) * 100}%` }));
+    div.append(el("span", { class: "hbar-name" }, `${METHOD_NAMES[key]}${key === chosen ? " ✓" : ""}`), track,
+      el("b", {}, v === null || v === undefined ? "—" : `${v.toFixed(1)}초`));
     return div;
-  }), el("p", { class: "note" }, `OR-Tools는 입력순보다 ${Math.round((1 - bench.travel_ortools_s / bench.travel_input_s) * 100)}% 짧음 · 계산 평균 ${bench.solve_s}초 · ${bench.n}건 평균`));
+  });
+}
+
+function renderSheetTravel(sheet) {
+  const note = byId("rec-travel-note"), box = byId("rec-travel-sheet");
+  box.replaceChildren();
+  if (!sheet) { note.textContent = "작업 페이지 선은 경로 비교를 하지 않아요(주문서만)."; return; }
+  const path = REC.detail.order && REC.detail.order.path_json ? JSON.parse(REC.detail.order.path_json) : null;
+  const item = path && path.items ? path.items[String(sheet.item_no)] : null;
+  if (sheet.travel_input_s === null) {
+    note.textContent = item && item.error ? `이 판: 경로 계산 실패 — ${item.error}`
+      : "이 판: 경로 계산 중이거나 아직 없어요(주문을 만들면 order.py가 뒤에서 계산).";
+    return;
+  }
+  const order = item && item.order ? item.order.map((o) => `${o.line}${o.reverse ? "(역)" : ""}`).join(" → ") : "—";
+  note.textContent = `이 판 (${sheet.tile_type} 모양, 팀원 order.py · 시작 = 자재 원점·칼날 0°): 추천 순서 ${order}`
+    + `${sheet.solve_s !== null ? ` · OR-Tools 계산 ${sheet.solve_s.toFixed(1)}초` : ""} · 실제로 자르는 순서는 그대로예요.`;
+  box.replaceChildren(...hbarRows([["input", sheet.travel_input_s], ["nn2opt", sheet.travel_nn2opt_s],
+    ["ortools", sheet.travel_ortools_s]], sheet.chosen_method));
 }
 
 // ── C 절단선 표 ──

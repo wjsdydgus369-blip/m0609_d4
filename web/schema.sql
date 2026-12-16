@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS strokes (
     mat_z_mm REAL,         -- 웹: 매트 접촉 높이(지그 z)
     mat_z_reused INTEGER,  -- 웹: 앞 선 값을 다시 썼나
     contact_force_n REAL, side_limit_n REAL, z_limit_n REAL, tcp_name TEXT,   -- 웹: 그때 params.py 값
+    mat_clear_mm REAL,     -- 웹: 마지막 패스 띄움 mm (스크립트 "소재 …" 줄, 12-16 추가)
     UNIQUE (batch_id, seq)
 );
 CREATE INDEX IF NOT EXISTS strokes_order ON strokes (order_id, sheet_no);
