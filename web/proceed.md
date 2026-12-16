@@ -480,6 +480,10 @@
     - 문서: safe_arm_연동.md(종료 코드 3·4, 새 줄), DB 설계.md(arrive_err 뜻 확정, through·dir_err 출처).
     - 남음: 팀원 8fc6e1b 푸시 → 로봇 PC safe_arm 갱신. 옮기기 출력 형식 합의, 놓는 위치(552.83,−202.15 vs 585.50,−169.92), 데코타일 실측, order.py 연결.
 
+66. **(12-16) 실제 서버 반영 + 문서 정리**
+    - 로봇 idle·스크립트 없음 확인 → hyopdong-flask 재시작. 모든 페이지·새 API(tuning·events·transfers) 200, 조건 튜닝 메뉴 보임. 커밋 6c2975a 푸시.
+    - README: 개발자 메뉴(옮기기·조건 튜닝·시스템 이벤트), 진행 막대가 정해지는 방식, API 표에 events·transfers·tuning. 통신 명세서: 웹이 구독하는 토픽에 /dsr01/error·robot_disconnection, cutcell API 줄에 새 API.
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
