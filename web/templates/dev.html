@@ -370,6 +370,81 @@
       </article>
 
       <article class="card wide">
+        <h2 class="card-title">조건별 비교 <small>실제 재단으로 끝난 선만 · 공중 따라가기 기록은 뺌</small></h2>
+        <p id="cmp-note" class="note"></p>
+        <h3 class="sub-title">방향별 결과 <small>화면 기준 8방향 · 힘은 패스 기록(CSV)이 있는 선만</small></h3>
+        <table class="table cmp-dir">
+          <thead><tr><th>방향</th><th class="num">시도</th><th class="num">완료</th><th class="num">실패</th><th class="num">중단</th>
+            <th>성공률</th><th class="num">옆 힘 최대 (평균)</th><th class="num">끄는 힘 (평균)</th></tr></thead>
+          <tbody id="cmp-directions"></tbody>
+        </table>
+        <h3 class="sub-title">로봇 관통 판정 vs 사람 확인 <small>주문서 ③ 결과 입력한 타일 · 로봇 판정 = 그 타일 선이 모두 관통이면 관통</small></h3>
+        <div class="cmp-through">
+          <div class="kpi"><span>일치율</span><b id="cmp-agree">—</b><small id="cmp-agree-note">판정 있는 타일 중</small></div>
+          <table class="table cmp-matrix">
+            <thead><tr><th></th><th class="num">사람: 관통</th><th class="num">사람: 덜 잘림</th></tr></thead>
+            <tbody>
+              <tr><th>로봇: 관통</th><td class="num ok" id="cmp-yes_yes">—</td><td class="num bad" id="cmp-yes_no">—</td></tr>
+              <tr><th>로봇: 덜 잘림</th><td class="num bad" id="cmp-no_yes">—</td><td class="num ok" id="cmp-no_no">—</td></tr>
+            </tbody>
+          </table>
+          <div class="cmp-miss">
+            <b>서로 다른 타일</b>
+            <ul id="cmp-mismatches" class="causes"></ul>
+          </div>
+        </div>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">소재 · 속도별 비교 <small>실제 재단으로 끝난 선 · 소재 × 설정 끌기 속도 × 패스 수마다 한 줄</small></h2>
+        <p class="note">설정 속도는 safe_arm materials.py 값이라 지금은 소재마다 하나예요. 속도를 바꿔 재단한 기록이 쌓이면 줄이 늘어나요.
+          실제 끌기 속도 = 패스마다 끈 거리 ÷ 끌기 시간. 품질 · 밀림은 주문서 ③에서 결과를 입력한 타일만.</p>
+        <div class="table-scroll">
+          <table class="table cmp-mat">
+            <thead><tr><th>소재</th><th class="num">설정 속도</th><th class="num">패스</th><th class="num">선</th><th>성공률</th>
+              <th class="num">로봇 관통률</th><th class="num">실제 끌기 속도</th><th class="num">선 1개 시간</th><th class="num">실제 / 예상</th>
+              <th class="num">타일 1장 시간</th><th class="num">끄는 힘</th><th class="num">옆 힘 최대</th><th class="num">품질 (1~5)</th><th class="num">밀림</th></tr></thead>
+            <tbody id="cmp-materials"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">칼날 사용량 vs 끄는 힘 <small>전체 기간 · 점 = 선 1개</small></h2>
+        <div class="chart-wrap">
+          <svg id="blade-chart" class="chart scatter" role="img" aria-label="누적 재단 거리에 따른 선별 끄는 힘 평균 산점도"></svg>
+          <div id="blade-tip" class="chart-tip" hidden></div>
+        </div>
+        <p id="blade-note" class="note"></p>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">매트 접촉 높이 <small>접촉으로 새로 찾은 값 · 지그 z · 시간순</small></h2>
+        <div class="chart-wrap">
+          <svg id="matz-chart" class="chart scatter" role="img" aria-label="선별 매트 접촉 높이 시간순 산점도"></svg>
+          <div id="matz-tip" class="chart-tip" hidden></div>
+        </div>
+        <p id="matz-note" class="note"></p>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">판 위 재단선 지도 <small>실제 재단으로 끝난 선 최근 300개 · 화면 좌표 (왼쪽 위 원점)</small></h2>
+        <div class="map-row">
+          <div class="chart-wrap">
+            <svg id="line-map" class="line-map" viewBox="-12 -12 174 174" role="img" aria-label="150 × 150 mm 판 위 재단선, 결과별 색"></svg>
+            <div id="map-tip" class="chart-tip" hidden></div>
+          </div>
+          <div class="map-side">
+            <div class="legend" aria-label="범례">
+              <span><i class="dot ok"></i>완료</span><span><i class="dot fail"></i>실패</span><span><i class="dot abort"></i>중단</span>
+            </div>
+            <p id="map-note" class="note"></p>
+            <p class="note">같은 자리에서 실패 · 중단 선이 몰리면 판 고정이나 지그 · 매트 그 구역을 먼저 확인해요. 선에 손대면 번호와 결과가 보여요.</p>
+          </div>
+        </div>
+      </article>
+
+      <article class="card wide">
         <h2 class="card-title">실패·중단 목록 <small>최근 100개</small></h2>
         <table class="table">
           <thead><tr><th class="num">선</th><th>시각</th><th>결과</th><th>어디서</th><th>선 (mm)</th><th>메시지</th></tr></thead>

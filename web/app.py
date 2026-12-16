@@ -83,6 +83,199 @@ def blade():
     return _blade
 
 
+# ── 조건별 비교 (12-16, 데이터 분석): 실제 재단(mode cut)으로 끝난 선만 센다. 공중 따라가기 기록은 뺀다. ──
+DIRECTIONS = ["→", "↘", "↓", "↙", "←", "↖", "↑", "↗"]   # 화면 기준(Y 아래로 +), 45°씩, → = 0°
+
+
+def line_direction(x1, y1, x2, y2):
+    """화면 좌표 선의 방향 화살표 (8방향 중 가장 가까운 것)."""
+    angle = math.degrees(math.atan2(y2 - y1, x2 - x1))
+    return DIRECTIONS[round(angle / 45) % 8]
+
+
+def compare_conditions(connection, lines, start, today):
+    """① 방향별 성공률과 힘 ② 로봇 관통 판정과 사람 확인이 맞는 비율 (기간 = 데이터 분석 기간)."""
+    finished = [line for line in lines if line["mode"] == "cut" and line["status"] in ("completed", "failed", "aborted")]
+    forces = {}
+    ids = [line["line_id"] for line in finished]
+    for i in range(0, len(ids), 500):   # SQLite 변수 개수 제한
+        chunk = ids[i:i + 500]
+        marks = ",".join("?" * len(chunk))
+        for row in connection.execute(
+                f"""SELECT stroke_pk, max(lat_max) AS side_max, avg(abs(resist_mean)) AS along_mean
+                    FROM stroke_passes WHERE stroke_pk IN ({marks}) GROUP BY stroke_pk""", chunk):
+            forces[row["stroke_pk"]] = row
+    groups = {name: {"dir": name, "tries": 0, "completed": 0, "failed": 0, "aborted": 0, "_side": [], "_along": []}
+              for name in DIRECTIONS}
+    for line in finished:
+        group = groups[line_direction(line["x1_mm"], line["y1_mm"], line["x2_mm"], line["y2_mm"])]
+        group["tries"] += 1
+        group[line["status"]] += 1
+        force = forces.get(line["line_id"])
+        if force and force["side_max"] is not None:
+            group["_side"].append(force["side_max"])
+        if force and force["along_mean"] is not None:
+            group["_along"].append(force["along_mean"])
+    directions = []
+    for name in DIRECTIONS:
+        group = groups[name]
+        side, along = group.pop("_side"), group.pop("_along")
+        directions.append({**group, "success_rate": group["completed"] / group["tries"] if group["tries"] else None,
+                           "side_max_mean_n": sum(side) / len(side) if side else None,
+                           "along_mean_n": sum(along) / len(along) if along else None, "force_lines": len(side)})
+
+    # 타일 하나 = 사람 확인 1개. 로봇 판정 = 그 타일의 마지막 완료 묶음 선이 모두 관통(1)이면 관통,
+    # 하나라도 0이면 덜 잘림, 판정 없는 선이 있으면 모름 (주문서 ③ 결과 창의 "로봇 관통 판정"과 같은 규칙)
+    tiles = connection.execute(
+        """SELECT p.order_id, p.sheet_no, p.through_checked AS human,
+                  (SELECT CASE WHEN count(*) > 0 AND count(s.through_auto) = count(*) THEN min(s.through_auto) END
+                   FROM strokes s WHERE s.batch_id = (SELECT max(batch_id) FROM cut_batches x WHERE x.order_id = p.order_id
+                                                      AND x.sheet_no = p.sheet_no AND x.status = 'completed')) AS robot
+           FROM parts p
+           WHERE p.through_checked IS NOT NULL AND date(p.checked_at, '+9 hours') BETWEEN ? AND ?
+           ORDER BY p.checked_at DESC""", (start, today)).fetchall()
+    table = {"yes_yes": 0, "yes_no": 0, "no_yes": 0, "no_no": 0, "unknown": 0}   # 로봇_사람
+    mismatches = []
+    for tile in tiles:
+        if tile["robot"] is None:
+            table["unknown"] += 1
+            continue
+        key = ("yes" if tile["robot"] else "no") + "_" + ("yes" if tile["human"] else "no")
+        table[key] += 1
+        if key in ("yes_no", "no_yes"):
+            mismatches.append({"order_id": tile["order_id"], "tile_no": tile["sheet_no"],
+                               "robot": bool(tile["robot"]), "human": bool(tile["human"])})
+    judged = table["yes_yes"] + table["yes_no"] + table["no_yes"] + table["no_no"]
+    return {
+        "cut_lines": len(finished),
+        "materials": material_speeds(connection, ids),
+        "blade": blade_wear(connection),
+        "mat_z": mat_heights(connection, ids),
+        "map": [{"line": [line["x1_mm"], line["y1_mm"], line["x2_mm"], line["y2_mm"]], "status": line["status"],
+                 "line_id": line["line_id"]} for line in finished[:300]],
+        "directions": directions,
+        "through": {**table, "judged": judged,
+                    "agreement": (table["yes_yes"] + table["no_no"]) / judged if judged else None,
+                    "mismatches": mismatches[:50]},
+    }
+
+
+def _chunks(ids, size=500):
+    for i in range(0, len(ids), size):
+        chunk = ids[i:i + size]
+        yield chunk, ",".join("?" * len(chunk))
+
+
+def _avg(values):
+    values = [v for v in values if v is not None]
+    return sum(values) / len(values) if values else None
+
+
+def material_speeds(connection, ids):
+    """소재 · 설정 속도 · 패스 수 묶음마다: 성공률, 관통률, 실제 끌기 속도, 시간, 힘, 사람 결과(품질 · 밀림)."""
+    strokes, speeds, forces = {}, {}, {}
+    for chunk, marks in _chunks(ids):
+        for row in connection.execute(
+                f"""SELECT stroke_pk, batch_id, order_id, sheet_no, status, material_key, cut_speed_mm_s, planned_passes,
+                           through_auto, actual_time_s, est_time_s FROM strokes WHERE stroke_pk IN ({marks})""", chunk):
+            strokes[row["stroke_pk"]] = row
+        # 실제 끌기 속도 = 그 패스에서 끈 거리(force_samples dist_mm 최대) ÷ 그 패스 끌기 시간(stroke_passes duration_s)
+        for row in connection.execute(
+                f"""SELECT f.stroke_pk, f.pass_no, max(f.dist_mm) AS dist, p.duration_s
+                    FROM force_samples f JOIN stroke_passes p ON p.stroke_pk = f.stroke_pk AND p.pass_no = f.pass_no
+                    WHERE f.stroke_pk IN ({marks}) AND f.phase = 'cut' AND f.dist_mm IS NOT NULL
+                    GROUP BY f.stroke_pk, f.pass_no""", chunk):
+            if row["dist"] and row["duration_s"]:
+                speeds.setdefault(row["stroke_pk"], []).append(row["dist"] / row["duration_s"])
+        for row in connection.execute(
+                f"""SELECT stroke_pk, avg(abs(resist_mean)) AS along, max(lat_max) AS side
+                    FROM stroke_passes WHERE stroke_pk IN ({marks}) GROUP BY stroke_pk""", chunk):
+            forces[row["stroke_pk"]] = row
+    groups = {}
+    for pk, st in strokes.items():
+        key = (st["material_key"] or "모름", st["cut_speed_mm_s"], st["planned_passes"])
+        g = groups.setdefault(key, {"tries": 0, "completed": 0, "through": [], "speed": [], "time": [], "est": [],
+                                    "along": [], "side": [], "tiles": set()})
+        g["tries"] += 1
+        g["completed"] += st["status"] == "completed"
+        if st["through_auto"] is not None:
+            g["through"].append(st["through_auto"])
+        g["speed"] += speeds.get(pk, [])
+        if st["status"] == "completed" and st["actual_time_s"]:
+            g["time"].append(st["actual_time_s"])
+            if st["est_time_s"]:
+                g["est"].append(st["actual_time_s"] / st["est_time_s"])
+        if pk in forces:
+            g["along"].append(forces[pk]["along"])
+            g["side"].append(forces[pk]["side"])
+        if st["order_id"] and st["sheet_no"]:
+            g["tiles"].add((st["order_id"], st["sheet_no"], st["batch_id"]))
+    out = []
+    for (material, speed, passes), g in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] or 0, kv[0][2] or 0)):
+        # 사람 결과: 이 묶음 선이 들어 있는 타일 중, 그 타일의 마지막 완료 묶음이 이 묶음인 것만
+        quality, slip, tile_times = [], [], []
+        for order_id, sheet_no, batch_id in g["tiles"]:
+            last = connection.execute(
+                "SELECT max(batch_id) FROM cut_batches WHERE order_id = ? AND sheet_no = ? AND status = 'completed'",
+                (order_id, sheet_no)).fetchone()[0]
+            if last != batch_id:
+                continue
+            part = connection.execute("SELECT quality_score, slip FROM parts WHERE order_id = ? AND sheet_no = ? AND checked_at IS NOT NULL",
+                                      (order_id, sheet_no)).fetchone()
+            if part:
+                quality.append(part["quality_score"])
+                slip.append(part["slip"])
+            tile_times.append(connection.execute("SELECT sum(actual_time_s) FROM strokes WHERE batch_id = ?", (batch_id,)).fetchone()[0])
+        out.append({
+            "material": material, "cut_speed_mm_s": speed, "passes": passes, "tries": g["tries"], "completed": g["completed"],
+            "success_rate": g["completed"] / g["tries"] if g["tries"] else None,
+            "through_rate": _avg(g["through"]), "through_n": len(g["through"]),
+            "real_speed_mm_s": _avg(g["speed"]), "speed_n": len(g["speed"]),
+            "line_time_s": _avg(g["time"]), "time_vs_est": _avg(g["est"]), "tile_time_s": _avg(tile_times),
+            "along_n": _avg(g["along"]), "side_max_n": _avg(g["side"]),
+            "quality": _avg(quality), "slip_rate": _avg(slip), "checked_tiles": len(quality),
+        })
+    return out
+
+
+def blade_wear(connection):
+    """칼날 사용량 vs 끄는 힘: 전체 기간 실제 재단 선을 시간순으로 쌓은 재단 거리(선 길이 × 한 패스 수)와 그 선의 끄는 힘 평균.
+    칼 교체 기록이 아직 DB에 없어 처음부터 누적한다."""
+    rows = connection.execute(
+        """SELECT s.stroke_pk, s.length_mm, s.passes_done, COALESCE(s.started_at, s.created_at) AS at, s.material_key,
+                  (SELECT avg(abs(p.resist_mean)) FROM stroke_passes p WHERE p.stroke_pk = s.stroke_pk) AS along
+           FROM strokes s WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted')
+           ORDER BY at, s.stroke_pk""").fetchall()
+    total, points = 0.0, []
+    for row in rows:
+        if row["along"] is not None:
+            points.append({"line_id": row["stroke_pk"], "used_m": total / 1000, "along_n": row["along"],
+                           "material": row["material_key"], "at": row["at"]})
+        total += (row["length_mm"] or 0) * (row["passes_done"] or 0)
+    slope = None
+    if len(points) >= 5:   # 최소제곱 직선: 1 m 더 쓸 때 끄는 힘이 몇 N 변하나
+        xs, ys = [p["used_m"] for p in points], [p["along_n"] for p in points]
+        mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+        sxx = sum((x - mx) ** 2 for x in xs)
+        if sxx > 0:
+            slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+    return {"total_m": total / 1000, "points": points[-500:], "slope_n_per_m": slope, "lines": len(rows)}
+
+
+def mat_heights(connection, ids):
+    """매트 접촉 높이 추이: 기간 안 선 중 접촉으로 새로 찾은 값(앞 선 값 다시 쓴 것은 뺌)."""
+    points = []
+    for chunk, marks in _chunks(ids):
+        points += [dict(row) for row in connection.execute(
+            f"""SELECT stroke_pk AS line_id, mat_z_mm, COALESCE(started_at, created_at) AS at FROM strokes
+                WHERE stroke_pk IN ({marks}) AND mat_z_mm IS NOT NULL AND COALESCE(mat_z_reused, 0) = 0""", chunk)]
+    points.sort(key=lambda p: (p["at"], p["line_id"]))
+    zs = [p["mat_z_mm"] for p in points]
+    mean = sum(zs) / len(zs) if zs else None
+    return {"points": points[-500:], "min": min(zs) if zs else None, "max": max(zs) if zs else None, "mean": mean,
+            "sd": (sum((z - mean) ** 2 for z in zs) / len(zs)) ** 0.5 if len(zs) >= 2 else None}
+
+
 def create_app():
     app = Flask(__name__)
     from safe_arm_link import bp as safe_arm_bp   # 대기열의 선을 safe_arm line_cut.py로 넘김 (실제 재단)
@@ -542,6 +735,7 @@ def create_app():
         estops = connection.execute(
             "SELECT COUNT(*) FROM events WHERE kind = 'estop_pressed' AND date(occurred_at, '+9 hours') BETWEEN ? AND ?",
             (start, today)).fetchone()[0]
+        compare = compare_conditions(connection, lines, start, today)
         return {
             "period": period, "from": start, "to": today,
             "summary": {**counts, "finished": finished, "estops": estops,
@@ -551,6 +745,7 @@ def create_app():
             "problems": problems,
             "orders": orders,
             "shapes": [shapes[name] for name in sorted(shapes)],
+            "compare": compare,
         }
 
     @app.get("/api/lines")

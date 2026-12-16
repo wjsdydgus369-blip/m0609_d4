@@ -235,6 +235,46 @@ function renderAnalysis(data) {
   renderCauses(data.causes);
   renderOrders(data.orders, data.shapes);
   renderProblems(data.problems);
+  renderCompare(data.compare);
+}
+
+// 조건별 비교: 방향별 결과(성공률 막대 + 힘)와 로봇 관통 판정 vs 사람 확인
+const fmtN = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)} N`);
+function renderCompare(c) {
+  byId("cmp-note").textContent = c.cut_lines
+    ? `이 기간 실제 재단으로 끝난 선 ${c.cut_lines}개. 시도가 적은 방향은 숫자를 그대로 믿기 어려워요. ↘ ↖ 대각선은 12-16부터 임시 금지라 그 뒤 기록이 없어요.`
+    : "이 기간에 실제 재단으로 끝난 선이 아직 없어요.";
+  byId("cmp-directions").replaceChildren(...c.directions.map((d) => {
+    const row = el("tr");
+    const rate = el("td");
+    if (d.success_rate === null) rate.textContent = "—";
+    else {
+      const wrap = el("div", { class: "progress" });
+      const bar = el("div", { class: `bar${d.success_rate < 0.5 ? " full" : d.success_rate < 0.8 ? " warn" : ""}` });
+      bar.append(Object.assign(el("span"), { style: `width:${d.success_rate * 100}%` }));
+      wrap.append(bar, el("span", {}, `${Math.round(d.success_rate * 100)}%`));
+      rate.append(wrap);
+    }
+    row.append(el("td", { class: "dir" }, d.dir), el("td", { class: "num" }, String(d.tries)),
+      el("td", { class: "num" }, String(d.completed)), el("td", { class: "num" }, String(d.failed)),
+      el("td", { class: "num" }, String(d.aborted)), rate,
+      el("td", { class: "num" }, fmtN(d.side_max_mean_n)), el("td", { class: "num" }, fmtN(d.along_mean_n)));
+    if (!d.tries) row.classList.add("empty");
+    return row;
+  }));
+  const t = c.through;
+  byId("cmp-agree").textContent = t.agreement === null ? "—" : `${Math.round(t.agreement * 100)}%`;
+  byId("cmp-agree-note").textContent = t.judged
+    ? `판정 있는 타일 ${t.judged}개 중` + (t.unknown ? ` · 로봇 판정 없는 타일 ${t.unknown}개 뺌` : "")
+    : (t.unknown ? `로봇 판정 없는 타일 ${t.unknown}개뿐` : "결과 입력한 타일 없음");
+  for (const key of ["yes_yes", "yes_no", "no_yes", "no_no"]) byId(`cmp-${key}`).textContent = t[key];
+  lastCompare = c;
+  renderMaterials(c.materials);
+  drawCompareCharts(c);
+  const yesNo = (v) => (v ? "관통" : "덜 잘림");
+  byId("cmp-mismatches").replaceChildren(...(t.mismatches.length ? t.mismatches.map((m) =>
+    el("li", {}, `주문 #${m.order_id} · ${m.tile_no}번 타일 — 로봇 ${yesNo(m.robot)}, 사람 ${yesNo(m.human)}`))
+    : [el("li", { class: "none" }, "없어요")]));
 }
 
 // 세로 눈금: 선 개수라 1, 2, 5, 10… 정수 간격만
@@ -507,3 +547,167 @@ for (const button of document.querySelectorAll(".grip-btn")) {
 
 void pollSystem();
 void pollKickLock();
+
+
+// ── 데이터 분석 · 소재 · 속도별 비교, 칼날 사용량, 매트 높이, 재단선 지도 (12-16) ──
+let lastCompare = null;
+const fmt = (v, digits = 1, unit = "") => (v === null || v === undefined ? "—" : `${v.toFixed(digits)}${unit}`);
+const pct = (v) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
+
+function rateCell(rate) {
+  const cell = el("td");
+  if (rate === null || rate === undefined) { cell.textContent = "—"; return cell; }
+  const wrap = el("div", { class: "progress" });
+  const bar = el("div", { class: `bar${rate < 0.5 ? " full" : rate < 0.8 ? " warn" : ""}` });
+  bar.append(Object.assign(el("span"), { style: `width:${rate * 100}%` }));
+  wrap.append(bar, el("span", {}, pct(rate)));
+  cell.append(wrap);
+  return cell;
+}
+
+function renderMaterials(rows) {
+  byId("cmp-materials").replaceChildren(...(rows.length ? rows.map((m) => {
+    const row = el("tr");
+    const num = (text) => el("td", { class: "num" }, text);
+    row.append(el("td", {}, m.material), num(fmt(m.cut_speed_mm_s, 0, " mm/s")), num(m.passes ?? "—"), num(String(m.tries)),
+      rateCell(m.success_rate), num(m.through_n ? pct(m.through_rate) : "—"),
+      num(m.speed_n ? fmt(m.real_speed_mm_s, 1, " mm/s") : "—"), num(fmt(m.line_time_s, 1, " 초")),
+      num(m.time_vs_est === null ? "—" : `× ${m.time_vs_est.toFixed(2)}`), num(fmt(m.tile_time_s, 0, " 초")),
+      num(fmt(m.along_n, 1, " N")), num(fmt(m.side_max_n, 1, " N")),
+      num(m.checked_tiles ? `${m.quality.toFixed(1)} (${m.checked_tiles}장)` : "—"), num(m.checked_tiles ? pct(m.slip_rate) : "—"));
+    return row;
+  }) : [noneRow(14, "이 기간에 실제 재단으로 끝난 선이 없어요")]));
+}
+
+// 점 그래프 하나: points = [{x, y, label: [줄…]}], 눈금은 값 범위에 맞춤
+function drawScatter(svgId, tipId, points, opts) {
+  const svg = byId(svgId);
+  svg.replaceChildren();
+  byId(tipId).hidden = true;
+  const width = svg.clientWidth || 500, height = svg.clientHeight || 220;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const pad = { left: 44, right: 10, top: 22, bottom: 40 };
+  const add = (name, attrs, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  if (!points.length) {
+    add("text", { class: "empty-label", x: width / 2, y: height / 2, "text-anchor": "middle" }, opts.empty);
+    return;
+  }
+  const range = (values, zero) => {
+    let lo = Math.min(...values), hi = Math.max(...values);
+    if (zero) lo = Math.min(0, lo);
+    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    const span = hi - lo;
+    return [lo - (zero && lo === 0 ? 0 : span * 0.08), hi + span * 0.08];
+  };
+  const [x0, x1] = opts.xRange || range(points.map((p) => p.x), opts.xZero);
+  const [y0, y1] = range(points.map((p) => p.y), opts.yZero);
+  const X = (v) => pad.left + ((v - x0) / (x1 - x0)) * (width - pad.left - pad.right);
+  const Y = (v) => height - pad.bottom - ((v - y0) / (y1 - y0)) * (height - pad.top - pad.bottom);
+  for (let i = 0; i <= 4; i++) {
+    const v = y0 + ((y1 - y0) * i) / 4;
+    add("line", { class: "grid", x1: pad.left, x2: width - pad.right, y1: Y(v), y2: Y(v) });
+    add("text", { class: "axis-label", x: pad.left - 6, y: Y(v) + 4, "text-anchor": "end" }, v.toFixed(opts.yDigits ?? 1));
+  }
+  if (opts.xTicks) {
+    for (let i = 0; i <= 4; i++) {
+      const v = x0 + ((x1 - x0) * i) / 4;
+      add("text", { class: "axis-label", x: X(v), y: height - 24, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, opts.xTicks(v));
+    }
+  }
+  add("text", { class: "axis-label", x: (pad.left + width - pad.right) / 2, y: height - 6, "text-anchor": "middle" }, opts.xTitle);
+  add("text", { class: "axis-label", x: 4, y: 12 }, opts.yTitle);
+  if (opts.line) add("line", { class: "trend", x1: X(x0), y1: Y(opts.line(x0)), x2: X(x1), y2: Y(opts.line(x1)) });
+  const tip = byId(tipId);
+  for (const p of points) {
+    const dot = add("circle", { class: "pt", cx: X(p.x), cy: Y(p.y), r: 4 });
+    dot.addEventListener("pointerenter", () => {
+      tip.replaceChildren(...p.label.map((line, i) => (i ? el("div", {}, line) : el("b", {}, line))));
+      tip.hidden = false;
+      const left = Math.min(X(p.x) + 10, width - 170);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${Math.max(0, Y(p.y) - 50)}px`;
+      dot.classList.add("on");
+    });
+    dot.addEventListener("pointerleave", () => { tip.hidden = true; dot.classList.remove("on"); });
+  }
+}
+
+function drawCompareCharts(c) {
+  const b = c.blade;
+  const line = b.slope_n_per_m === null ? null : (() => {
+    const xs = b.points.map((p) => p.used_m), ys = b.points.map((p) => p.along_n);
+    const mx = xs.reduce((a, v) => a + v, 0) / xs.length, my = ys.reduce((a, v) => a + v, 0) / ys.length;
+    return (x) => my + b.slope_n_per_m * (x - mx);
+  })();
+  drawScatter("blade-chart", "blade-tip", b.points.map((p) => ({
+    x: p.used_m, y: p.along_n,
+    label: [`선 #${p.line_id}`, `칼날 누적 ${p.used_m.toFixed(2)} m`, `끄는 힘 평균 ${p.along_n.toFixed(1)} N`, `${p.material || "소재 모름"} · ${kst(p.at)}`],
+  })), { empty: "힘 기록이 있는 실제 재단 선이 아직 없어요", xZero: true, yZero: true, xTitle: "칼날 누적 재단 거리 (m)",
+    yTitle: "끄는 힘 평균 (N)", xTicks: (v) => v.toFixed(1), line });
+  byId("blade-note").textContent = `지금까지 재단 거리 ${b.total_m.toFixed(2)} m (선 ${b.lines}개, 선 길이 × 한 패스 수).`
+    + (b.slope_n_per_m === null ? " 선이 5개 넘게 쌓이면 추세선을 그려요." : ` 추세: 1 m마다 끄는 힘 ${b.slope_n_per_m >= 0 ? "+" : ""}${b.slope_n_per_m.toFixed(2)} N.`)
+    + " 칼 교체 기록이 아직 DB에 없어 처음부터 누적해요. 소재가 섞이면 힘 차이가 소재 때문일 수 있어요.";
+
+  const z = c.mat_z;
+  drawScatter("matz-chart", "matz-tip", z.points.map((p, i) => ({
+    x: i + 1, y: p.mat_z_mm, label: [`선 #${p.line_id}`, `매트 높이 ${p.mat_z_mm.toFixed(2)} mm`, kst(p.at)],
+  })), { empty: "이 기간에 접촉으로 찾은 매트 높이가 없어요", xTitle: "순서 (오래된 → 최근)", yTitle: "지그 z (mm)", yDigits: 2,
+    xRange: [0.5, Math.max(1, z.points.length) + 0.5],
+    line: z.mean === null ? null : () => z.mean });
+  byId("matz-note").textContent = z.points.length
+    ? `${z.points.length}번 · 평균 ${z.mean.toFixed(2)} mm · 가장 낮음 ${z.min.toFixed(2)} · 가장 높음 ${z.max.toFixed(2)} (차이 ${(z.max - z.min).toFixed(2)} mm)`
+      + (z.sd === null ? "" : ` · 표준편차 ${z.sd.toFixed(2)} mm`) + ". 점선 = 평균. 한쪽으로 계속 움직이면 매트 · 지그가 틀어졌는지 확인해요."
+    : "선을 재단하면 접촉 찾기로 잰 매트 높이가 쌓여요.";
+
+  drawMap(c.map);
+}
+
+function drawMap(lines) {
+  const svg = byId("line-map");
+  svg.replaceChildren();
+  byId("map-tip").hidden = true;
+  const add = (name, attrs, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  add("rect", { class: "map-tile", x: 0, y: 0, width: 150, height: 150 });
+  for (let v = 25; v < 150; v += 25) {
+    add("line", { class: "map-grid", x1: v, x2: v, y1: 0, y2: 150 });
+    add("line", { class: "map-grid", x1: 0, x2: 150, y1: v, y2: v });
+  }
+  for (const v of [0, 50, 100, 150]) {
+    add("text", { class: "map-label", x: v, y: -4, "text-anchor": "middle" }, String(v));
+    if (v) add("text", { class: "map-label", x: -3, y: v + 2, "text-anchor": "end" }, String(v));
+  }
+  // 완료 먼저, 실패 · 중단을 위에 그린다
+  const order = { completed: 0, aborted: 1, failed: 2 };
+  const tip = byId("map-tip");
+  for (const l of [...lines].sort((a, b) => order[a.status] - order[b.status])) {
+    const [x1, y1, x2, y2] = l.line;
+    const seg = add("line", { class: `map-line ${l.status}`, x1, y1, x2, y2 });
+    seg.addEventListener("pointerenter", () => {
+      tip.replaceChildren(el("b", {}, `선 #${l.line_id} · ${RESULT_NAMES[l.status]}`),
+        el("div", {}, `(${Math.round(x1)}, ${Math.round(y1)}) → (${Math.round(x2)}, ${Math.round(y2)})`));
+      const box = svg.getBoundingClientRect(), scale = box.width / 174;
+      tip.style.left = `${Math.min((x2 + 12) * scale + 10, box.width - 160)}px`;
+      tip.style.top = `${(y2 + 12) * scale}px`;
+      tip.hidden = false;
+    });
+    seg.addEventListener("pointerleave", () => { tip.hidden = true; });
+  }
+  const count = (s) => lines.filter((l) => l.status === s).length;
+  byId("map-note").textContent = lines.length
+    ? `선 ${lines.length}개 · 완료 ${count("completed")} · 실패 ${count("failed")} · 중단 ${count("aborted")}`
+    : "이 기간에 실제 재단으로 끝난 선이 없어요.";
+}
+
+new ResizeObserver(() => { if (!byId("view-analysis").hidden && lastCompare) drawCompareCharts(lastCompare); }).observe(byId("blade-chart"));
