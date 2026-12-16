@@ -31,7 +31,7 @@ SCRIPT = LOGIC_DIR / "line_cut.py"
 # 임시(사용자 결정 12-16): 작업 페이지 선은 재단 대신 공중 따라가기만 한다. 타일 감지(접촉 찾기) 없이 경로만 확인하려고.
 # 팀원 test/line_follow.py = ./safe_arm.sh follow 와 같음. 높이 = 지그 윗면 위 5 mm(팀원 기본값, 판이 올려져 있으면 닿을 수 있음).
 # 주문서 선은 그대로 재단. 되돌리려면 AIR_ONLY_WORK_PAGE = False 로 하고 서버를 다시 켠다.
-AIR_ONLY_WORK_PAGE = True
+AIR_ONLY_WORK_PAGE = False
 AIR_SCRIPT = LOGIC_DIR.parent.parent / "test/line_follow.py"
 AIR_HEIGHT_MM = 5.0
 TILE_MM = 150.0
