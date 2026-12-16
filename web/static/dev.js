@@ -496,8 +496,7 @@ for (const button of document.querySelectorAll(".grip-btn")) {
     buttons.forEach((b) => { b.disabled = true; });
     try {
       await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: button.dataset.grip }) });
-      toast(button.dataset.grip === "close" ? "그리퍼 닫기 신호를 보냈어요." : "그리퍼 열기 신호를 보냈어요.");
+        body: JSON.stringify({ action: button.dataset.grip }) });   // 성공 알림 없음(12-16), 실패만 알림
     } catch (error) {
       toast(error.status ? error.message : "서버에 연결하지 못했어요.", true);
     } finally {

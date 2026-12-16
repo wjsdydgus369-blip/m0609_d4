@@ -34,6 +34,18 @@ SCRIPT = LOGIC_DIR / "line_cut.py"
 AIR_ONLY_WORK_PAGE = False
 AIR_SCRIPT = LOGIC_DIR.parent.parent / "test/line_follow.py"
 AIR_HEIGHT_MM = 5.0
+# 임시(사용자 결정 12-16): ↘ ↖ 대각선(화면 기준 왼쪽 위 ↔ 오른쪽 아래, 방향 둘 다)은 로봇에 보내지 않는다.
+# 화면 좌표(x 오른쪽 +, y 아래 +)에서 x와 y가 같은 쪽으로 변하는 선 = (x2 - x1) * (y2 - y1) > 0. 기울기는 상관없음.
+# 작업 페이지·주문서 모두(서버에서 막음). 되돌리려면 BLOCK_TL_BR_DIAGONAL = False 로 하고 서버를 다시 켠다.
+BLOCK_TL_BR_DIAGONAL = True
+DIAGONAL_MESSAGE = "왼쪽 위 ↔ 오른쪽 아래 대각선(↘ ↖)은 지금 임시로 막혀 있어요."
+
+
+def blocked_diagonal(x1, y1, x2, y2):
+    """화면 좌표 선이 임시로 막은 ↘ ↖ 대각선이면 True."""
+    return BLOCK_TL_BR_DIAGONAL and (x2 - x1) * (y2 - y1) > 0
+
+
 TILE_MM = 150.0
 STAGE = re.compile(r"^STAGE (준비|회전|하강|따라가기|패스 (\d+)/(\d+)):")
 
@@ -51,6 +63,8 @@ def follow_line():
         abort(400, description="x1, y1, x2, y2 숫자 네 개를 보내야 해요.")
     if not all(0 <= v <= TILE_MM for v in (x1, y1, x2, y2)) or (x1, y1) == (x2, y2):
         abort(400, description="점이 타일 밖이거나 두 점이 같아요.")
+    if blocked_diagonal(x1, y1, x2, y2):
+        abort(400, description=DIAGONAL_MESSAGE)
     line_id = data.get("line_id")
     if line_id is not None and (type(line_id) is not int or line_id < 1):
         abort(400, description="line_id는 1 이상 정수여야 해요.")

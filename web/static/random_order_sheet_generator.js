@@ -179,7 +179,14 @@ async function refreshRun() {
     orderStatus = detail.status;
     order.material = detail.material_key;
   } catch (error) {
-    if (error.status === 404) showMessage(`#${order.no} 주문이 서버에 없어요.`, "bad");
+    // 이 탭이 기억하던 주문이 서버에서 지워졌으면(예: 12-16 옛 주문 삭제) 조용히 잊고 새 주문 화면으로.
+    if (error.status === 404) {
+      order = null;
+      progress = null;
+      sessionStorage.removeItem(KEY_ORDER);
+      showTab("pick");
+      return;
+    }
   }
   renderRun();
 }

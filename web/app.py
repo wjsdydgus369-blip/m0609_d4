@@ -10,6 +10,7 @@ from datetime import datetime
 import time
 
 import cutcell
+import safe_arm_link
 from flask import Flask, Response, abort, g, render_template, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
@@ -171,6 +172,8 @@ def create_app():
             x1, y1, x2, y2 = (coord_value(line[key], f"{number}번 선 {key}") for key in ("x1", "y1", "x2", "y2"))
             if (x1, y1) == (x2, y2):
                 abort(400, description=f"{number}번 선: 두 점이 같아요.")
+            if safe_arm_link.blocked_diagonal(x1, y1, x2, y2):
+                abort(400, description=f"{number}번 선: {safe_arm_link.DIAGONAL_MESSAGE}")
             points.append((x1, y1, x2, y2))
         with database() as connection:
             return save_batch(connection, points), 201
@@ -302,6 +305,8 @@ def create_app():
                 abort(409, description=f"{tile_no}번 타일은 이미 끝났어요.")
             _item, tile_type, cuts, _copy = sequence[tile_no - 1]
             points = [(*cut["from"], *cut["to"]) for cut in cuts]
+            if any(safe_arm_link.blocked_diagonal(*p) for p in points):
+                abort(409, description=f"{tile_no}번 타일({tile_type} 모양): {safe_arm_link.DIAGONAL_MESSAGE}")
             saved = save_batch(connection, points, order_id, tile_no, row["material_key"])
             connection.execute("UPDATE orders SET status = 'running' WHERE order_id = ? AND status = 'planned'", (order_id,))
         return {**saved, "tile_no": tile_no, "tile_type": tile_type}, 201
