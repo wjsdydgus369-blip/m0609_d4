@@ -4,6 +4,8 @@
 - B·C 배치·절단선:    GET /api/cutcell/orders/<order_id>   (0 = 작업 페이지에서 직접 넣은 선)
 - D 힘 그래프:        GET /api/cutcell/strokes/<stroke_pk>/forces
 - E 이상 감지 이력:   GET /api/cutcell/anomalies
+- 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
+- 옮기기 기록:        GET /api/cutcell/transfers   (옮기기 스크립트가 아직 없어서 비어 있음, 12-16)
 """
 
 from flask import Blueprint, abort, current_app
@@ -124,3 +126,27 @@ def anomaly_list():
             """SELECT a.*, s.order_id, s.sheet_no, s.seq, s.batch_id, s.started_at, s.ended_at
                FROM anomalies a JOIN strokes s USING (stroke_pk) ORDER BY a.id DESC LIMIT 100""").fetchall()
     return {"anomalies": [dict(r) for r in rows]}
+
+
+EVENTS_MAX = 50
+
+
+@bp.get("/api/cutcell/events")
+def event_list():
+    """최근 이벤트 50건: 화면 비상정지(web), 로봇 알람·연결 끊김(ros, robot_monitor가 /dsr01/error·robot_disconnection으로 받음)."""
+    with db() as c:
+        rows = c.execute(
+            """SELECT e.event_id, e.occurred_at, e.source, e.kind, e.reason, e.success, e.detail,
+                      e.batch_id, e.stroke_pk, s.order_id, s.sheet_no, s.seq
+               FROM events e LEFT JOIN strokes s USING (stroke_pk) ORDER BY e.event_id DESC LIMIT ?""", (EVENTS_MAX,)).fetchall()
+    return {"events": [dict(r) for r in rows]}
+
+
+@bp.get("/api/cutcell/transfers")
+def transfer_list():
+    """옮기기 기록(최근 100건). 옮기기 스크립트(팀원)가 오면 채운다 — 지금은 늘 빈 목록."""
+    with db() as c:
+        rows = c.execute(
+            """SELECT t.*, s.order_id, s.sheet_no, s.seq FROM transfers t LEFT JOIN strokes s USING (stroke_pk)
+               ORDER BY t.transfer_id DESC LIMIT 100""").fetchall()
+    return {"transfers": [dict(r) for r in rows], "script_ready": False}

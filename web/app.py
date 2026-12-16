@@ -118,6 +118,15 @@ def create_app():
         import records
         records.fail_unfinished(str(db_path))   # 전에 "작업 중"이던 선은 결과를 모름 → 실패
 
+    # 로봇 알람·연결 끊김(robot_monitor가 ROS 토픽으로 받음) → events 표. 재단 중이면 그 선 번호도 같이.
+    def log_robot_event(kind, reason, detail):
+        import records
+        from safe_arm_link import current_line_id
+        records.add_event(str(db_path), "ros", kind, reason=reason, stroke_pk=current_line_id(), detail=detail)
+
+    from robot_monitor import monitor as robot
+    robot.on_event = log_robot_event
+
     @app.errorhandler(HTTPException)
     def json_error(error):
         response = error.get_response()
@@ -330,8 +339,18 @@ def create_app():
         from robot_monitor import monitor
         monitor.ensure_started()
         age = monitor.snapshot()["joints_age_s"]
-        # 작업 보내기를 붙이기 전이므로 진행 단계는 항상 준비다.
-        return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": "ready"}
+        return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": current_stage()}
+
+    # 작업 페이지 아래 진행 막대(준비·재단·옮기기·완료·중단): 가장 최근 묶음 상태로 정한다.
+    # 옮기기는 옮기기 스크립트가 아직 없어서 켜지지 않는다(팀원 스크립트 기다림, 12-16).
+    STAGE_OF_BATCH = {"queued": "cutting", "running": "cutting", "completed": "done", "failed": "aborted", "aborted": "aborted"}
+
+    def current_stage():
+        from safe_arm_link import is_running
+        if is_running():
+            return "cutting"
+        row = database().execute("SELECT status FROM cut_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
+        return STAGE_OF_BATCH.get(row["status"], "ready") if row else "ready"
 
     @app.get("/hmi/logs")
     def operator_logs():

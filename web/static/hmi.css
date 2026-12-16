@@ -209,6 +209,8 @@ button:disabled { cursor: not-allowed; }
 .stages li { position: relative; display: grid; place-items: center; height: 52px; border-radius: 9px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); font-size: 18px; font-weight: 700; }
 .stages li:not(.abort):not([data-stage="done"])::after { content: "→"; position: absolute; right: -17px; color: var(--muted); font-size: 14px; }
 .stages li.abort { margin-left: 10px; }
+.stages li.pending { border-style: dashed; opacity: .6; gap: 0; align-content: center; line-height: 1.1; }
+.stages li.pending small { font-size: 12px; font-weight: 600; }
 .stages li.active { background: var(--green); border-color: var(--green); color: #04150b; box-shadow: 0 0 18px #22b86666; }
 .stages li.passed { color: var(--green); border-color: var(--green-dark); }
 .stages li.abort.active { background: var(--red); border-color: var(--red); color: white; box-shadow: 0 0 18px #e5484d77; }
@@ -438,6 +440,7 @@ button:disabled { cursor: not-allowed; }
 .run-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .run-steps span { padding: 9px; border-radius: 10px; background: var(--bg); text-align: center; font-weight: 800; color: var(--muted); }
 .run-steps span.on { background: var(--blue); color: #fff; }
+.run-steps span.pending { border: 1px dashed var(--line); opacity: .6; font-weight: 600; }
 .run-info p.warn { color: var(--amber); }
 .run-mid { display: grid; gap: 12px; align-content: center; min-width: 0; }
 .run-stage { margin: 0; padding: 8px 12px; border-radius: 9px; background: #1d3550; color: var(--text); font-weight: 800; font-size: 17px; }

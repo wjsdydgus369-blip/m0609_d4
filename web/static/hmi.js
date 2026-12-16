@@ -315,7 +315,8 @@ function setStage(stage) {
   for (const item of document.querySelectorAll(".stages li")) {
     const i = STAGES.indexOf(item.dataset.stage);
     item.classList.toggle("active", item.dataset.stage === stage);
-    item.classList.toggle("passed", index > 0 && i >= 0 && i < index);
+    // 옮기기는 아직 기능이 없어서(팀원 스크립트 기다림) 지나간 단계로도 칠하지 않는다.
+    item.classList.toggle("passed", index > 0 && i >= 0 && i < index && !item.classList.contains("pending"));
   }
 }
 

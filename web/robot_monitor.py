@@ -7,6 +7,8 @@ Flask 프로세스 안에서 ROS 2 노드 하나를 백그라운드 스레드로
 - 칼끝(TCP) 위치: 위치 토픽이 없어서(실시간 토픽 꺼짐) 읽기 서비스 get_current_posx(ref=0, 베이스 기준)를
   POSE_POLL_S마다 부른다. 지금 선택된 TCP 기준 값이고, 티칭패드 BASE 화면과 같은 값이다.
 - 칼끝 힘: get_tool_force(ref=0, 베이스 기준) 6축. 실제 로봇에서만 값이 의미 있다(가상 모드는 비어 있음).
+- 로봇 알람: /dsr01/error(RobotError)와 /dsr01/robot_disconnection을 구독해 events 표에 robot_alarm·robot_disconnected로 남긴다.
+  알람이 날 때만 오는 토픽이라 실제 알람 수신은 아직 확인 못 함(2026-12-16).
 - 그리퍼: 제어기 디지털 출력 1(쥐기)·2(놓기)를 get_ctrl_box_digital_output으로 읽는다. 값 뜻은
   서비스 주석(0 = ON)과 드라이버 코드(DRFL 값을 그대로 = 보통 1 = ON)가 달라서 원래 숫자 그대로 넘긴다(실측 확인 필요).
 
@@ -27,6 +29,11 @@ ARM_JOINTS = [f"joint_{i}" for i in range(1, 7)]
 FORCE_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_tool_force"
 DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/get_ctrl_box_digital_output"
 STOP_SERVICE = f"/{NAMESPACE}/dsr_controller2/motion/move_stop"
+ERROR_TOPIC = f"/{NAMESPACE}/error"                       # dsr_msgs2/RobotError, 알람이 날 때만 (dsr_controller2.cpp)
+DISCONNECT_TOPIC = f"/{NAMESPACE}/robot_disconnection"    # dsr_msgs2/RobotDisconnection(빈 메시지), 연결이 끊길 때만
+ALARM_LEVELS = {1: "INFO", 2: "WARN", 3: "ERROR"}         # RobotError.msg 주석 그대로
+ALARM_GROUPS = {1: "SYSTEM", 2: "MOTION", 3: "TP", 4: "INVERTER", 5: "SAFETY_CONTROLLER"}
+ALARMS_KEPT = 20                                          # 화면에 보여 줄 최근 알람 수
 STOP_MODE_QUICK = 1     # DR_QSTOP: Quick stop (Stop Category 2). safe_arm.sh stop·cut_force_dsr와 같은 값
 GRIPPER_OUTPUTS = (1, 2)  # 디지털 출력 1 = 쥐기, 2 = 놓기 (사용자 2026-12-14)
 POSE_POLL_S = 0.2        # 칼끝 위치·힘 읽기 주기(초). 서비스 응답 평균 1~3 ms (2026-12-11 측정)
@@ -54,6 +61,8 @@ class RobotMonitor:
         self.outputs_at = None
         self.outputs_ready = False
         self._stop_client = None      # motion/move_stop 클라이언트 (노드가 뜬 뒤 생김)
+        self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
+        self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
 
     def ensure_started(self):
         with self._lock:
@@ -68,6 +77,7 @@ class RobotMonitor:
             from rclpy.executors import SingleThreadedExecutor
             from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
+            from dsr_msgs2.msg import RobotDisconnection, RobotError
             from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop
         except ImportError as error:
             self.error = f"ROS 2 환경을 불러오지 못했어요 ({error}). 서버를 ROS 환경으로 실행해야 해요."
@@ -76,6 +86,8 @@ class RobotMonitor:
             rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
             node = rclpy.create_node("hmi_robot_monitor")
             node.create_subscription(JointState, JOINT_TOPIC, self._on_joints, 10)
+            node.create_subscription(RobotError, ERROR_TOPIC, self._on_alarm, 100)
+            node.create_subscription(RobotDisconnection, DISCONNECT_TOPIC, self._on_disconnect, 10)
             client = node.create_client(GetCurrentPosx, POSX_SERVICE)
             pending = {"future": None}
 
@@ -155,6 +167,25 @@ class RobotMonitor:
             while self.joint_times and now - self.joint_times[0] > RATE_WINDOW_S:
                 self.joint_times.popleft()
 
+    def _on_alarm(self, msg):
+        """로봇 알람(/dsr01/error): 받은 값 그대로 기억하고 events 표에 robot_alarm으로 남긴다."""
+        text = " / ".join(part for part in (msg.msg1, msg.msg2, msg.msg3) if part)
+        detail = {"level": msg.level, "level_name": ALARM_LEVELS.get(msg.level), "group": msg.group,
+                  "group_name": ALARM_GROUPS.get(msg.group), "code": msg.code, "msg1": msg.msg1, "msg2": msg.msg2, "msg3": msg.msg3}
+        self._remember("robot_alarm", f"{ALARM_LEVELS.get(msg.level, msg.level)} {msg.code}: {text}"[:200], detail)
+
+    def _on_disconnect(self, _msg):
+        self._remember("robot_disconnected", "드라이버가 로봇 연결 끊김을 알림", None)
+
+    def _remember(self, kind, reason, detail):
+        with self._lock:
+            self.alarms.appendleft({"at": time.time(), "kind": kind, "reason": reason, "detail": detail})
+        if self.on_event:
+            try:
+                self.on_event(kind, reason, detail)
+            except Exception as error:   # 기록 실패가 ROS 노드를 멈추지 않게
+                self.posx_error = self.posx_error or f"알람 기록 실패: {error}"
+
     def _on_posx(self, future):
         try:
             result = future.result()
@@ -222,6 +253,8 @@ class RobotMonitor:
                 "do_service_ready": self.outputs_ready,
                 "gripper_outputs": [{"index": i, "raw": self.outputs.get(i)} for i in GRIPPER_OUTPUTS],
                 "gripper_outputs_age_s": None if self.outputs_at is None else now - self.outputs_at,
+                "alarm_topics": [ERROR_TOPIC, DISCONNECT_TOPIC],
+                "alarms": list(self.alarms),
             }
 
 

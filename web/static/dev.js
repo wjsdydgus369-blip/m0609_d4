@@ -36,6 +36,8 @@ function showView(view) {
   if (view === "analysis") void loadAnalysis();
   if (view === "cutting") { void loadCutConfig(); void pollLastRun(); void loadDbMaterials(); }
   if (view === "records") void loadRecords();
+  if (view === "transfer") void loadTransfers();
+  if (view === "system" && window.loadEvents) void loadEvents();   // 처음 열 때는 dev_records.js가 아직 안 읽혀서 거기서 부른다
 }
 
 function setRow(id, text, tone) {
@@ -57,6 +59,7 @@ async function pollSystem() {
     const rate = fresh && Number.isFinite(pose.joints_rate_hz) ? ` · ${pose.joints_rate_hz.toFixed(0)} Hz` : "";
     setRow("sys-joints", `${pose.joint_topic}${rate || " · 끊김"}`, fresh ? "ok" : "bad");
     setRow("sys-posx", pose.posx_service_ready ? "준비됨" : "응답 없음", pose.posx_service_ready ? "ok" : "bad");
+    if (pose.alarm_topics) setRow("sys-alarm", `${pose.alarm_topics.join(" · ")} 듣는 중${pose.alarms?.length ? ` · 이번 실행 ${pose.alarms.length}건` : ""}`, "ok");
     renderJog(pose);
   } catch {
     setRow("sys-robot", "서버에 연결하지 못했어요", "bad");

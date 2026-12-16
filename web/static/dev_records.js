@@ -439,3 +439,60 @@ async function loadDbMaterials() {
 }
 
 new ResizeObserver(() => { if (REC.forces && !byId("view-records").hidden) drawForces(); }).observe(byId("rec-force"));
+
+// ── 시스템 메뉴: 이벤트 (화면 비상정지 · 로봇 알람 · 연결 끊김) ──
+const EVENT_NAMES = {
+  estop_pressed: "화면 비상정지", stop_command: "정지 명령", script_abort: "스크립트 중단", robot_alarm: "로봇 알람",
+  robot_disconnected: "로봇 연결 끊김", signal_lost: "신호 끊김", signal_back: "신호 다시 옴", operator_abort: "작업자 중단",
+};
+async function loadEvents() {
+  const body = byId("sys-events");
+  try {
+    const { events } = await api("/api/cutcell/events");
+    if (!events.length) { body.replaceChildren(emptyRow(5, "이벤트가 없어요.")); return; }
+    body.replaceChildren(...events.map((e) => {
+      const tr = el("tr");
+      const where = e.stroke_pk ? `${e.order_id ? `#${e.order_id} · 판 ${e.sheet_no}` : "작업 페이지"} · 선 ${e.seq}` : "—";
+      tr.append(cell(kst(e.occurred_at)), cell(EVENT_NAMES[e.kind] || e.kind, e.kind === "robot_alarm" || e.kind === "robot_disconnected" ? "bad-text" : ""),
+        cell(e.reason || "—", "msg"), cell(where),
+        cell(e.success === null ? "—" : e.success ? "보냄" : "실패", e.success === 0 ? "bad-text" : ""));
+      return tr;
+    }));
+  } catch (error) {
+    body.replaceChildren(emptyRow(5, error.status ? error.message : "이벤트를 받지 못했어요."));
+  }
+}
+
+// ── 옮기기 메뉴: 틀만 (옮기기 스크립트는 팀원에게서 받는 중, 12-16) ──
+const TRANSFER_FIELDS = [
+  ["집기·놓기 위치", "pick_pose · place_pose"], ["접촉 판정 힘", "contact_force_n"],
+  ["집기 접촉 높이 · 내린 거리", "pick_contact_z_mm · pick_descent_mm"], ["집기 접촉 순간 힘", "pick_fx · fy · fz"],
+  ["놓기 접촉 높이 · 내린 거리", "place_contact_z_mm · place_descent_mm"], ["놓기 접촉 순간 힘", "place_fx · fy · fz"],
+  ["순응 대기 시간", "wait_s"], ["결과 · 메시지", "result · message"], ["시작 · 끝 시각", "started_at · ended_at"],
+];
+async function loadTransfers() {
+  byId("tr-fields").replaceChildren(...TRANSFER_FIELDS.map(([name, column]) => {
+    const tr = el("tr"), state = el("td"); state.append(tag("planned"));
+    tr.append(cell(name), cell(column, "msg"), state); return tr;
+  }));
+  const body = byId("tr-list");
+  try {
+    const { transfers } = await api("/api/cutcell/transfers");
+    if (!transfers.length) { body.replaceChildren(emptyRow(8, "옮기기 기록이 없어요. 옮기기 스크립트가 오면 여기에 쌓여요.")); return; }
+    const pair = (a, b) => (a === null ? "—" : `${fmt1(a)} / ${fmt1(b)}`);
+    const three = (x, y, z) => (x === null ? "—" : `${fmt1(x)} / ${fmt1(y)} / ${fmt1(z)}`);
+    body.replaceChildren(...transfers.map((t) => {
+      const tr = el("tr");
+      tr.append(cell(kst(t.started_at || t.received_at)),
+        cell(t.stroke_pk ? `${t.order_id ? `#${t.order_id} · 판 ${t.sheet_no}` : "작업 페이지"} · 선 ${t.seq}` : "—"),
+        cell(pair(t.pick_contact_z_mm, t.pick_descent_mm), "num"), cell(three(t.pick_fx, t.pick_fy, t.pick_fz), "num"),
+        cell(pair(t.place_contact_z_mm, t.place_descent_mm), "num"), cell(three(t.place_fx, t.place_fy, t.place_fz), "num"),
+        cell(t.wait_s === null ? "—" : `${fmt1(t.wait_s)}초`, "num"), cell(t.result || "—"));
+      return tr;
+    }));
+  } catch (error) {
+    body.replaceChildren(emptyRow(8, error.status ? error.message : "옮기기 기록을 받지 못했어요."));
+  }
+}
+
+if (!byId("view-system").hidden) void loadEvents();

@@ -35,6 +35,9 @@
     <button type="button" class="menu" data-view="records" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg>재단 기록
     </button>
+    <button type="button" class="menu" data-view="transfer" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h13M13 7l5 5-5 5M4 5v14"/></svg>옮기기
+    </button>
     <button type="button" class="menu" data-view="analysis" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>데이터 분석
     </button>
@@ -96,7 +99,17 @@
           <div><dt>Discovery server</dt><dd id="sys-discovery">—</dd></div>
           <div><dt>관절 토픽</dt><dd id="sys-joints">—</dd></div>
           <div><dt>TCP 위치 서비스</dt><dd id="sys-posx">—</dd></div>
+          <div><dt>로봇 알람 토픽</dt><dd id="sys-alarm">—</dd></div>
         </dl>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">이벤트 <small>화면 비상정지 · 로봇 알람(/dsr01/error) · 연결 끊김 · 최근 50건</small></h2>
+        <p class="note">로봇 알람은 알람이 날 때만 와요. 실제 알람을 받아 본 적은 아직 없어요(12-16 연결).</p>
+        <table class="table">
+          <thead><tr><th>시각</th><th>종류</th><th>내용</th><th>주문 · 판 · 선</th><th>결과</th></tr></thead>
+          <tbody id="sys-events"></tbody>
+        </table>
       </article>
 
       <article class="card">
@@ -231,6 +244,35 @@
           <thead><tr><th>시각</th><th>주문 · 판 · 선</th><th>이유</th><th class="num">패스</th><th class="num">위치 (자재 mm)</th>
             <th class="num">그때 힘 fx / fy / fz (N)</th><th class="num">값 / 기준</th><th>출처</th></tr></thead>
           <tbody id="rec-stops"></tbody>
+        </table>
+      </article>
+    </section>
+
+    <section id="view-transfer" class="view records" hidden>
+      <article class="card">
+        <h2 class="card-title">옮기기 <small>흡착판(양면테이프)으로 자른 조각 집어 옮기기</small></h2>
+        <dl class="rows">
+          <div><dt>로봇 스크립트</dt><dd id="tr-script">팀원 스크립트 기다리는 중</dd></div>
+          <div><dt>지금 있는 것</dt><dd>dev/arm <code>test/place_pad.py</code> (시험용, 웹에서 부르지 않음)</dd></div>
+          <div><dt>출력 형식 · 종료 코드</dt><dd><span class="tag planned">예정</span> 팀원과 정하는 중</dd></div>
+          <div><dt>작업 순서</dt><dd>집기 위 → 접촉까지 내림 → 순응 1초 → 올림 → 놓기 위 → 접촉 → 순응 대기(사람이 뗌) → 올림 <small>(place_pad.py 설명)</small></dd></div>
+        </dl>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">기록할 값 <small>DB transfers 표</small></h2>
+        <table class="table">
+          <thead><tr><th>값</th><th>DB 열</th><th>상태</th></tr></thead>
+          <tbody id="tr-fields"></tbody>
+        </table>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">옮기기 기록 <small>최근 100건</small></h2>
+        <table class="table">
+          <thead><tr><th>시각</th><th>주문 · 판 · 선</th><th class="num">집기 접촉 z / 내린 거리</th><th class="num">집기 힘 fx / fy / fz</th>
+            <th class="num">놓기 접촉 z / 내린 거리</th><th class="num">놓기 힘 fx / fy / fz</th><th class="num">대기</th><th>결과</th></tr></thead>
+          <tbody id="tr-list"></tbody>
         </table>
       </article>
     </section>
