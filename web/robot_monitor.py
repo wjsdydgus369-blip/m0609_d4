@@ -44,6 +44,7 @@ STOP_MODE_QUICK = 1     # DR_QSTOP: Quick stop (Stop Category 2). safe_arm.sh st
 GRIPPER_OUTPUTS = (1, 2)  # 디지털 출력 1 = 쥐기, 2 = 놓기 (사용자 2026-12-14)
 POSE_POLL_S = 0.2        # 칼끝 위치·힘 읽기 주기(초). 서비스 응답 평균 1~3 ms (2026-12-11 측정)
 DO_POLL_S = 0.5          # 그리퍼 출력 읽기 주기(초)
+REQUEST_TIMEOUT_S = 2.0   # 읽기 서비스 답을 이만큼 못 받으면 버리고 다시 보냄
 RATE_WINDOW_S = 2.0      # 수신 주기(Hz) 계산 구간
 
 
@@ -97,35 +98,44 @@ class RobotMonitor:
             node.create_subscription(RobotError, ERROR_TOPIC, self._on_alarm, 100)
             node.create_subscription(RobotDisconnection, DISCONNECT_TOPIC, self._on_disconnect, 10)
             client = node.create_client(GetCurrentPosx, POSX_SERVICE)
-            pending = {"future": None}
+            pending = {"future": None, "at": 0.0}
+
+            def stuck(cli, future, sent_at):
+                """앞 요청이 아직 안 끝났으면 True. 단 REQUEST_TIMEOUT_S가 지나면 그 요청은 버린다(답이 사라지면 영원히 멈추던 문제, 12-16)."""
+                if future is None or future.done():
+                    return False
+                if time.monotonic() - sent_at < REQUEST_TIMEOUT_S:
+                    return True
+                cli.remove_pending_request(future)
+                return False
 
             def poll_posx():
                 self.service_ready = client.service_is_ready()
-                if not self.service_ready or (pending["future"] and not pending["future"].done()):
+                if not self.service_ready or stuck(client, pending["future"], pending["at"]):
                     return
                 future = client.call_async(GetCurrentPosx.Request(ref=0))
                 future.add_done_callback(self._on_posx)
-                pending["future"] = future
+                pending["future"], pending["at"] = future, time.monotonic()
 
             node.create_timer(POSE_POLL_S, poll_posx)
 
             # 힘·그리퍼 출력: 앞 요청이 끝나지 않았으면 건너뛴다(서비스가 느려도 요청이 쌓이지 않게).
             force_client = node.create_client(GetToolForce, FORCE_SERVICE)
             do_client = node.create_client(GetCtrlBoxDigitalOutput, DO_SERVICE)
-            busy = {"force": None, "do": []}
+            busy = {"force": None, "force_at": 0.0, "do": [], "do_at": 0.0}
 
             def poll_force():
                 self.force_ready = force_client.service_is_ready()
-                if not self.force_ready or (busy["force"] and not busy["force"].done()):
+                if not self.force_ready or stuck(force_client, busy["force"], busy["force_at"]):
                     return
-                busy["force"] = force_client.call_async(GetToolForce.Request(ref=0))
+                busy["force"], busy["force_at"] = force_client.call_async(GetToolForce.Request(ref=0)), time.monotonic()
                 busy["force"].add_done_callback(self._on_force)
 
             def poll_outputs():
                 self.outputs_ready = do_client.service_is_ready()
-                if not self.outputs_ready or any(not f.done() for f in busy["do"]):
+                if not self.outputs_ready or any([stuck(do_client, f, busy["do_at"]) for f in busy["do"]]):
                     return
-                busy["do"] = []
+                busy["do"], busy["do_at"] = [], time.monotonic()
                 for index in GRIPPER_OUTPUTS:
                     future = do_client.call_async(GetCtrlBoxDigitalOutput.Request(index=index))
                     future.add_done_callback(lambda f, i=index: self._on_output(i, f))

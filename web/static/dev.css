@@ -295,3 +295,11 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .line-map .map-line.aborted { stroke: var(--amber); stroke-width: 2; }
 .line-map .map-line:hover { opacity: 1; stroke-width: 3; }
 .map-side .legend { margin-top: 0; }
+
+/* 데이터 분석 페이지 나눔 (12-16): 메뉴 묶음 제목 + 하위 메뉴, 페이지 머리 */
+.menu-group { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; padding: 0 12px; color: var(--muted); font-size: 12px; font-weight: 800; }
+.menu-group svg { width: 17px; height: 17px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; }
+.menu.sub { height: 32px; padding-left: 39px; font-size: 13px; }
+.ana-page { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; }
+.ana-page-title { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
+.ana-page .note { margin: 0; }

@@ -33,7 +33,7 @@ function showView(view) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
   }
   for (const section of document.querySelectorAll(".view")) section.hidden = section.id !== `view-${view}`;
-  if (view === "analysis") void loadAnalysis();
+  if (view.startsWith("analysis-")) void loadAnalysis();
   if (view === "cutting") { void loadCutConfig(); void pollLastRun(); void loadDbMaterials(); }
   if (view === "records") void loadRecords();
   if (view === "transfer") void loadTransfers();
@@ -195,6 +195,7 @@ const RESULT_NAMES = { completed: "완료", failed: "실패", aborted: "중단",
 const ORDER_NAMES = { planned: "계획", running: "작업 중", done: "완료", stopped: "멈춤" };
 let period = "7d";
 let analysisTimer;
+const analysisOpen = () => !!document.querySelector(".view.analysis:not([hidden])");
 let lastDaily = [];
 
 const el = (tag, attrs = {}, text) => {
@@ -213,7 +214,7 @@ const chip = (status, names = RESULT_NAMES) => el("span", { class: `chip ${statu
 
 async function loadAnalysis() {
   clearTimeout(analysisTimer);
-  if (byId("view-analysis").hidden) return;
+  if (!analysisOpen()) return;
   try {
     const data = await api(`/api/analysis?period=${period}`);
     renderAnalysis(data);
@@ -506,7 +507,7 @@ async function pollLastRun() {
 for (const button of document.querySelectorAll("[data-period]")) {
   button.addEventListener("click", () => {
     period = button.dataset.period;
-    for (const other of document.querySelectorAll("[data-period]")) other.setAttribute("aria-pressed", String(other === button));
+    for (const other of document.querySelectorAll("[data-period]")) other.setAttribute("aria-pressed", String(other.dataset.period === period));   // 페이지마다 있는 기간 버튼을 같이 바꿈
     void loadAnalysis();
   });
 }
@@ -515,7 +516,7 @@ byId("daily-table-toggle").addEventListener("click", (event) => {
   event.currentTarget.setAttribute("aria-pressed", String(on));
   byId("daily-table").hidden = !on;
 });
-new ResizeObserver(() => { if (!byId("view-analysis").hidden && lastDaily.length) drawDaily(lastDaily); }).observe(byId("daily-chart"));
+new ResizeObserver(() => { if (!byId("view-analysis-summary").hidden && lastDaily.length) drawDaily(lastDaily); }).observe(byId("daily-chart"));
 
 for (const button of document.querySelectorAll(".menu")) button.addEventListener("click", () => showView(button.dataset.view));
 for (const button of document.querySelectorAll("[data-reset]")) {
@@ -710,4 +711,11 @@ function drawMap(lines) {
     : "이 기간에 실제 재단으로 끝난 선이 없어요.";
 }
 
-new ResizeObserver(() => { if (!byId("view-analysis").hidden && lastCompare) drawCompareCharts(lastCompare); }).observe(byId("blade-chart"));
+new ResizeObserver(() => { if (analysisOpen() && lastCompare) drawCompareCharts(lastCompare); }).observe(byId("blade-chart"));
+// 그래프는 화면에 보일 때 크기를 재므로, 데이터 분석 페이지를 바꾸면 다시 그린다
+for (const button of document.querySelectorAll('.menu[data-view^="analysis-"]')) {
+  button.addEventListener("click", () => requestAnimationFrame(() => {
+    if (lastCompare) drawCompareCharts(lastCompare);
+    if (lastDaily.length) drawDaily(lastDaily);
+  }));
+}
