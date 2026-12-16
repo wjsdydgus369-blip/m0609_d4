@@ -17,7 +17,8 @@ def depth(zc, k, passes, thick, mat_clear):
 
 
 def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
-    """k번째 패스. path = (시작 x, y, 연장 끝 x, y) 자재 좌표, zt = 자재 윗면 지그 z → 결과("ok" 또는 중단 이유)"""
+    """k번째 패스. path = (시작 x, y, 연장 끝 x, y) 자재 좌표, zt = 자재 윗면 지그 z
+    → (결과("ok" 또는 중단 이유), 멈춘 곳 높이 - 목표 깊이 mm. 끌기 전에 끝났으면 None)"""
     xs, ys, xe, ye = path
     tk = time.monotonic()
     bs = frame.mat_to_base(jig, xs, ys, zk)   # 이번 패스 시작 (자재 밖, 깊이 zk)
@@ -30,7 +31,7 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
     if r == 0:
         r = movel(posx([bs[0], bs[1], bs[2]] + ori), vel=DOWN_VEL, acc=DOWN_ACC, ref=DR_BASE)   # 자재 밖에서 이번 깊이로
     if r != 0:
-        return f"pass{k}_move_{r}"
+        return f"pass{k}_move_{r}", None
     change_operation_speed(CUT_OP_SPEED)
     pc0, _ = get_current_posx(DR_BASE)
     ux, uy = bc[0] - pc0[0], bc[1] - pc0[1]
@@ -54,7 +55,7 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
             result = "z_force_limit"
         if result != "ok":
             if not safety.quick_stop():
-                return "stop_failed"   # 정지 실패: 기다리지 않고 바로 끝낸다
+                return "stop_failed", None   # 정지 실패: 기다리지 않고 바로 끝낸다
             break
     while check_motion() != 0:
         wait(0.01)
@@ -70,4 +71,4 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
         r = movel(posx([be[0], be[1], be[2]] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
         if r != 0:
             result = f"pass{k}_lift_{r}"
-    return result
+    return result, q[2] - zk

@@ -28,6 +28,10 @@
 안전: 끌기 중 수평 힘 >= SIDE_LIMIT 또는 |Fz| >= Z_LIMIT이면 move_stop 후 상승. 접촉이 MAX_DESCENT 안에 없으면 중단.
   높이 판정은 없다: 매트보다 높은 물체에 먼저 닿으면 그 높이를 매트로 안다(시작점 앞은 빈 매트여야 함)
 기록: logs/linecut_*.csv (phase, t, 위치, 힘, 진행·옆 성분, event, pass)
+웹이 읽는 줄(형식을 바꾸면 웹 기록이 빈다): "소재 …", "STAGE 준비/회전/하강/패스 k/P: …", "MAT_Z 높이 [reused]", "기록 경로.csv", "전체 N초, 끝 | 중단 (이유, 상승 r)"
+  DIR_ERR 도        : 회전 뒤 칼날 방향 오차(목표 - 실제). 회전에 성공했을 때 한 번
+  THROUGH 0|1 (…)   : 로봇 관통 판정. 모든 패스가 끝까지 갔고 마지막 패스 끝 높이가 목표 깊이와 DEPTH_TOL 안이면 1. 재단 단계에 들어갔을 때 한 번
+  중단 이유 lift_failed : 재단은 끝났는데 마지막 상승만 실패(종료 코드 2)
 힘 제어(set_desired_force)는 쓰지 않는다(12-11 시험에서 목표 힘이 반영되지 않음, 미해결)."""
 import math, os, sys, time
 import rclpy, DR_init
@@ -35,7 +39,7 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
 from positions import MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0
 from materials import CURRENT, MATERIALS
-from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOP_TOL
+from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOP_TOL, DEPTH_TOL
 import mat_state
 import db_log
 
@@ -126,6 +130,8 @@ if r != 0:
 ori = blade.rotate_to(target, h_yaw)
 if ori is None:
     rclpy.shutdown(); sys.exit(1)
+DIR_ERR = blade.wrap180(target - blade.blade_angle([0, 0, 0] + ori, h_yaw))   # 회전 뒤 칼날 방향 오차 도 (목표 - 실제)
+print(f"DIR_ERR {round(DIR_ERR, 2) + 0.0:.2f}")   # + 0.0: -0.00으로 찍히지 않게
 print(f"  준비·이동·회전 {time.monotonic() - T0:.1f}초")
 
 # 4) 매트 높이: 접촉을 찾거나(첫 선) 앞 선 높이를 다시 쓴다
@@ -145,24 +151,32 @@ else:
 # 5) 재단: PASSES번, 같은 방향, 매번 더 깊게
 t2 = time.monotonic()
 zt = zc + THICK if result == "ok" else 0.0   # 자재 윗면 = 매트 접촉 높이 + 두께
+dz = None                                   # 마지막으로 끈 패스가 멈춘 곳 높이 - 목표 깊이 mm
 for k in range(1, PASSES + 1):
     if result != "ok":
         break
-    result = cut_pass.run(jig, k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (XS, YS, XE, YE), ori,
-                          CUT_VEL, L + LEAD_IN + OV, w, T0)
+    result, dz = cut_pass.run(jig, k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (XS, YS, XE, YE), ori,
+                              CUT_VEL, L + LEAD_IN + OV, w, T0)
 if zt:
     print(f"  재단 전체 {time.monotonic() - t2:.1f}초 ({PASSES}패스)")
+# 로봇 관통 판정: 모든 패스가 연장 끝점까지 갔고 마지막 패스 끝 높이가 목표 깊이와 DEPTH_TOL 안이면 1.
+# 칼 끝 위치(TCP)로만 본다 → 자재가 실제로 잘렸는지, 칼날이 휘었는지는 모른다
+THROUGH = int(result == "ok" and dz is not None and abs(dz) <= DEPTH_TOL)
+print(f"THROUGH {THROUGH} (" + (f"마지막 패스 끝 높이 차이 {dz:+.2f}mm, 허용 {DEPTH_TOL:g}mm, 목표 깊이 윗면에서 {THICK - MAT_CLEAR:.2f}mm, 두께 {THICK:g}mm"
+                               if result == "ok" and dz is not None else result) + ")")
 f.close()
 
 # 6) 상승 (중단이어도 올린다. 밖에서 멈췄거나 정지가 실패했으면 움직이지 않는다)
 r2 = None if result in ("stopped_early", "stop_failed") else safety.lift_to_air()
 print(f"기록 {os.path.normpath(out)}")
 mat_state.save(BATCH, MAT_NAME, "ok" if result == "ok" and r2 == 0 else "failed", zc if result == "ok" else None)
+if result == "ok" and r2 != 0:   # 재단은 끝났는데 마지막 상승만 실패 → 이유 이름을 따로 준다(종료 코드는 그대로 2)
+    result = "lift_failed"
 CODE = 0 if result == "ok" and r2 == 0 else 3 if result == "stopped_early" else 4 if result == "stop_failed" else 2   # 위 종료 코드
 db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
                  "cut_vel": CUT_VEL, "mat_clear": MAT_CLEAR, "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
                  "tcp_name": TCP_NAME, "mat_z": zc, "mat_z_reused": MAT_HINT is not None, "rot_target": target,
-                 "rot_err": blade.wrap180(target - blade.blade_angle([0, 0, 0] + ori, h_yaw)),
+                 "rot_err": DIR_ERR,
                  "depths": [cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR) for k in range(1, PASSES + 1)] if zc is not None else [],
                  "start": (XS, YS), "end": (XE, YE), "result": result, "lift": r2, "exit_code": CODE, "total_s": time.monotonic() - T0}, out)
 print(f"전체 {time.monotonic() - T0:.1f}초, " + ("끝" if result == "ok" and r2 == 0 else f"중단 ({result}, 상승 {r2})"))
