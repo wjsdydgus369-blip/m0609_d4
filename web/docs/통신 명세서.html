@@ -382,10 +382,10 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
       <tr><td class="mono">PUT /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/result</td><td>태블릿</td><td>타일 결과 입력: 관통·품질 1~5·밀림·확인자·메모</td><td>타일 완료 뒤</td><td>409 아직 안 끝남</td></tr>
       <tr><td class="mono">GET /api/materials</td><td>태블릿·노트북</td><td>소재 표</td><td>페이지 열 때</td><td></td></tr>
       <tr><td class="mono">GET /api/cutcell/…</td><td>노트북</td><td>개발자 "재단 기록": 주문 목록, 주문 상세(판·절단선), 선 힘 그래프, 정지 이력. 12-16 추가: <code>events</code>(비상정지·로봇 알람·연결 끊김), <code>transfers</code>(옮기기 기록, 틀), <code>tuning</code>(Optuna 시도)</td><td>메뉴·주문·선 고를 때</td><td></td></tr>
-      <tr><td class="mono">POST /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/start</td><td>태블릿</td><td>주문서 ③ 작업 시작: 지금 타일 모양의 선을 묶음으로 저장 → 선마다 follow-line</td><td>누를 때</td><td>지금은 공중 따라가기</td></tr>
+      <tr><td class="mono">POST /api/orders/&lt;id&gt;/tiles/&lt;n&gt;/start</td><td>태블릿</td><td>주문서 ③ 작업 시작: 지금 타일 모양의 선을 묶음으로 저장 → POST /api/robot/run</td><td>누를 때</td><td>지금은 공중 따라가기</td></tr>
       <tr><td class="mono">POST /api/estop</td><td>태블릿</td><td>비상정지 (보조용. 물리 비상정지가 따로 있음): 로봇에 <span class="mono">motion/move_stop</span>(stop_mode 1) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지</td><td>누를 때</td><td>정지 서비스가 없으면 503</td></tr>
-      <tr><td class="mono">POST /api/robot/follow-line</td><td>태블릿</td><td>대기열의 선 하나 <span class="mono">{x1, y1, x2, y2, line_id}</span>를 safe_arm <span class="mono">line_cut.py x1 y1 x2 y2 --hmi --batch=묶음</span>으로 실제 재단 (12-16, 이전은 line_follow.py 공중)</td><td>작업 시작 후 선마다</td><td>400·409·503</td></tr>
-      <tr><td class="mono">GET /api/robot/follow-line</td><td>태블릿</td><td>실행 상태 <span class="mono">idle·running·done·failed·stopped</span> + 로그 마지막 12줄</td><td class="num">1초마다 (실행 중)</td><td></td></tr>
+      <tr><td class="mono">POST /api/robot/run</td><td>태블릿</td><td>묶음 하나 <span class="mono">{batch_id, home_first}</span>: 서버가 선을 차례로 <span class="mono">line_cut.py</span>로 재단 (12-17, 화면을 떠나도 이어짐)</td><td>작업 시작 때 한 번</td><td>400·404·409·503</td></tr>
+      <tr><td class="mono">GET /api/robot/run</td><td>태블릿</td><td>묶음 진행 <span class="mono">idle·running·done·failed·stopped</span> + 선마다 상태 · 단계 · 멈춘 까닭</td><td class="num">1초마다</td><td></td></tr>
       <tr><td class="mono">GET /api/analysis?period=</td><td>노트북</td><td>개발자 페이지 데이터 분석: 요약·날짜별 결과·실패 원인·주문별 진행·실패 목록</td><td>메뉴 열 때, 30초마다</td><td>읽기 전용</td></tr>
       <tr><td class="mono">GET /api/lines</td><td>태블릿</td><td>사용 이력 목록 (선 기준, 50건씩, 번호·결과로 거르기)</td><td>스크롤할 때</td><td></td></tr>
       <tr><td class="mono">POST /api/logs/reset</td><td>태블릿</td><td>DB 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김)</td><td>누를 때</td><td></td></tr>

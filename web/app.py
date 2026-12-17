@@ -365,6 +365,8 @@ def create_app():
         lines = data.get("lines") if isinstance(data, dict) else None
         if not isinstance(lines, list) or not 1 <= len(lines) <= BATCH_LINES_MAX:
             abort(400, description=f"선을 1~{BATCH_LINES_MAX}개 보내야 해요.")
+        if safe_arm_link.is_running():   # 겹쳐 만든 묶음이 지금 묶음의 상태를 가리지 않게
+            abort(409, description="로봇이 이미 작업 중이에요.")
         points, script_values = [], cutcell.read_values()
         for number, line in enumerate(lines, 1):
             if not isinstance(line, dict) or set(line) - {"x1", "y1", "x2", "y2"} or len(line) != 4:
@@ -474,11 +476,11 @@ def create_app():
 
     def order_tiles(connection, order_id):
         """판(타일)마다 상태: 그 판의 마지막 묶음 상태. 묶음이 없으면 waiting.
-        묶음이 running인데 로봇 스크립트가 안 돌고 있으면(화면을 떠나 남은 선을 못 보냄) incomplete.
+        묶음을 만들었는데 서버가 실행하고 있지 않으면(시작 직전에 화면을 닫음 등) incomplete.
         result = 사람이 넣은 결과(관통·품질·밀림·메모), 없으면 None."""
-        from safe_arm_link import is_running
-        last = {row["sheet_no"]: row["status"] for row in connection.execute(
-            "SELECT sheet_no, status FROM cut_batches WHERE order_id = ? ORDER BY batch_id", (order_id,))}
+        running_batch = safe_arm_link.running_batch()
+        last = {row["sheet_no"]: row for row in connection.execute(
+            "SELECT batch_id, sheet_no, status FROM cut_batches WHERE order_id = ? ORDER BY batch_id", (order_id,))}
         parts = {row["sheet_no"]: row for row in connection.execute(
             "SELECT sheet_no, through_checked, quality_score, slip, inspector, checked_at, note FROM parts WHERE order_id = ?",
             (order_id,))}
@@ -497,9 +499,9 @@ def create_app():
                        GROUP BY b.sheet_no""", (order_id,))}
         tiles = []
         for sheet_no, (_item, tile_type, cuts, _copy) in enumerate(cutcell.order_sequence(connection, order_id), 1):
-            status = last.get(sheet_no, "waiting")
+            status = last[sheet_no]["status"] if sheet_no in last else "waiting"
             if status in ("queued", "running"):
-                status = "running" if is_running() else "incomplete"
+                status = "running" if last[sheet_no]["batch_id"] == running_batch else "incomplete"
             part = parts.get(sheet_no)
             result = dict(part) if part and part["checked_at"] else None
             if result:
@@ -511,7 +513,9 @@ def create_app():
     @app.post("/api/orders/<int:order_id>/tiles/<int:tile_no>/start")
     def start_order_tile(order_id, tile_no):
         """주문서 ③ "작업 시작": 그 판(타일) 조각의 선(주문 당시 저장한 선)을 묶음 1개로 저장하고 선 번호를 돌려준다.
-        로봇에 보내는 것은 화면이 선마다 POST /api/robot/follow-line으로 한다(작업 페이지와 같은 길). 소재 = 주문 소재."""
+        이어서 화면이 POST /api/robot/run {batch_id}로 실행한다(작업 페이지와 같은 길). 소재 = 주문 소재."""
+        if safe_arm_link.is_running():   # 겹쳐 만든 묶음이 지금 묶음의 상태를 가리지 않게
+            abort(409, description="로봇이 이미 작업 중이에요.")
         with database() as connection:
             row = connection.execute("SELECT status, material_key FROM orders WHERE order_id = ?", (order_id,)).fetchone()
             if row is None:
@@ -863,21 +867,21 @@ def create_app():
         import records
         note_estop()
         line_id = current_line_id()   # 끝내기 전에 어느 선이 돌고 있었는지 기억
-        first_ok, first_error = monitor.move_stop()
-        script_stopped = stop_script()   # 진행 중이던 선은 지켜보는 스레드가 aborted로 기록한다
         # 성공 여부는 마지막 정지 신호로 본다: 스크립트를 끝내는 사이에 나간 동작은 두 번째 신호만 멈출 수 있다(팀원 12-17)
-        second_ok, second_error = (False, "정지 신호 오류") if script_stopped else (first_ok, first_error)
-        if script_stopped:
-            try:
-                second_ok, second_error = monitor.move_stop()
-            finally:
-                safe_arm_link.run["stop_ok"] = second_ok
+        ok, error, script_stopped = False, "정지 신호 오류", False
+        try:
+            ok, error = monitor.move_stop()
+            script_stopped = stop_script()   # 진행 중이던 선은 실행 스레드가 aborted로 기록한다
+            if script_stopped:
+                ok, error = monitor.move_stop()
+        finally:
+            safe_arm_link.note_stop_result(ok)
         records.add_event(app.config["DB_PATH"], "web", "estop_pressed", reason="operator",
-                          success=second_ok, stroke_pk=line_id,
-                          detail={"script_stopped": script_stopped, "error": second_error})
-        if not second_ok:
+                          success=ok, stroke_pk=line_id,
+                          detail={"script_stopped": script_stopped, "error": error})
+        if not ok:
             done = " 실행 중이던 로봇 스크립트는 끝냈어요." if script_stopped else ""
-            abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({second_error}).{done} 물리 비상정지 버튼을 누르세요.")
+            abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({error}).{done} 물리 비상정지 버튼을 누르세요.")
         return {"robot_stopped": True, "script_stopped": script_stopped}
 
     @app.get("/health")

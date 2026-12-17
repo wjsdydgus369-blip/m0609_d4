@@ -5,7 +5,8 @@
 //      소재를 고르고 "확인"을 누르면 주문번호를 붙여 ②·③에 반영하고 ②로 넘어간다. 장 수 제한 없음.
 //      12-17 사용자 결정: 예전 모양 A~G 무작위 주문(tile.json)은 폐기.
 //   ② 주문서: 주문번호·시각·조각별 자를 선·합계.
-//   ③ 기계 작업: 주문을 타일 1장씩 차례로 보여 준다. "작업 시작" = 지금 타일 1장을 로봇에 보냄(실제 재단, safe_arm line_cut.py).
+//   ③ 기계 작업: 주문을 타일 1장씩 차례로 보여 준다. "작업 시작" · "다음 작업" = 지금 타일 1장(실제 재단, safe_arm line_cut.py).
+//      선은 서버가 차례로 보내므로(12-17) 다른 페이지로 가도 이어지고, 이 화면은 진행만 보여 준다.
 //      타일 상태와 선은 서버 DB 기준.
 // "확인"하면 서버 DB(orders, order_items, sheets, parts)에 저장하고 서버가 준 주문번호를 쓴다.
 // ③에서 타일이 끝나면 사람이 결과(관통·품질 1~5·밀림·확인자·메모)를 넣는다(타일 1장마다, 사용자 결정).
@@ -147,10 +148,24 @@ const TILE_STATES = {
 const ORDER_STATES = { planned: "계획", running: "작업 중", done: "완료", stopped: "멈춤" };
 let progress = null;   // 서버가 준 타일 목록 [{tile_no, tile_type, status}]
 let orderStatus = null;
-let working = false;
+let working = false;   // 로봇이 묶음을 실행하는 중(이 주문이든 다른 작업이든)이거나 시작을 보내는 중
+let sending = false;
+let runNow = null;     // 이 주문의 실행 중인 묶음 (GET /api/robot/run)
+const KEY_WATCH = "hmi-order-run";   // 끝나면 알려 줄 묶음 번호 (다른 페이지에 다녀와도 기억)
+const KEY_SKIP = "hmi-order-skip";   // 건너뛴 타일 {order, tiles: [번호]}
+const skipped = () => {
+  try { const s = JSON.parse(sessionStorage.getItem(KEY_SKIP)); return s && s.order === order.no && Array.isArray(s.tiles) ? s.tiles : []; } catch { return []; }
+};
+const saveSkipped = (tiles) => sessionStorage.setItem(KEY_SKIP, JSON.stringify({ order: order.no, tiles }));
 
 const sequenceOf = (o) => picked(o).flatMap(([name, n]) => Array.from({ length: n }, () => name));
-const currentTile = () => progress && progress.find((tile) => tile.status !== "completed");
+// 지금 타일: 실행 중인 타일 → 없으면 안 끝난 타일 중 건너뛰지 않은 첫 타일 → 건너뛴 것만 남았으면 null
+function currentTile() {
+  if (!progress) return null;
+  if (runNow) return progress.find((tile) => tile.tile_no === runNow.sheet_no);
+  const skip = skipped();
+  return progress.find((tile) => tile.status !== "completed" && !skip.includes(tile.tile_no)) || null;
+}
 
 async function refreshRun() {
   if (!order) return;
@@ -182,6 +197,7 @@ function renderRun() {
   const sequence = sequenceOf(order);
   const tilesState = progress || sequence.map((name, index) => ({ tile_no: index + 1, tile_type: name, status: "waiting" }));
   const now = currentTile();
+  const skip = skipped();
   const list = byId("run-list");
   list.replaceChildren();
   for (const tile of tilesState) {
@@ -190,8 +206,8 @@ function renderRun() {
     li.appendChild(tileSvg(tile.tile_type));
     el("span", {}, li, `${tile.tile_type} · 선 ${lineCount(tile.tile_type)}개`);
     // 이 화면이 보내는 중이면 지금 타일은 작업 중 (선 사이·시작 직전에는 서버가 "미완료"로 볼 수 있음)
-    const status = working && now && tile.tile_no === now.tile_no ? "running" : tile.status;
-    const [label, tone] = TILE_STATES[status] || [status, "idle"];
+    const status = (runNow || sending) && now && tile.tile_no === now.tile_no ? "running" : tile.status;
+    const [label, tone] = status !== "completed" && status !== "running" && skip.includes(tile.tile_no) ? ["건너뜀", "idle"] : TILE_STATES[status] || [status, "idle"];
     el("span", { class: `badge ${tone}` }, li, label);
     if (tile.status === "completed") {   // 끝난 타일만 결과를 넣을 수 있다
       const button = el("button", { type: "button", class: "result-btn" + (tile.result ? "" : " todo") }, li,
@@ -202,18 +218,23 @@ function renderRun() {
     }
   }
   const done = tilesState.filter((tile) => tile.status === "completed").length;
-  byId("run-count").textContent = `${done} / ${tilesState.length}장 완료`;
+  const skippedLeft = tilesState.filter((tile) => tile.status !== "completed" && skip.includes(tile.tile_no)).length;
+  byId("run-count").textContent = `${done} / ${tilesState.length}장 완료${skippedLeft ? ` · ${skippedLeft}장 건너뜀` : ""}`;
   byId("run-bar").style.width = `${(done / tilesState.length) * 100}%`;
   byId("side-status").textContent = ORDER_STATES[orderStatus] || "계획";
   const info = byId("run-info");
   info.replaceChildren();
   const start = byId("run-start");
+  const skipButton = byId("run-skip");
+  skipButton.hidden = !progress || !now;
+  skipButton.disabled = working;
   if (progress && !now) {
-    byId("run-title").textContent = `주문 #${order.no} · 완료`;
+    byId("run-title").textContent = `주문 #${order.no} · ${skippedLeft ? "건너뛴 타일 남음" : "완료"}`;
     drawTile(byId("run-tile"), tilesState[tilesState.length - 1].tile_type);
-    el("b", {}, info, "모든 타일 완료");
-    el("p", {}, info, `전체 ${tilesState.length}장`);
-    start.disabled = true;
+    el("b", {}, info, skippedLeft ? `${skippedLeft}장 건너뜀` : "모든 타일 완료");
+    el("p", {}, info, skippedLeft ? `전체 ${tilesState.length}장 중 ${done}장 완료` : `전체 ${tilesState.length}장`);
+    start.textContent = skippedLeft ? "건너뛴 타일 하기" : "모두 완료";
+    start.disabled = working || !skippedLeft;
     setStep(null);
     return;
   }
@@ -224,8 +245,11 @@ function renderRun() {
   el("p", {}, info, `자를 선 ${lineCount(tile.tile_type)}개`);
   el("p", {}, info, `전체 ${tilesState.length}장 중 ${tile.tile_no}번째`);
   if (!working && ["failed", "aborted", "incomplete"].includes(tile.status)) el("p", { class: "warn" }, info, "다시 누르면 이 타일을 처음부터 다시 해요.");
+  const retry = ["failed", "aborted", "incomplete"].includes(tile.status);
+  start.textContent = working ? (runNow || sending ? "작업 중" : "다른 작업 중") : retry ? `이 타일 다시 (${tile.tile_no}번)`
+    : done ? `다음 작업 (${tile.tile_no}번 타일)` : "작업 시작";
   start.disabled = working;
-  if (!working) setStep(0);
+  setStep(runNow || sending ? 1 : 0);
 }
 
 function showTab(tab) {
@@ -368,50 +392,78 @@ function showRunStage(text) {
   node.textContent = text || "";
 }
 
-// 작업 페이지(hmi.js startJobs)와 같은 길: 묶음 저장 → 선마다 follow-line → 1초마다 상태 확인
+// 작업 페이지(hmi.js)와 같은 길: 묶음 저장 → 서버에 실행을 맡김 → pollRun이 1초마다 진행을 보여 줌
 async function startRun() {
   if (working || !order) return;
+  const tile = currentTile();
+  if (!tile) {   // 건너뛴 것만 남음: 건너뛰기를 풀고 첫 타일을 보여 준다(바로 자르지 않음)
+    saveSkipped([]);
+    renderRun();
+    return;
+  }
   if (byId("robot-link").dataset.connected !== "true") {
     showMessage("로봇이 연결되지 않아 작업을 시작할 수 없어요.", "warn");
     return;
   }
-  const tile = currentTile();
-  if (!tile) return;
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  working = true;
-  byId("run-start").disabled = true;
-  setStep(1);
+  working = sending = true;
+  renderRun();
   try {
     const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
-    await refreshRun();
-    for (const [index, line] of batch.lines.entries()) {
-      await post("/api/robot/follow-line", { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2, line_id: line.line_id });
-      let result = { state: "running", lines: [] };
-      let stage = null;
-      while (result.state === "running") {
-        await wait(1000);
-        result = await api("/api/robot/follow-line");
-        stage = result.stage ? result.stage.text : stage;
-        showRunStage(`선 ${index + 1}/${batch.lines.length}${stage ? ` · ${stage}` : " · 시작 중"}`);
-      }
-      const where = stage ? `선 ${index + 1} ${stage} · ` : "";
-      if (result.state === "stopped") throw Object.assign(new Error(stoppedText(result, where)), { status: 500 });
-      if (result.state !== "done") throw Object.assign(new Error(`${where}멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
-    }
-    showRunStage(null);
-    working = false;
-    await refreshRun();
-    if (!currentTile()) showMessage(`주문 #${order.no}의 타일을 모두 끝냈어요.`);
-    else { setStep(3); showMessage(`${tile.tile_no}번 타일 끝. 다음 타일을 지그에 올리고 "작업 시작"을 누르세요.`); }
-    const finished = progress && progress.find((t) => t.tile_no === tile.tile_no);
-    if (finished && finished.status === "completed" && !finished.result) openResult(finished);   // 끝나면 바로 결과 입력
+    sessionStorage.setItem(KEY_WATCH, String(batch.batch_id));   // 답을 못 받아도 시작됐을 수 있으니 먼저 기억
+    await post("/api/robot/run", { batch_id: batch.batch_id });
   } catch (error) {
-    showRunStage(null);
-    working = false;
+    if (error.status) sessionStorage.removeItem(KEY_WATCH);   // 서버가 거절함: 시작 안 됨
+    showMessage(error.status ? error.message : "서버 답을 못 받았어요. 시작됐을 수 있으니 로봇을 지켜보세요.", "bad");
+  } finally {
+    sending = working = false;
+    await pollRun();
     await refreshRun();
-    showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
   }
+}
+
+function skipTile() {
+  const tile = currentTile();
+  if (working || !tile) return;
+  if (!confirm(`${tile.tile_no}번 타일(${tile.tile_type})을 건너뛸까요? 나중에 다시 할 수 있어요.`)) return;
+  saveSkipped([...skipped(), tile.tile_no]);
+  renderRun();
+}
+
+// 서버의 묶음 진행을 보여 준다. 이 탭에서 시작한 묶음이 끝났으면 한 번 알리고 결과 입력을 띄운다.
+async function pollRun() {
+  if (sending || !order) return;
+  let run;
+  try {
+    run = await api("/api/robot/run");
+  } catch { return; }   // 서버가 끊기면 마지막 상태를 그대로 둔다
+  if (sending || !order) return;
+  const before = `${working} ${runNow && runNow.batch_id}`;
+  const mine = run.order_id === order.no;
+  working = run.state === "running";
+  runNow = working && mine ? run : null;
+  const line = run.lines ? `선 ${run.index + 1}/${run.lines.length}` : "";
+  showRunStage(runNow ? `${line} · ${run.stage || "시작 중"}` : null);
+  const watch = Number(sessionStorage.getItem(KEY_WATCH)) || null;
+  if (watch && !working) {
+    sessionStorage.removeItem(KEY_WATCH);
+    await refreshRun();
+    if (run.batch_id !== watch) showMessage("이 타일의 결과를 서버에서 확인하지 못했어요. 판을 확인하세요.", "warn");
+    else finished(run, line);
+  } else if (before !== `${working} ${runNow && runNow.batch_id}`) {
+    await refreshRun();
+  }
+}
+
+function finished(run, line) {
+  const where = `${line}${run.stage ? ` ${run.stage}` : ""} · `;
+  if (run.state === "stopped") { showMessage(stoppedText(run, where), "bad"); return; }
+  if (run.state !== "done") { showMessage(`${where}멈췄어요: ${run.message}`, "bad"); return; }
+  const next = currentTile();
+  if (next) { setStep(3); showMessage(`${run.sheet_no}번 타일 끝. 다음 타일을 지그에 올리고 "다음 작업"을 누르세요.`); }
+  else showMessage(skipped().length && progress.some((t) => t.status !== "completed") ? "건너뛴 타일만 남았어요." : `주문 #${order.no}의 타일을 모두 끝냈어요.`);
+  const tile = progress && progress.find((t) => t.tile_no === run.sheet_no);
+  if (tile && tile.status === "completed" && !tile.result) openResult(tile);   // 끝나면 바로 결과 입력
 }
 
 async function start() {
@@ -433,6 +485,7 @@ async function start() {
   byId("order-ok").addEventListener("click", confirmDraft);
   byId("to-run").addEventListener("click", () => showTab("run"));
   byId("run-start").addEventListener("click", startRun);
+  byId("run-skip").addEventListener("click", skipTile);
   byId("result-form").addEventListener("submit", saveResult);
   byId("result-cancel").addEventListener("click", () => byId("result-dialog").close());
   for (const button of document.querySelectorAll(".order-tab")) {
@@ -440,6 +493,8 @@ async function start() {
   }
   void pollStatus();
   void pollBlade();
+  void pollRun();
+  setInterval(pollRun, STATUS_POLL_MS);
 }
 
 void start();

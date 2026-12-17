@@ -81,6 +81,13 @@ def fail_batch_of_line(db_path, stroke_pk, message):
                            "(SELECT batch_id FROM strokes WHERE stroke_pk = ?)", (message[:MESSAGE_MAX], stroke_pk))
 
 
+def fail_open_batch(db_path, batch_id, message):
+    """묶음 실행이 중간에 멈췄을 때: 아직 끝나지 않은 묶음이면 실패로 (선이 실패·중단이면 finish_line이 이미 남겼으니 그대로)."""
+    with connect(db_path) as connection:
+        connection.execute("UPDATE cut_batches SET status = 'failed', message = ? WHERE batch_id = ? AND status IN ('queued', 'running')",
+                           (message[:MESSAGE_MAX], batch_id))
+
+
 def add_event(db_path, source, kind, reason=None, success=None, stroke_pk=None, detail=None):
     """일어난 일 하나. 선 번호를 주면 그 선의 묶음 번호도 같이 남긴다."""
     with connect(db_path) as connection:

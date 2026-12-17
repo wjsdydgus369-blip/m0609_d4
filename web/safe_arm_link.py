@@ -1,5 +1,9 @@
-"""HMI 대기열의 선 하나를 safe_arm 로봇 스크립트로 넘긴다 (2026-12-14 연결, 2026-12-16 실제 재단으로 바꿈).
+"""묶음(타일 1장 또는 작업 페이지 대기열)의 선을 차례로 safe_arm 로봇 스크립트로 자른다
+(2026-12-14 연결, 12-16 실제 재단, 12-17 선 보내기를 화면에서 서버로 옮김).
 
+- 실행 단위(사용자 결정 12-17): POST /api/robot/run {batch_id, home_first} 한 번 = 묶음 하나. 서버 스레드(_work)가 선을 끝까지 보내므로
+  화면을 떠나거나 태블릿이 꺼져도 이어진다. 다음 타일은 사람이 판을 바꾸고 다시 눌러야 시작한다. 진행은 GET /api/robot/run.
+- 선 하나라도 실패하거나 비상정지를 누르면 남은 선은 보내지 않는다.
 - 실제 재단(사용자 결정 12-16): safe_arm cutter/logic/line_cut.py (팀원 12-16 모듈화, dev/arm 76beed0).
   `python3 -u line_cut.py x1 y1 x2 y2 --hmi [--batch=묶음번호]` — HMI 화면 좌표를 그대로 넘기고 --hmi로 스크립트가 y 부호를 바꾼다.
   같은 묶음이면 스크립트가 앞 선의 매트 높이를 다시 쓴다(logs/mat_state.json).
@@ -9,8 +13,8 @@
   스크립트를 끝내면 상승도 하지 않으므로 칼이 그 자리에 남는다.
 - 기록(12-16 재단셀 DB): line_id(= strokes.stroke_pk)를 같이 받으면 strokes 상태를 running → completed/failed/aborted로 남기고,
   끝나면 cutcell.record_run이 로그·힘 CSV로 strokes 실제 열 · stroke_passes · force_samples · anomalies를 채운다.
-- 홈 후퇴(12-17, 팀원 답변): POST /api/robot/home → cutter/logic/home.py(인자 없음, = ./safe_arm.sh home). 칼을 천천히 들고 홈 자세로.
-  종료 코드 0 도착, 1 움직이기 전 중단, 2 이동 실패, 마지막 줄 = 이유. 재단과 같은 자리(run)를 써서 동시에 못 돌고 비상정지로 끝낼 수 있다.
+- 홈 후퇴(12-17, 팀원 답변): home_first → cutter/logic/home.py(인자 없음, = ./safe_arm.sh home). 칼을 천천히 들고 홈 자세로.
+  종료 코드 0 도착, 1 움직이기 전 중단, 2 이동 실패, 마지막 줄 = 이유. 도착하면 이어서 첫 선부터 재단.
 - 소재: 주문서에서 시작한 선이면 그 주문 소재를 --material로 넘긴다(작업 페이지는 materials.py CURRENT).
 """
 
@@ -89,10 +93,15 @@ TILE_MM = 150.0
 STAGE = re.compile(r"^STAGE (준비|회전|하강|따라가기|패스 (\d+)/(\d+)):")
 
 bp = Blueprint("safe_arm_link", __name__)
-# kind: "cut"(선 하나) | "home"(홈 후퇴). stop_ok: 비상정지로 끝냈을 때 마지막 정지 신호가 통했는지(아직 모르면 None)
-run = {"kind": None, "process": None, "log": None, "line": None, "line_id": None, "stopped": False, "stop_ok": None}
-_estop = {"at": 0.0}   # 마지막 화면 비상정지 시각(time.time())
-_start_lock = threading.Lock()
+run = {"kind": None, "process": None, "log": None, "line_id": None, "stopped": False}   # 지금(마지막) 스크립트. kind: cut | home
+_estop = {"at": 0.0, "ok": None}   # 마지막 화면 비상정지 시각(time.time())과 정지 신호가 통했는지(아직 모르면 None)
+_job = {"state": "idle"}           # 지금(마지막) 묶음 실행. 새 실행마다 새 dict로 바꾸고, 그 실행의 스레드(_work)만 고친다
+_job_lock = threading.Lock()       # 묶음 실행 시작이 겹치지 않게
+_start_lock = threading.Lock()     # 스크립트 켜기와 비상정지의 끝내기가 엇갈리지 않게
+
+
+class Stopped(Exception):
+    """비상정지를 눌러서 다음 스크립트를 켜지 않음."""
 
 
 def robot_connected():
@@ -104,73 +113,139 @@ def robot_connected():
     return age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S
 
 
-@bp.post("/api/robot/follow-line")
-def follow_line():
-    data = request.get_json(silent=True) or {}
-    try:
-        x1, y1, x2, y2 = (float(data[k]) for k in ("x1", "y1", "x2", "y2"))
-    except (KeyError, TypeError, ValueError):
-        abort(400, description="x1, y1, x2, y2 숫자 네 개를 보내야 해요.")
-    if not all(0 <= v <= TILE_MM for v in (x1, y1, x2, y2)) or (x1, y1) == (x2, y2):
-        abort(400, description="점이 타일 밖이거나 두 점이 같아요.")
-    if blocked_diagonal(x1, y1, x2, y2):
-        abort(400, description=DIAGONAL_MESSAGE)
-    line_id = data.get("line_id")
-    if line_id is not None and (type(line_id) is not int or line_id < 1):
-        abort(400, description="line_id는 1 이상 정수여야 해요.")
-    db_path = current_app.config.get("DB_PATH")
-    if line_id is not None:
+@bp.post("/api/robot/run")
+def start_run():
+    """묶음 하나를 시작한다 {batch_id, home_first?: true면 홈 후퇴부터(작업 재개)}. 바로 답하고 선은 서버 스레드가 차례로 보낸다."""
+    global _job
+    data = request.get_json(silent=True)
+    batch_id = data.get("batch_id") if isinstance(data, dict) else None
+    home_first = data.get("home_first", False) if isinstance(data, dict) else None
+    if type(batch_id) is not int or type(home_first) is not bool:
+        abort(400, description="batch_id(정수)와 home_first(true/false)만 보내야 해요.")
+    db_path = current_app.config["DB_PATH"]
+    connected = robot_connected()   # 처음이면 ROS 노드를 켜느라 잠깐 걸려서 잠금 밖에서 본다
+    with _job_lock:
         with records.connect(db_path) as connection:
-            row = connection.execute(
-                "SELECT s.batch_id, b.created_at, s.start_x, s.start_y, s.end_x, s.end_y, s.status, s.order_id, b.material_key "
-                "FROM strokes s JOIN cut_batches b USING (batch_id) WHERE s.stroke_pk = ?", (line_id,)).fetchone()
-        if row is None:
-            abort(404, description=f"#{line_id} 선 기록이 없어요.")
-        if (row["start_x"], -row["start_y"], row["end_x"], -row["end_y"]) != (x1, y1, x2, y2):
-            abort(400, description=f"#{line_id} 선 좌표가 저장된 값과 달라요.")
-        if row["status"] != "waiting":
-            abort(409, description=f"#{line_id} 선은 이미 실행했어요.")
-        # 비상정지 전에 만든 묶음의 남은 선은 보내지 않는다(선과 선 사이에 비상정지를 누른 경우)
-        if datetime.fromisoformat(row["created_at"]).timestamp() <= _estop["at"]:
-            records.fail_batch_of_line(db_path, line_id, "비상정지로 남은 선을 보내지 않음")
-            abort(409, description="비상정지를 눌러서 남은 선은 보내지 않았어요.")
-    if not robot_connected():
-        if line_id is not None:
-            records.fail_batch_of_line(db_path, line_id, "로봇 미연결로 시작하지 않음")
-        abort(503, description="로봇이 연결되지 않아 시작하지 않았어요.")
-    batch_id = row["batch_id"] if line_id is not None else None
-    material = row["material_key"] if line_id is not None else None
-    air = AIR_ONLY_WORK_PAGE and (line_id is None or row["order_id"] is None)   # 작업 페이지 선만 공중
-    _start_lock.acquire()
+            batch = connection.execute("SELECT * FROM cut_batches WHERE batch_id = ?", (batch_id,)).fetchone()
+            rows = connection.execute("SELECT stroke_pk, seq, start_x, start_y, end_x, end_y, status FROM strokes "
+                                      "WHERE batch_id = ? ORDER BY seq", (batch_id,)).fetchall()
+        if batch is None or not rows:
+            abort(404, description=f"#{batch_id} 묶음 기록이 없어요.")
+        if batch["status"] != "queued" or any(row["status"] != "waiting" for row in rows):
+            abort(409, description=f"#{batch_id} 묶음은 이미 실행했어요.")
+        air = AIR_ONLY_WORK_PAGE and batch["order_id"] is None   # 작업 페이지 선만 공중
+        refuse = None
+        if is_running():
+            refuse = 409, "로봇이 이미 작업 중이에요."
+        elif datetime.fromisoformat(batch["created_at"]).timestamp() <= _estop["at"]:
+            refuse = 409, "비상정지를 눌러서 시작하지 않았어요."
+        elif not (AIR_SCRIPT if air else SCRIPT).is_file():
+            refuse = 503, "safe_arm 로봇 스크립트를 찾지 못했어요."
+        elif home_first and not HOME_SCRIPT.is_file():
+            refuse = 503, "홈 후퇴 스크립트(home.py)가 아직 없어요."
+        elif not connected:
+            refuse = 503, "로봇이 연결되지 않아 시작하지 않았어요."
+        if refuse:
+            records.fail_batch_of_line(db_path, rows[0]["stroke_pk"], refuse[1])
+            abort(refuse[0], description=refuse[1])
+        _job = {"state": "running", "phase": "home" if home_first else "cut", "batch_id": batch_id, "order_id": batch["order_id"],
+                "sheet_no": batch["sheet_no"], "index": 0, "message": None, "stop_ok": None, "air": air, "stage": None, "log": None,
+                "since": time.time(), "material": batch["material_key"],
+                "lines": [{"line_id": r["stroke_pk"], "seq": r["seq"], "x1": r["start_x"], "y1": -r["start_y"] + 0.0,
+                           "x2": r["end_x"], "y2": -r["end_y"] + 0.0, "status": "waiting"} for r in rows]}
+        threading.Thread(target=_work, args=(_job, db_path), daemon=True).start()
+        return job_view(_job), 202
+
+
+@bp.get("/api/robot/run")
+def run_status():
+    """지금(서버가 켜진 뒤 마지막) 묶음 실행: state idle·running·done·failed·stopped, phase home·cut, 선마다 상태, 지금 단계, 멈춘 까닭."""
+    return job_view(_job)
+
+
+def job_view(job):
+    if job["state"] == "idle":
+        return {"state": "idle"}
+    view = {key: job[key] for key in ("state", "phase", "batch_id", "order_id", "sheet_no", "index", "message", "stop_ok", "air", "lines")}
+    stage = current_stage(read_log(job["log"])) if job["log"] else None
+    return {**view, "stage": stage["text"] if stage else None}
+
+
+def _work(job, db_path):
+    """묶음 하나를 끝까지(서버 스레드): (홈 후퇴) → 선마다 스크립트를 켜고 끝나기를 기다려 기록 → 다음 선."""
+    state, message = "failed", "서버 오류로 멈췄어요."
     try:
-        return _start(x1, y1, x2, y2, line_id, batch_id, db_path, material, air)
+        if job["phase"] == "home":
+            _home(job, db_path)
+            job["phase"], job["log"] = "cut", None
+        for index, line in enumerate(job["lines"]):
+            job["index"], job["log"] = index, None
+            if not robot_connected():
+                raise RuntimeError("로봇 연결이 끊겨서 남은 선은 보내지 않았어요.")
+            _cut(job, line, db_path)
+        state, message = "done", None
+    except Stopped:
+        state, message = "stopped", None
+        deadline = time.monotonic() + 10   # 정지 신호가 통했는지 나온 뒤에 "멈췄다"고 알린다
+        while _estop["ok"] is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        job["stop_ok"] = bool(_estop["ok"])
+    except RuntimeError as error:
+        message = str(error)
+    except Exception as error:
+        print(f"[safe_arm_link] 묶음 {job['batch_id']} 오류: {error!r}", file=sys.stderr)
     finally:
-        _start_lock.release()
+        if state != "done":
+            try:
+                records.fail_open_batch(db_path, job["batch_id"], message or "비상정지로 남은 선을 보내지 않음")
+            except Exception as error:
+                print(f"[safe_arm_link] 묶음 {job['batch_id']} 상태 기록 실패: {error}", file=sys.stderr)
+        job["message"] = message
+        job["state"] = state   # 맨 마지막: 이때부터 다음 작업을 시작할 수 있다
 
 
-def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None, air=False):
-    if run["process"] is not None and run["process"].poll() is None:
-        abort(409, description="로봇이 이미 움직이는 중이에요.")
-    script = AIR_SCRIPT if air else SCRIPT
-    if not script.is_file():
-        if line_id is not None:
-            records.fail_batch_of_line(db_path, line_id, "safe_arm 로봇 스크립트를 찾지 못했어요.")
-        abort(503, description="safe_arm 로봇 스크립트를 찾지 못했어요.")
-    if air:   # line_follow.py는 자재 좌표(y -)만 받는다 → safe_arm.sh follow처럼 y 부호를 바꿔 넘김
-        command = [sys.executable, "-u", str(script), str(x1), str(-y1), str(x2), str(-y2), str(AIR_HEIGHT_MM)]
+def _cut(job, line, db_path):
+    """선 하나 재단. 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
+    x1, y1, x2, y2 = (line[key] for key in ("x1", "y1", "x2", "y2"))
+    if job["air"]:   # line_follow.py는 자재 좌표(y -)만 받는다 → safe_arm.sh follow처럼 y 부호를 바꿔 넘김
+        command = [sys.executable, "-u", str(AIR_SCRIPT), str(x1), str(-y1), str(x2), str(-y2), str(AIR_HEIGHT_MM)]
     else:
-        command = ([sys.executable, "-u", str(script), str(x1), str(y1), str(x2), str(y2), "--hmi"]
-                   + ([f"--batch={batch_id}"] if batch_id is not None else []))
-    command += [f"--material={material}"] if material else []
-    process = _launch("cut", command, "line_cut_web", {"x1": x1, "y1": y1, "x2": x2, "y2": y2}, line_id, air)
-    if line_id is not None:
-        records.start_line(db_path, line_id)
-        threading.Thread(target=_record_when_done, args=(process, run["log"], line_id, db_path, air), daemon=True).start()
-    return {"started": True, "line": run["line"], "line_id": line_id, "air": air}
+        command = [sys.executable, "-u", str(SCRIPT), str(x1), str(y1), str(x2), str(y2), "--hmi", f"--batch={job['batch_id']}"]
+    command += [f"--material={job['material']}"] if job["material"] else []
+    process = _launch(job, "cut", command, "line_cut_web", line["line_id"])
+    line["status"] = "running"
+    try:
+        records.start_line(db_path, line["line_id"])
+    except Exception as error:   # 기록이 안 돼도 이미 움직이는 스크립트는 끝까지 지켜본다
+        print(f"[safe_arm_link] #{line['line_id']} 시작 기록 실패: {error}", file=sys.stderr)
+    code = _record_when_done(process, job["log"], line["line_id"], db_path, job["air"])
+    if code == 0:
+        line["status"] = "done"
+        return
+    line["status"] = "failed"
+    if run["stopped"]:
+        raise Stopped
+    lines = read_log(job["log"])
+    raise RuntimeError(lines[-1].strip() if lines else f"로봇 스크립트가 종료 코드 {code}로 끝났어요.")
 
 
-def _launch(kind, command, log_prefix, line=None, line_id=None, air=False):
-    """로봇 스크립트 하나를 켜고 run에 적는다 (_start_lock을 잡은 채 부른다)."""
+def _home(job, db_path):
+    """홈 후퇴. 실패면 events script_abort로 남기고 RuntimeError(비상정지는 estop_pressed로 이미 남음)."""
+    process = _launch(job, "home", [sys.executable, "-u", str(HOME_SCRIPT)], "home_web")
+    code = process.wait()
+    if code == 0:
+        return
+    if run["stopped"]:
+        raise Stopped
+    lines = read_log(job["log"])
+    why = lines[-1].strip() if lines else "이유를 알 수 없어요."
+    records.add_event(db_path, "robot_script", "script_abort", reason=f"종료 코드 {code}: {why}"[:200],
+                      detail={"exit_code": code, "script": "home.py"})
+    raise RuntimeError(f"홈 후퇴를 못 했어요: {why}")
+
+
+def _launch(job, kind, command, log_prefix, line_id=None):
+    """로봇 스크립트 하나를 켠다. 이 묶음을 시작한 뒤 비상정지를 눌렀으면 켜지 않는다(Stopped)."""
     # DSR_ROBOT2 위치: ROS 환경(AMENT_PREFIX_PATH)의 dsr_common2 아래
     imp = [str(Path(p) / "lib/dsr_common2/imp") for p in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep)
            if p.endswith("dsr_common2")]
@@ -178,50 +253,14 @@ def _launch(kind, command, log_prefix, line=None, line_id=None, air=False):
                PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]))
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOG_DIR / f"{log_prefix}_{os.getpid()}_{len(list(LOG_DIR.glob(f'{log_prefix}_*.log'))) + 1:03d}.log"
-    with open(log_path, "w") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
-    run.update(kind=kind, process=process, log=log_path, line=line, line_id=line_id, stopped=False, stop_ok=None, air=air)
-    return process
-
-
-@bp.post("/api/robot/home")
-def go_home():
-    """홈 후퇴: home.py 실행(칼을 천천히 들고 홈 자세로). 킥백 잠금이 있어도 스크립트가 허용한다."""
-    db_path = current_app.config.get("DB_PATH")
     with _start_lock:
-        if is_running():
-            abort(409, description="로봇이 이미 움직이는 중이에요.")
-        if not HOME_SCRIPT.is_file():
-            abort(503, description="홈 후퇴 스크립트(home.py)가 아직 없어요.")
-        if not robot_connected():
-            abort(503, description="로봇이 연결되지 않아 시작하지 않았어요.")
-        process = _launch("home", [sys.executable, "-u", str(HOME_SCRIPT)], "home_web")
-        threading.Thread(target=_home_when_done, args=(process, run["log"], db_path), daemon=True).start()
-    return {"started": True}
-
-
-@bp.get("/api/robot/home")
-def home_status():
-    """홈 후퇴 상태 idle·running·done·failed·stopped, message = 로그 마지막 줄(이유 한 줄)."""
-    if run["kind"] != "home":
-        return {"state": "idle", "message": None, "exit_code": None, "stop_ok": None}
-    lines = read_log(run["log"])
-    return {"state": run_state(), "message": lines[-1].strip() if lines else None,
-            "exit_code": run["process"].poll(), "stop_ok": run["stop_ok"]}
-
-
-def _home_when_done(process, log_path, db_path):
-    """홈 후퇴가 실패하면 events script_abort로 남긴다(비상정지는 estop_pressed로 이미 남음)."""
-    code = process.wait()
-    if code == 0 or (run["process"] is process and run["stopped"]):
-        return
-    lines = read_log(log_path)
-    try:
-        records.add_event(db_path, "robot_script", "script_abort",
-                          reason=(f"종료 코드 {code}" + (f": {lines[-1].strip()}" if lines else ""))[:200],
-                          detail={"exit_code": code, "script": "home.py"})
-    except Exception as error:
-        print(f"[safe_arm_link] 홈 후퇴 이벤트 기록 실패: {error}", file=sys.stderr)
+        if _estop["at"] >= job["since"]:
+            raise Stopped
+        with open(log_path, "w") as log:
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
+        run.update(kind=kind, process=process, log=log_path, line_id=line_id, stopped=False)
+    job["log"] = log_path
+    return process
 
 
 def read_log(path):
@@ -249,7 +288,7 @@ def run_summary(lines):
 
 
 def _record_when_done(process, log_path, line_id, db_path, air=False):
-    """스크립트가 끝나면 선 상태와 재단 결과를 남긴다.
+    """스크립트가 끝나기를 기다려 선 상태와 재단 결과를 남기고 종료 코드를 돌려준다.
     0 → completed, 비상정지로 끝냄 → aborted, 1 → failed(시작 전), 2 → failed(재단 중), 메시지 = 로그 마지막 줄."""
     code = process.wait()
     lines = read_log(log_path)
@@ -280,6 +319,7 @@ def _record_when_done(process, log_path, line_id, db_path, air=False):
                               detail={"exit_code": code, "script": "line_follow.py" if air else "line_cut.py"})
         except Exception as error:
             print(f"[safe_arm_link] #{line_id} 이벤트 기록 실패: {error}", file=sys.stderr)
+    return code
 
 
 KICK_LOCK = LOG_DIR / "kickback_lock.json"   # line_cut.py가 킥백으로 멈추면 남긴다(dev/arm 4fd5b3b). 있으면 다음 실행을 거부함
@@ -301,35 +341,27 @@ def kickback_lock():
         return {"raw": text.strip()}
 
 
-def is_running():
+def script_running():
     return run["process"] is not None and run["process"].poll() is None
 
 
+def is_running():
+    """묶음을 실행하는 중(선과 선 사이 포함)이면 True."""
+    return _job["state"] == "running" or script_running()
+
+
 def is_cutting():
-    return run["kind"] == "cut" and is_running()
+    return is_running() and _job.get("phase") == "cut"
 
 
-def run_state():
-    """지금(마지막) 실행 상태. 비상정지로 끝냈으면 정지 신호 결과(stop_ok)까지 나온 뒤에 stopped로 바뀐다."""
-    code = run["process"].poll()
-    if code is None or (run["stopped"] and run["stop_ok"] is None):
-        return "running"
-    return "stopped" if run["stopped"] else ("done" if code == 0 else "failed")
+def running_batch():
+    """지금 실행 중인 묶음 번호 (없으면 None)."""
+    return _job["batch_id"] if _job["state"] == "running" else None
 
 
 def current_line_id():
     """지금 돌고 있는 선 번호 (없으면 None)."""
-    return run["line_id"] if is_running() else None
-
-
-@bp.get("/api/robot/follow-line")
-def follow_line_status():
-    if run["process"] is None:
-        return {"state": "idle", "line": None, "lines": []}
-    code = run["process"].poll()
-    lines = read_log(run["log"])
-    return {"state": run_state(), "kind": run["kind"], "stop_ok": run["stop_ok"], "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:], "air": run.get("air", False),
-            "stage": current_stage(lines), "exit_code": code}
+    return run["line_id"] if script_running() else None
 
 
 @bp.get("/api/robot/last-run")
@@ -342,7 +374,7 @@ def last_run():
     if path is None:
         return {"log": None, "lines": [], "summary": None, "state": "idle"}
     lines = read_log(path)
-    state = ("running" if is_running() else ("stopped" if run["stopped"] else "ended")) if path == run["log"] else "ended"
+    state = ("running" if script_running() else ("stopped" if run["stopped"] else "ended")) if path == run["log"] else "ended"
     return {"log": str(path), "state": state, "line_id": run["line_id"] if path == run["log"] else None,
             "lines": lines[-200:], "stage": current_stage(lines), "summary": run_summary(lines)}
 
@@ -367,16 +399,21 @@ def cutting_config():
 
 
 def note_estop():
-    """화면 비상정지를 눌렀다: 이 시각 전에 만든 묶음의 남은 선은 이제 보내지 않는다."""
-    _estop["at"] = time.time()
+    """화면 비상정지를 눌렀다: 지금 묶음의 남은 선과 이 시각 전에 만든 묶음은 이제 보내지 않는다."""
+    _estop.update(at=time.time(), ok=None)
+
+
+def note_stop_result(ok):
+    _estop["ok"] = ok
 
 
 def stop_script(wait_s=2.0):
     """실행 중인 로봇 스크립트를 끝낸다(다음 동작 명령을 못 보내게). 끝낸 게 있으면 True."""
-    process = run["process"]
-    if process is None or process.poll() is not None:
-        return False
-    run["stopped"] = True
+    with _start_lock:   # 막 켜지는 중이던 스크립트까지 잡는다(이 뒤로는 _launch가 켜지 않음)
+        process = run["process"]
+        if process is None or process.poll() is not None:
+            return False
+        run["stopped"] = True
     process.terminate()
     try:
         process.wait(timeout=wait_s)

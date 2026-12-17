@@ -4,7 +4,7 @@ const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
 const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false,
-  resumable: false, stopRequested: false, kickLock: false, homeAvailable: false, goingHome: false };
+  resumable: false, batchId: null, sending: false, kickLock: false, homeAvailable: false, goingHome: false };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
 const POINT_INPUTS = [["p1x", "p1y"], ["p2x", "p2y"]];
@@ -105,7 +105,7 @@ function readPending() {
 const lineLength = (j) => Math.hypot(j.x2 - j.x1, j.y2 - j.y1);
 const describeLine = (j) => `(${fmt(j.x1)}, ${fmt(j.y1)}) → (${fmt(j.x2)}, ${fmt(j.y2)})`;
 const describeShort = (j) => `(${fmt(j.x1)},${fmt(j.y1)})→(${fmt(j.x2)},${fmt(j.y2)})`;
-const queueLocked = () => state.queue.some((job) => job.status !== "waiting");
+const queueLocked = () => state.working || state.queue.some((job) => job.status !== "waiting");
 
 function renderQueue() {
   const list = byId("queue-list");
@@ -244,7 +244,7 @@ function removeJob(index) {
 const SAVE_KEY = "hmi-queue";
 function saveState() {
   const points = Object.fromEntries(POINT_INPUTS.flat().map((id) => [id, byId(id).value]));
-  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable }));
+  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable, batchId: state.batchId }));
 }
 function restoreState() {
   sessionStorage.removeItem("hmi-inputs");   // 예전 간격·등분 입력값
@@ -257,6 +257,10 @@ function restoreState() {
     const valid = (job) => job && ["x1", "y1", "x2", "y2"].every((k) => Number.isFinite(job[k])) && job.status in STATUS_TEXT;
     state.queue = Array.isArray(saved.queue) ? saved.queue.filter(valid) : [];
     state.resumable = saved.resumable === true && state.queue.length > 0;
+    // 작업 중에 화면을 떠났다 온 경우: 이 묶음의 진행은 서버(GET /api/robot/run)에서 다시 받는다.
+    state.batchId = Number.isInteger(saved.batchId) && state.queue.length ? saved.batchId : null;
+    if (state.batchId === null) for (const job of state.queue) if (job.status === "running") job.status = "waiting";
+    state.working = state.batchId !== null;
     if (saved.mode === "touch" || saved.mode === "coord") {
       state.mode = saved.mode;
       document.querySelector(".hmi").dataset.mode = saved.mode;
@@ -267,20 +271,78 @@ function restoreState() {
   }
 }
 
-// 대기열의 선을 하나씩 서버(/api/robot/follow-line)로 보내 실제로 재단한다 (12-16부터 safe_arm line_cut.py, 사용자 결정).
-let airRun = false;   // 임시 공중 따라가기로 돌았는지 (서버 응답 air)
-// 서버가 알려 주는 상태에 따라 각 작업 status를 running → done으로 바꾸고, 재단 중에는 단계(준비·회전·하강·패스 k/P)를 보여 준다.
-// 작업 중(묶음 저장 ~ 마지막 선)에는 state.working = true: 화면 초기화 버튼이 꺼진다.
-async function startJobs() {
-  if (!state.queue.length || queueLocked() || state.working) return;
-  state.working = true;
-  state.stopRequested = false;
+// 작업 시작: 대기열을 묶음 1개로 저장하고 서버에 실행을 맡긴다(12-17). 서버가 선을 끝까지 차례로 보내므로 다른 페이지로 가도 이어지고,
+// 이 화면은 1초마다 진행(GET /api/robot/run)을 받아 보여 주기만 한다.
+async function sendQueue(homeFirst) {
+  const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  state.sending = state.working = true;
+  state.goingHome = homeFirst;
+  render();
   try {
-    await runJobs();
+    const batch = await post("/api/batches", { lines: state.queue.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })) });
+    state.batchId = batch.batch_id;   // 답을 못 받아도 시작됐을 수 있으니 보내기 전에 기억하고, 서버 상태로 확인한다
+    saveState();
+    const run = await post("/api/robot/run", { batch_id: batch.batch_id, home_first: homeFirst });
+    state.resumable = false;
+    showRun(run);
+  } catch (error) {
+    if (error.status || state.batchId === null) {   // 서버가 거절했거나 묶음도 못 만듦: 시작 안 됨
+      state.batchId = null;
+      state.working = state.goingHome = false;
+    }
+    showMessage(error.status ? error.message : state.batchId === null ? "서버에 연결하지 못했어요. 작업을 시작하지 않았어요."
+      : "서버 답을 못 받았어요. 시작됐을 수 있으니 로봇을 지켜보세요.", "bad");
   } finally {
-    state.working = false;
+    state.sending = false;
     render();
   }
+}
+
+function startJobs() {
+  if (!state.queue.length || queueLocked() || state.working) return;
+  void sendQueue(false);
+}
+
+// 서버가 준 묶음 진행을 대기열에 옮긴다. 끝났으면(완료·실패·비상정지) 한 번 알리고 묶음을 놓아준다.
+const LINE_STATUS = { waiting: "waiting", running: "running", done: "done", failed: "waiting" };
+function showRun(run) {
+  const running = run.state === "running";
+  run.lines.forEach((line, i) => {
+    if (!state.queue[i]) return;
+    state.queue[i].status = LINE_STATUS[line.status];
+    state.queue[i].stage = line.status === "running" ? run.stage : null;
+  });
+  state.working = running;
+  state.goingHome = running && run.phase === "home";
+  if (!running) {
+    state.batchId = null;
+    state.resumable = run.state !== "done";
+    const where = run.phase === "home" ? "홈 후퇴 중 " : run.stage ? `${run.index + 1}번 선 ${run.stage} · ` : `${run.index + 1}번 선 · `;
+    if (run.state === "done") showMessage(run.air ? "대기열의 선을 모두 공중으로 따라갔어요(자르지 않음)." : "대기열의 선을 모두 재단했어요.");
+    else showMessage(run.state === "stopped" ? stoppedText(run, where) : run.phase === "home" ? run.message : `${where}멈췄어요: ${run.message}`, "bad");
+  }
+  render();
+}
+
+async function pollRun() {
+  try {
+    const run = await api("/api/robot/run");
+    if (state.sending) return;
+    if (state.batchId === null) {
+      // 새 탭·다른 기기: 작업 페이지 묶음이 돌고 있고 이 화면이 비어 있으면 그 대기열을 보여 준다
+      if (run.state !== "running" || run.order_id !== null || state.queue.length) return;
+      state.queue = run.lines.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2, status: "waiting" }));
+      state.batchId = run.batch_id;
+    }
+    if (run.batch_id === state.batchId) { showRun(run); return; }
+    // 서버가 이 묶음을 모름(서버 재시작, 시작 요청이 안 닿음, 또는 그 사이 다른 작업)
+    state.batchId = null;
+    state.working = state.goingHome = false;
+    state.resumable = true;
+    for (const job of state.queue) { if (job.status === "running") job.status = "waiting"; job.stage = null; }
+    showMessage("이 대기열의 결과를 서버에서 확인하지 못했어요. 판을 확인하고 로그 페이지를 보세요.", "warn");
+    render();
+  } catch { /* 서버가 끊기면 마지막 상태를 그대로 두고 다시 물어본다 (연결 표시는 pollStatus) */ }
 }
 
 // 작업 재개 버튼 (12-17): 비상정지·실패로 멈춘 뒤에만 켜진다. 못 누르는 까닭은 버튼 아랫줄에 보여 준다.
@@ -293,33 +355,11 @@ function renderResume() {
 }
 
 // 작업 재개: 홈 후퇴(safe_arm home.py) → 도착하면 대기열을 첫 선부터 다시 재단. 멈춘 선은 이어 자르지 않는다(팀원·사용자 결정 12-17).
-async function resumeJobs() {
+function resumeJobs() {
   if (byId("resume").disabled || state.working) return;
   if (!confirm(`칼을 들고 홈 위치로 간 다음, 대기열 ${state.queue.length}개를 첫 선부터 바로 다시 재단해요.\n로봇 주변에 사람이 없고 판이 지그에 잘 놓여 있나요?`)) return;
-  state.working = true;
-  state.stopRequested = false;
-  state.goingHome = true;
-  render();
-  try {
-    await api("/api/robot/home", { method: "POST" });
-    let home = { state: "running" };
-    while (home.state === "running") {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      home = await api("/api/robot/home");
-    }
-    if (home.state === "stopped") throw Object.assign(new Error(stoppedText(home, "홈 후퇴 중 ")), { status: 500 });
-    if (home.state !== "done") throw Object.assign(new Error(`홈 후퇴를 못 했어요: ${home.message || "이유를 알 수 없어요."}`), { status: 500 });
-    state.goingHome = false;
-    if (state.stopRequested) return;   // 홈 도착과 동시에 비상정지를 누른 경우: 재단을 시작하지 않는다
-    for (const job of state.queue) { job.status = "waiting"; job.stage = null; }
-    await runJobs();
-  } catch (error) {
-    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 다시 재단하지 않았어요.", "bad");
-  } finally {
-    state.working = false;
-    state.goingHome = false;
-    render();
-  }
+  for (const job of state.queue) { job.status = "waiting"; job.stage = null; }
+  void sendQueue(true);
 }
 
 // 화면 초기화 (12-17, 사용자 결정): 대기열 전체(완료·대기)와 점 입력을 비운다. DB 기록·로그는 그대로. 작업 중에는 못 누름.
@@ -329,61 +369,8 @@ function resetScreen() {
   state.queue = [];
   state.resumable = false;
   state.picking = null;
-  airRun = false;
   for (const id of POINT_INPUTS.flat()) byId(id).value = "";
   render();
-}
-
-async function runJobs() {
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const jobs = state.queue.slice();
-  byId("start").disabled = true;
-  // 작업 기록: 대기열 전체를 묶음 1개로 DB에 먼저 남기고, 선마다 받은 번호(line_id)로 로봇에 넘긴다.
-  try {
-    const batch = await api("/api/batches", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lines: jobs.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })) }) });
-    batch.lines.forEach(({ line_id: lineId }, index) => { jobs[index].lineId = lineId; });
-  } catch (error) {
-    render();
-    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 작업을 시작하지 않았어요.", "bad");
-    return;
-  }
-  state.resumable = false;
-  for (const job of jobs) {
-    if (state.stopRequested) {   // 선과 선 사이에 비상정지를 누른 경우 (안내는 emergencyStop이 띄움)
-      state.resumable = true;
-      render();
-      return;
-    }
-    job.status = "running";
-    render();
-    try {
-      await api("/api/robot/follow-line", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ x1: job.x1, y1: job.y1, x2: job.x2, y2: job.y2, line_id: job.lineId }) });
-      let result = { state: "running", lines: [] };
-      while (result.state === "running") {
-        await wait(1000);
-        result = await api("/api/robot/follow-line");
-        if (result.air) airRun = true;
-        const stage = result.stage ? result.stage.text : null;
-        if (stage !== job.stage) { job.stage = stage; render(); }
-      }
-      const where = job.stage ? `${job.stage} · ` : "";
-      if (result.state === "stopped") throw Object.assign(new Error(stoppedText(result, where)), { status: 500 });
-      if (result.state !== "done") throw Object.assign(new Error(`${where}멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
-      job.status = "done";
-      job.stage = null;
-      render();
-    } catch (error) {
-      job.status = "waiting";
-      job.stage = null;
-      state.resumable = true;
-      render();
-      showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
-      return;
-    }
-  }
-  showMessage(airRun ? "대기열의 선을 모두 공중으로 따라갔어요(자르지 않음)." : "대기열의 선을 모두 재단했어요.");
 }
 
 function setStage(stage) {
@@ -458,7 +445,6 @@ async function loadConfig() {
 }
 
 async function emergencyStop() {
-  state.stopRequested = true;   // 다음 선·재단을 보내지 않게 먼저 표시
   try {
     await api("/api/estop", { method: "POST" });
     showMessage("로봇에 정지 신호를 보냈어요.", "bad");
@@ -506,3 +492,5 @@ void loadConfig();
 void pollBlade();
 void pollStatus();
 setInterval(pollStatus, 1000);
+void pollRun();
+setInterval(pollRun, 1000);

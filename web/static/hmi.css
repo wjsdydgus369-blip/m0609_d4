@@ -470,7 +470,10 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .run-info p { margin: 4px 0; color: var(--muted); }
 .blade.inline { position: static; }
 .run-foot { display: flex; align-items: center; gap: 14px; }
-.run-start { margin-left: auto; height: 54px; padding: 0 30px; border: 0; border-radius: 12px; background: var(--green); color: #04140a; font-size: 19px; font-weight: 900; box-shadow: 0 3px 0 var(--green-dark); }
+.run-skip { margin-left: auto; height: 54px; padding: 0 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); color: var(--text); font-size: 15px; font-weight: 800; }
+.run-skip:disabled { opacity: .45; }
+.run-skip[hidden] + .run-start { margin-left: auto; }
+.run-start { height: 54px; padding: 0 30px; border: 0; border-radius: 12px; background: var(--green); color: #04140a; font-size: 19px; font-weight: 900; box-shadow: 0 3px 0 var(--green-dark); }
 .run-start:active { transform: translateY(2px); box-shadow: none; }
 .run-side { grid-template-rows: auto auto minmax(0, 1fr); }
 .run-bar { height: 12px; border-radius: 99px; background: var(--bg); overflow: hidden; }

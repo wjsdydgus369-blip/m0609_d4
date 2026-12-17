@@ -113,7 +113,7 @@ HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 �
 1. **① 주문 넣기**: 시공 계획 페이지에서 "주문서로 보내기"한 조각이 카드로 보인다(조각 하나 = 타일 1장, 빨간 선 = 자르는 곳). 소재를 고르고 "확인". 아무것도 안 보냈으면 안내와 "시공 계획" 버튼만 있다. (모양 A~G 무작위 주문 · `tile.json` · `GET /api/tiles`는 12-17 사용자 결정으로 폐기)
 2. **② 주문서**: 확인하면 자동으로 넘어온다. 주문번호·시각·모양별 개수·자를 선 수·합계.
 3. **③ 기계 작업**: 주문을 타일 1장씩(모양 A→G 순서) 풀어 보여 준다. 타일 상태(대기·작업 중·완료·실패·중단·미완료)는 서버 DB 기준.
-   - **"작업 시작" 한 번 = 지금 타일 1장**(사용자 결정 12-15): 사람이 타일을 지그에 올리고 누른다 → 그 모양의 선(주문 당시 tile.json)을 묶음으로 저장(`POST /api/orders/<id>/tiles/<n>/start`) → 선마다 로봇에 보냄(작업 페이지와 같은 `follow-line`). **로봇 동작은 실제 재단**(12-16부터 safe_arm `line_cut.py`). 진행 중에는 "선 1/2 · 패스 1/2"처럼 단계를 보여 준다.
+   - **"작업 시작" 한 번 = 지금 타일 1장**(사용자 결정 12-15): 사람이 타일을 지그에 올리고 누른다 → 그 모양의 선(주문 당시 tile.json)을 묶음으로 저장(`POST /api/orders/<id>/tiles/<n>/start`) → 서버가 선을 차례로 로봇에 보냄(`POST /api/robot/run`, 12-17부터 다른 페이지로 가도 이어짐). 끝나면 버튼이 "다음 작업 (n번 타일)"로 바뀌고, 사람이 판을 바꾼 뒤 누른다. 실패하면 "이 타일 다시", 못 하는 타일은 "이 타일 건너뛰기"(그 탭에서만 기억). **로봇 동작은 실제 재단**(12-16부터 safe_arm `line_cut.py`). 진행 중에는 "선 1/2 · 패스 1/2"처럼 단계를 보여 준다.
    - 실패·비상정지면 그 자리에서 멈추고, 다시 누르면 그 타일부터 다시. 모든 타일이 끝나면 주문 "완료".
 
 - ②·③ 탭은 첫 주문을 확인하기 전에는 잠겨 있다.
@@ -175,10 +175,8 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/supplies` | 개발자 페이지 시스템 > 소모품: 칼날이 끈 거리 합(mm, 실제 재단 선 전체, 힘 기록의 패스별 끈 거리, 기준 100 mm), 양면테이프 사용 횟수(칼이 판에 닿아 끈 타일 수: 주문서 ③ 같은 타일 재시도는 1회, 작업 페이지는 작업 시작마다, 기준 20회). 교체 완료는 화면에서만 0 |
 | `GET /api/analysis?period=` | 개발자 페이지 데이터 분석: 요약·날짜별·원인·주문별·실패 목록·조건별 비교(`compare`: 방향별, 로봇 관통 판정 vs 사람) (today/7d/30d/all, 한국 날짜) |
 | `GET /api/lines?limit=50&offset=0&status=&line_id=` | 선 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
-| `POST /api/robot/follow-line` | `{x1, y1, x2, y2, line_id?}` (HMI 좌표 mm) — `line_id`를 주면 그 선의 상태·시각을 DB에 기록. 선 하나를 safe_arm `line_cut.py --hmi --batch=묶음 [--material=주문 소재]`로 **실제 재단**(12-16, 이전은 `line_follow.py` 공중 따라가기). 종료 코드 0 완료, 1·2 실패, 비상정지 중단. 끝나면 로그·힘 CSV로 `strokes`·`stroke_passes`·`force_samples`·`anomalies` 저장. `line_id` = `strokes.stroke_pk`. 400 형식·범위, 409 실행 중 · 비상정지 전에 만든 묶음의 남은 선, 503 스크립트 없음 · 로봇 미연결. 자세한 것: `docs/safe_arm_연동.md` |
-| `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 + 마지막으로 끝난 단계 `stage`(준비·회전·하강·패스 k/P 끝) + `stop_ok`(비상정지 때 마지막 정지 신호가 통했는지) |
-| `POST /api/robot/home` | 작업 재개 버튼의 홈 후퇴(12-17): safe_arm `home.py` 실행(= `./safe_arm.sh home`). 409 실행 중, 503 `home.py` 없음 · 로봇 미연결 |
-| `GET /api/robot/home` | 홈 후퇴 상태 `idle·running·done·failed·stopped` + `message`(로그 마지막 줄) + `exit_code` |
+| `POST /api/robot/run` | `{batch_id, home_first?}` 묶음 하나(타일 1장 또는 작업 페이지 대기열)를 시작하고 202로 바로 답함(12-17). **서버가 선을 끝까지 차례로** safe_arm `line_cut.py --hmi --batch=묶음 [--material=주문 소재]`로 재단하므로 화면을 떠나도 이어진다. `home_first`면 `home.py`(작업 재개)부터. 선마다 로그·힘 CSV를 `strokes`·`stroke_passes`·`force_samples`·`anomalies`에 저장. 실패·비상정지·연결 끊김이면 남은 선은 안 보냄. 400 형식, 404 없는 묶음, 409 작업 중·이미 실행·비상정지 전에 만든 묶음, 503 스크립트 없음·로봇 미연결 |
+| `GET /api/robot/run` | 지금(마지막) 묶음 진행: `state` idle·running·done·failed·stopped, `phase` home·cut, `index`, 선마다 `status`, `stage`(마지막으로 끝난 단계), `message`(멈춘 까닭), `stop_ok`(비상정지 때 정지 신호가 통했는지) |
 | `GET /api/robot/last-run` | 개발자 페이지 "재단": 마지막 실행 로그 200줄 + 소재 설정·매트 높이·패스 결과·CSV 경로·마지막 결과 |
 | `GET /api/cutting/config` | 개발자 페이지 "재단": safe_arm `materials.py`·`params.py`·OVERRUN 값 (읽기 전용) |
 | `POST /api/gripper` | 그리퍼 `{action: "close" \| "open"}` → 반대쪽 출력을 끄고 1(닫기)·2(열기)를 켜 둠(12-17, 팀원 자동 공정과 같은 방식. 화면에서 열기는 확인 창, `io/set_ctrl_box_digital_output` 직접 호출, 사용자 승인 12-16). 겹치면 409, 서비스 없으면 503 |
