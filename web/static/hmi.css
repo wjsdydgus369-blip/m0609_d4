@@ -365,6 +365,9 @@ button:disabled { cursor: not-allowed; }
 /* 작업 페이지 → 랜덤 주문서 페이지 버튼 (로봇 상태 버튼 아래) */
 .nav-btn.order-nav { top: 114px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
 
+/* 작업 페이지 → 시공 계획 페이지 버튼 (주문서 버튼 아래, 12-17) */
+.nav-btn.plan-nav { top: 166px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
+
 /* 주문서 페이지 (/hmi/order): 하위 화면 3개 ① 주문 넣기 ② 주문서 ③ 기계 작업 */
 .order-head { grid-row: 1; display: flex; align-items: center; gap: 14px; min-height: 44px; padding-left: 122px; }
 .order-head h1 { margin: 0; font-size: 20px; white-space: nowrap; }
@@ -497,11 +500,77 @@ button:disabled { cursor: not-allowed; }
 /* 킥백 잠금 안내 (popup.js showKickLock): 위쪽 가운데, 풀릴 때까지 계속 */
 .kick-lock { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: min(900px, 92vw); padding: 12px 18px; border-radius: 10px; background: var(--red); color: #fff; font-size: 16px; font-weight: 800; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
 
-/* 작업 페이지 그리퍼 버튼 (주문서 버튼 아래, 12-16): 출력 1/2를 1초 켰다 끔 */
-.gripper-box { position: absolute; top: 172px; left: 12px; z-index: 1; display: grid; gap: 6px; width: 108px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+/* 작업 페이지 그리퍼 버튼 (시공 계획 버튼 아래, 12-16 · 12-17 한 칸 내림): 출력 1/2를 1초 켰다 끔 */
+.gripper-box { position: absolute; top: 224px; left: 12px; z-index: 1; display: grid; gap: 6px; width: 108px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
 .gripper-box span { color: var(--muted); font-size: 13px; font-weight: 700; text-align: center; }
 .grip-btn { height: 40px; border: 0; border-radius: 8px; background: var(--blue); color: #fff; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
 .grip-btn:disabled { opacity: .5; cursor: progress; }
 
 /* 임시 공중 경로 확인 안내 (12-16) */
 .air-note { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a2a05; color: #ffd27a; font-size: 13px; font-weight: 700; }
+
+/* 시공 계획 페이지 (/hmi/plan, 12-17): 팀원 TileCut 시공 계획 화면을 옮김. 그림 색은 TileCut app.css 그대로 */
+.plan-panel { --t-line: #5aa9ff; --t-diag: #b58cff; --t-hole: #37c8b8; --t-poly: #f08bb4; --tile: #1a2029; --tile-line: #2f3948; --wall: #cfd6e0; }
+.plan-body { grid-row: 3; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; gap: 14px; }
+.plan-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-seg button { flex: 1; min-height: 38px; white-space: nowrap; padding: 0 10px; border: 0; border-radius: 9px; background: var(--bg); color: var(--muted); font-weight: 800; box-shadow: inset 0 0 0 1px var(--line); }
+.plan-seg button[aria-pressed="true"] { background: var(--blue); color: #04111f; box-shadow: none; }
+.plan-rooms { grid-template-rows: auto minmax(0, 1fr); }
+#plan-cats button { font-size: 14px; padding: 0 6px; }
+.plan-room-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
+.plan-room { width: 100%; display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 10px; padding: 7px 9px; border: 0; border-radius: 10px; background: var(--bg); text-align: left; box-shadow: inset 0 0 0 1px var(--line); }
+.plan-room[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--blue); }
+.plan-room svg { width: 44px; height: 36px; }
+.plan-room svg path { fill: #2a3440; stroke: #cfd6e0; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.plan-room span { display: grid; min-width: 0; }
+.plan-room b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-room small { color: var(--muted); font-size: 12px; }
+.plan-stage { grid-template-rows: auto minmax(0, 1fr) auto; }
+.plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-head h2 { margin: 0; font-size: 18px; }
+.plan-code { padding: 2px 7px; border-radius: 6px; background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 800; }
+.plan-tag { padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+.plan-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; color: var(--muted); font-size: 12px; }
+.plan-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.sw.line { background: var(--t-line); } .sw.diag { background: var(--t-diag); } .sw.hole { background: var(--t-hole); } .sw.poly { background: var(--t-poly); }
+.sw.full { background: var(--tile); box-shadow: 0 0 0 1px var(--tile-line); } .sw.thin { background: #566174; }
+.plan-canvas { min-height: 0; display: grid; }
+.plan-canvas svg { width: 100%; height: 100%; }
+.plan-foot { min-height: 22px; display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-canvas .floor { fill: #0e1319; }
+.plan-canvas .t-full { fill: var(--tile); stroke: var(--tile-line); }
+.plan-canvas .t-thin { fill: url(#hatch); stroke: var(--tile-line); }
+.plan-canvas .t-cut { stroke-width: 1.4; cursor: pointer; }
+.plan-canvas .t-cut.line { fill: rgba(90, 169, 255, .26); stroke: var(--t-line); } .plan-canvas .t-cut.diag { fill: rgba(181, 140, 255, .28); stroke: var(--t-diag); }
+.plan-canvas .t-cut.hole { fill: rgba(55, 200, 184, .26); stroke: var(--t-hole); } .plan-canvas .t-cut.poly { fill: rgba(240, 139, 180, .26); stroke: var(--t-poly); }
+.plan-canvas .t-cut.on { fill-opacity: .8; fill: var(--amber); stroke: #fff; }
+.plan-canvas .wall { fill: none; stroke: var(--wall); stroke-linejoin: miter; vector-effect: non-scaling-stroke; stroke-width: 3; }
+.plan-canvas .col { fill: #0a0d12; stroke: var(--wall); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.plan-canvas .col-x { stroke: #4a566a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.plan-canvas .door-gap { stroke: #0e1319; stroke-width: 5; vector-effect: non-scaling-stroke; }
+.plan-canvas .door { fill: none; stroke: #71809a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.plan-canvas .dim line { stroke: #4a566a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.plan-canvas .dim text { fill: var(--muted); font-weight: 600; text-anchor: middle; }
+.plan-canvas .pno { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.plan-side { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+.plan-opts { display: grid; gap: 6px; }
+.plan-field { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 8px; }
+.plan-field > span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.plan-kpi { margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.plan-kpi div { padding: 6px 9px; border-radius: 9px; background: var(--bg); }
+.plan-kpi dt { color: var(--muted); font-size: 11px; }
+.plan-kpi dd { margin: 0; font-size: 16px; white-space: nowrap; font-weight: 800; font-variant-numeric: tabular-nums; }
+.plan-pieces { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+.plan-piece-scroll { min-height: 0; overflow: auto; border-radius: 9px; background: var(--bg); }
+.plan-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.plan-table th { position: sticky; top: 0; background: var(--bg); color: var(--muted); font-weight: 700; text-align: left; padding: 6px 8px; }
+.plan-table td { padding: 6px 8px; border-top: 1px solid var(--line); cursor: pointer; }
+.plan-table td.none { color: var(--muted); cursor: default; }
+.plan-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.plan-table .id { font-weight: 800; }
+.plan-table tr.on td { background: rgba(242, 169, 59, .18); }
+.plan-pick { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; }
+.plan-pick .order-tile { width: 84px; height: 84px; }
+.plan-pick .keep { fill: #f4ead3; }
+.plan-pick p { margin: 0; color: var(--muted); font-size: 13px; }

@@ -96,7 +96,6 @@ function readPending() {
   const [a, b] = result.points;
   if (!result.error && a && b) {
     if (a.x === b.x && a.y === b.y) result.error = "두 점이 같아요";
-    else if ((b.x - a.x) * (b.y - a.y) > 0) result.error = "↘ ↖ 대각선은 임시로 막혀 있어요";
     else result.line = { x1: a.x, y1: a.y, x2: b.x, y2: b.y };
   }
   return result;
@@ -174,11 +173,6 @@ function render() {
 function addJob() {
   const { line } = readPending();
   if (!line || queueLocked()) return;
-  // 임시(12-16): ↘ ↖ 대각선은 서버가 막는다. 대기열에 넣기 전에 바로 알려 준다.
-  if ((line.x2 - line.x1) * (line.y2 - line.y1) > 0) {
-    showMessage("왼쪽 위 ↔ 오른쪽 아래 대각선(↘ ↖)은 지금 임시로 막혀 있어요.", "bad");
-    return;
-  }
   state.queue.push({ ...line, status: "waiting" });
   for (const id of POINT_INPUTS.flat()) byId(id).value = "";
   state.picking = null;

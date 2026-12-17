@@ -18,6 +18,8 @@ from werkzeug.exceptions import HTTPException
 LINE_STATUSES = ("waiting", "running", "completed", "failed", "aborted")
 TILE_TYPES = ("A", "B", "C", "D", "E", "F", "G")
 ORDER_PER_TYPE_MAX, ORDER_TOTAL_MIN, ORDER_TOTAL_MAX = 5, 2, 8   # 주문서 규칙 (사용자 결정)
+PLAN_PIECES_MAX = 400   # 시공 계획 주문: 장 수 제한은 없음(12-17). 잘못 보낸 요청만 막는 상한
+PIECE_NAME_MAX = 40
 BATCH_LINES_MAX = 100
 
 # 작업 공간 = 15cm 정사각형 바닥 타일 (2026-12-14 시나리오 변경). 시작점은 지그 원점(화면 왼쪽 위 모서리)이다.
@@ -238,11 +240,17 @@ def material_speeds(connection, ids):
     return out
 
 
+# 칼날이 판 · 매트에 닿아 끈 거리(mm): 선마다 패스별 끌기(phase cut) 구간에서 시작점부터 간 거리의 최대를 더한다.
+# 시작 앞 · 끝 뒤 연장 포함, 멈춘 패스는 멈춘 곳까지. 힘 기록(CSV)이 없는 선은 0 (사용자 결정 12-16: 끈 거리만 셈).
+DRAGGED_MM_SQL = """COALESCE((SELECT sum(d) FROM (SELECT max(f.dist_mm) AS d FROM force_samples f
+                     WHERE f.stroke_pk = s.stroke_pk AND f.phase = 'cut' AND f.dist_mm IS NOT NULL GROUP BY f.pass_no)), 0)"""
+
+
 def blade_wear(connection):
-    """칼날 사용량 vs 끄는 힘: 전체 기간 실제 재단 선을 시간순으로 쌓은 재단 거리(선 길이 × 한 패스 수)와 그 선의 끄는 힘 평균.
-    칼 교체 기록이 아직 DB에 없어 처음부터 누적한다."""
+    """칼날 사용량 vs 끄는 힘: 전체 기간 실제 재단 선을 시간순으로 쌓은 끈 거리(DRAGGED_MM_SQL)와 그 선의 끄는 힘 평균.
+    칼 교체 기록이 DB에 없어 처음부터 누적한다(교체 완료는 화면만, 사용자 결정 12-16)."""
     rows = connection.execute(
-        """SELECT s.stroke_pk, s.length_mm, s.passes_done, COALESCE(s.started_at, s.created_at) AS at, s.material_key,
+        f"""SELECT s.stroke_pk, {DRAGGED_MM_SQL} AS dragged_mm, COALESCE(s.started_at, s.created_at) AS at, s.material_key,
                   (SELECT avg(abs(p.resist_mean)) FROM stroke_passes p WHERE p.stroke_pk = s.stroke_pk) AS along
            FROM strokes s WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted')
            ORDER BY at, s.stroke_pk""").fetchall()
@@ -251,7 +259,7 @@ def blade_wear(connection):
         if row["along"] is not None:
             points.append({"line_id": row["stroke_pk"], "used_m": total / 1000, "along_n": row["along"],
                            "material": row["material_key"], "at": row["at"]})
-        total += (row["length_mm"] or 0) * (row["passes_done"] or 0)
+        total += row["dragged_mm"] or 0
     slope = None
     if len(points) >= 5:   # 최소제곱 직선: 1 m 더 쓸 때 끄는 힘이 몇 N 변하나
         xs, ys = [p["used_m"] for p in points], [p["along_n"] for p in points]
@@ -303,6 +311,9 @@ def create_app():
     with app.app_context():
         schema = Path(app.root_path) / "schema.sql"
         replace_old_tables(database(), db_path.parent / "backups")
+        relaxed = cutcell.relax_order_checks(database(), db_path.parent / "backups")
+        if relaxed:
+            print(f"[db] 주문 장 수 규칙 넓힘(시공 계획, 12-17): {relaxed}")
         if cutcell.needs_migration(database()):   # 12-15 구조 → 재단셀 구조 (12-16, 사용자 결정), 백업 후 옮김
             moved = cutcell.migrate_old(database(), schema.read_text(encoding="utf-8"), db_path.parent / "backups")
             print(f"[db] 재단셀 구조로 옮김: {moved}")
@@ -393,6 +404,8 @@ def create_app():
         """주문서 "확인": {counts: {A: n, ...}, material_key: 폼보드|데코타일} (모양마다 0~5, 전체 2~8).
         주문번호를 붙이고 그때 tile.json 선을 같이 남긴다. 판(sheets)과 결과 입력 자리(parts)도 만든다."""
         data = request.get_json(silent=True)
+        if isinstance(data, dict) and "pieces" in data:
+            return create_plan_order(data)
         counts = data.get("counts") if isinstance(data, dict) else None
         if not isinstance(counts, dict) or set(counts) - set(TILE_TYPES):
             abort(400, description="counts에는 모양 A~G만 넣을 수 있어요.")
@@ -423,6 +436,57 @@ def create_app():
             cutcell.make_sheets(connection, order_id)
             row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
         # 경로 비교(order.py, 품목마다 약 3초)는 응답을 기다리게 하지 않으려고 뒤에서 채운다.
+        import threading
+        threading.Thread(target=fill_paths_safely, args=(order_id,), daemon=True).start()
+        return dict(row), 201
+
+    def create_plan_order(data):
+        """시공 계획 페이지에서 넘어온 주문: {pieces: [{name, cuts: [{from, to}]}], material_key, note}.
+        조각 하나 = 타일 1장(qty 1), 선 = 그 조각의 재단선(150×150 화면 좌표). 장 수 제한 없음(사용자 결정 12-17)."""
+        pieces = data.get("pieces")
+        if not isinstance(pieces, list) or not 1 <= len(pieces) <= PLAN_PIECES_MAX:
+            abort(400, description=f"조각을 1~{PLAN_PIECES_MAX}개 보내야 해요.")
+        names, items = set(), []
+        for number, piece in enumerate(pieces, 1):
+            name = piece.get("name") if isinstance(piece, dict) else None
+            cuts = piece.get("cuts") if isinstance(piece, dict) else None
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= PIECE_NAME_MAX or name.strip() in TILE_TYPES:
+                abort(400, description=f"{number}번 조각: 이름이 없거나 너무 길어요(A~G는 못 씀).")
+            name = name.strip()
+            if name in names:
+                abort(400, description=f"{number}번 조각: 이름 {name}이 겹쳐요.")
+            names.add(name)
+            if not isinstance(cuts, list) or not 1 <= len(cuts) <= BATCH_LINES_MAX:
+                abort(400, description=f"{name}: 선이 1~{BATCH_LINES_MAX}개여야 해요.")
+            clean = []
+            for cut in cuts:
+                try:
+                    a, b = cut["from"], cut["to"]
+                    points = [coord_value(v, f"{name} 선 좌표") for v in (a[0], a[1], b[0], b[1])]
+                    if len(a) != 2 or len(b) != 2:
+                        raise ValueError
+                except (TypeError, KeyError, IndexError, ValueError):
+                    abort(400, description=f"{name}: 선은 {{from: [x, y], to: [x, y]}}여야 해요.")
+                if points[:2] == points[2:]:
+                    abort(400, description=f"{name}: 두 점이 같은 선이 있어요.")
+                clean.append({"from": points[:2], "to": points[2:]})
+            items.append((name, clean))
+        material = data.get("material_key")
+        connection = database()
+        if not isinstance(material, str) or connection.execute(
+                "SELECT 1 FROM materials WHERE material_key = ?", (material,)).fetchone() is None:
+            abort(400, description="소재를 골라야 해요(폼보드 또는 데코타일).")
+        note = data.get("note")
+        note = note.strip()[:200] if isinstance(note, str) and note.strip() else None
+        with connection:
+            order_id = connection.execute("INSERT INTO orders (total_tiles, material_key, note) VALUES (?, ?, ?)",
+                                          (len(items), material, note)).lastrowid
+            for item_no, (name, cuts) in enumerate(items, 1):
+                connection.execute(
+                    "INSERT INTO order_items (order_id, item_no, name, qty, cuts_json) VALUES (?, ?, ?, 1, ?)",
+                    (order_id, item_no, name, json.dumps(cuts)))
+            cutcell.make_sheets(connection, order_id)
+            row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
         import threading
         threading.Thread(target=fill_paths_safely, args=(order_id,), daemon=True).start()
         return dict(row), 201
@@ -467,7 +531,7 @@ def create_app():
                                            AND x.sheet_no = b.sheet_no AND x.status = 'completed')
                        GROUP BY b.sheet_no""", (order_id,))}
         tiles = []
-        for sheet_no, (_item, tile_type, _cuts, _copy) in enumerate(cutcell.order_sequence(connection, order_id), 1):
+        for sheet_no, (_item, tile_type, cuts, _copy) in enumerate(cutcell.order_sequence(connection, order_id), 1):
             status = last.get(sheet_no, "waiting")
             if status in ("queued", "running"):
                 status = "running" if is_running() else "incomplete"
@@ -476,7 +540,7 @@ def create_app():
             if result:
                 result.pop("sheet_no")
             tiles.append({"tile_no": sheet_no, "tile_type": tile_type, "status": status, "result": result,
-                          "auto": auto.get(sheet_no)})
+                          "auto": auto.get(sheet_no), "cuts": cuts})   # cuts: 주문 당시 선 (시공 계획 조각 그림용, 12-17)
         return tiles
 
     @app.post("/api/orders/<int:order_id>/tiles/<int:tile_no>/start")
@@ -585,6 +649,11 @@ def create_app():
     @app.get("/hmi/logs")
     def operator_logs():
         return render_template("hmi_logs.html")
+
+    @app.get("/hmi/plan")
+    def plan_page():
+        """시공 계획: 팀원 TileCut 방 프리셋으로 타일 배치 · 재단 조각 → 주문서로 보내기 (12-17)."""
+        return render_template("hmi_plan.html")
 
     @app.get("/hmi/order")
     def order_page():
@@ -747,6 +816,25 @@ def create_app():
             "shapes": [shapes[name] for name in sorted(shapes)],
             "compare": compare,
         }
+
+    @app.get("/api/supplies")
+    def supplies():
+        """개발자 페이지 시스템 > 소모품: 칼날이 지금까지 끈 거리(mm)와 양면테이프 사용 횟수(타일). 교체 완료는 화면에서만 0으로(저장 안 함)."""
+        connection = database()
+        row = connection.execute(
+            f"""SELECT COALESCE(sum({DRAGGED_MM_SQL}), 0) AS mm, count(*) AS lines,
+                       sum(NOT EXISTS (SELECT 1 FROM force_samples f WHERE f.stroke_pk = s.stroke_pk)) AS no_record
+                FROM strokes s WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted')""").fetchone()
+        # 양면테이프 1회 = 칼이 판에 닿아 끈 선이 하나라도 있는 타일 1장. 주문서 ③은 같은 주문 · 타일을 다시 해도 1회,
+        # 작업 페이지는 "작업 시작"(묶음)마다 1회. 움직이기 전에 멈춘 묶음은 안 셈 (사용자 결정 12-17)
+        tape = connection.execute(
+            """SELECT count(DISTINCT CASE WHEN b.order_id IS NOT NULL THEN 'o' || b.order_id || '-' || b.sheet_no
+                                          ELSE 'b' || b.batch_id END)
+               FROM cut_batches b
+               WHERE EXISTS (SELECT 1 FROM strokes s JOIN force_samples f ON f.stroke_pk = s.stroke_pk
+                             WHERE s.batch_id = b.batch_id AND s.mode = 'cut' AND f.phase = 'cut' AND f.dist_mm > 0)""").fetchone()[0]
+        return {"blade_dragged_mm": row["mm"], "cut_lines": row["lines"], "lines_without_force_record": row["no_record"] or 0,
+                "tape_tiles": tape}
 
     @app.get("/api/lines")
     def list_lines():

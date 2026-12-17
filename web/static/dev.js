@@ -6,9 +6,10 @@ const POLL_MS = 200;      // 조그 화면 숫자·그림이 따라오도록 0.2
 const STALE_S = 1;          // 이보다 오래된 값은 끊긴 것으로 본다
 const SVG = "http://www.w3.org/2000/svg";
 // 소모품 최대치 (사용자 시안 그대로). 값은 이 화면에만 있고 새로고침하면 0 (사용자 결정).
-// TODO: 작업이 실제로 끝날 때 누적할 방법(무엇을 1회로 셀지)은 로봇 작업 연동 때 정한다.
-const SUPPLIES = { blade: { max: 20, unit: "m", digits: 1 }, tape: { max: 20, unit: "회", digits: 0 } };
+// 칼날: 서버가 세는 끈 거리(mm, /api/supplies). 교체 기준 100 mm(사용자 12-16). 양면테이프: 재단한 타일 수, 기준 20회(12-17).
+const SUPPLIES = { blade: { max: 100, unit: "mm", digits: 1 }, tape: { max: 20, unit: "회", digits: 0 } };
 const used = { blade: 0, tape: 0 };
+const resetAt = { blade: 0, tape: 0 };   // "교체 완료" 누른 때의 누적값. 화면에서만 빼고 저장 안 함(새로고침하면 처음부터)
 
 async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(3000) });
@@ -243,7 +244,7 @@ function renderAnalysis(data) {
 const fmtN = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)} N`);
 function renderCompare(c) {
   byId("cmp-note").textContent = c.cut_lines
-    ? `이 기간 실제 재단으로 끝난 선 ${c.cut_lines}개. 시도가 적은 방향은 숫자를 그대로 믿기 어려워요. ↘ ↖ 대각선은 12-16부터 임시 금지라 그 뒤 기록이 없어요.`
+    ? `이 기간 실제 재단으로 끝난 선 ${c.cut_lines}개. 시도가 적은 방향은 숫자를 그대로 믿기 어려워요. ↘ ↖ 대각선은 12-16 ~ 12-17에 임시로 막혀 있어서 그 사이 기록이 없어요.`
     : "이 기간에 실제 재단으로 끝난 선이 아직 없어요.";
   byId("cmp-directions").replaceChildren(...c.directions.map((d) => {
     const row = el("tr");
@@ -521,8 +522,10 @@ new ResizeObserver(() => { if (!byId("view-analysis-summary").hidden && lastDail
 for (const button of document.querySelectorAll(".menu")) button.addEventListener("click", () => showView(button.dataset.view));
 for (const button of document.querySelectorAll("[data-reset]")) {
   button.addEventListener("click", () => {
-    used[button.dataset.reset] = 0;
-    renderSupply(button.dataset.reset);
+    const name = button.dataset.reset;
+    resetAt[name] += used[name];
+    used[name] = 0;
+    renderSupply(name);
     toast("교체 완료 — 0으로 바꿨어요.");
   });
 }
@@ -651,9 +654,9 @@ function drawCompareCharts(c) {
     label: [`선 #${p.line_id}`, `칼날 누적 ${p.used_m.toFixed(2)} m`, `끄는 힘 평균 ${p.along_n.toFixed(1)} N`, `${p.material || "소재 모름"} · ${kst(p.at)}`],
   })), { empty: "힘 기록이 있는 실제 재단 선이 아직 없어요", xZero: true, yZero: true, xTitle: "칼날 누적 재단 거리 (m)",
     yTitle: "끄는 힘 평균 (N)", xTicks: (v) => v.toFixed(1), line });
-  byId("blade-note").textContent = `지금까지 재단 거리 ${b.total_m.toFixed(2)} m (선 ${b.lines}개, 선 길이 × 한 패스 수).`
+  byId("blade-note").textContent = `지금까지 칼이 끈 거리 ${b.total_m.toFixed(2)} m (실제 재단 선 ${b.lines}개, 힘 기록의 패스별 끈 거리 합).`
     + (b.slope_n_per_m === null ? " 선이 5개 넘게 쌓이면 추세선을 그려요." : ` 추세: 1 m마다 끄는 힘 ${b.slope_n_per_m >= 0 ? "+" : ""}${b.slope_n_per_m.toFixed(2)} N.`)
-    + " 칼 교체 기록이 아직 DB에 없어 처음부터 누적해요. 소재가 섞이면 힘 차이가 소재 때문일 수 있어요.";
+    + " 칼 교체는 화면에서만 0으로 바꿔서, 이 그래프는 처음부터 누적해요. 소재가 섞이면 힘 차이가 소재 때문일 수 있어요.";
 
   const z = c.mat_z;
   drawScatter("matz-chart", "matz-tip", z.points.map((p, i) => ({
@@ -719,3 +722,27 @@ for (const button of document.querySelectorAll('.menu[data-view^="analysis-"]'))
     if (lastDaily.length) drawDaily(lastDaily);
   }));
 }
+
+
+// 시스템 > 소모품 > 칼날 누적 절단: 시스템 화면이 보일 때 5초마다 서버 누적값을 읽는다.
+async function pollSupplies() {
+  if (!byId("view-system").hidden) {
+    try {
+      const data = await api("/api/supplies");
+      used.blade = Math.max(0, data.blade_dragged_mm - resetAt.blade);
+      used.tape = Math.max(0, data.tape_tiles - resetAt.tape);
+      renderSupply("blade");
+      renderSupply("tape");
+      byId("supply-tape-note").textContent = "칼이 판에 닿아 끈 타일 1장 = 1회 (주문서 ③ 같은 타일 재시도는 1회, 작업 페이지는 작업 시작마다)"
+        + (resetAt.tape ? " · 교체 완료 뒤부터 (새로고침하면 처음부터)" : "");
+      byId("supply-blade-note").textContent = `실제 재단 선 ${data.cut_lines}개에서 칼이 끈 거리 합`
+        + (data.lines_without_force_record ? ` · 힘 기록 없는 선 ${data.lines_without_force_record}개는 0으로 셈` : "")
+        + (resetAt.blade ? " · 교체 완료 뒤부터 (새로고침하면 처음부터)" : "");
+    } catch {
+      byId("supply-blade-note").textContent = "누적 거리를 받지 못했어요.";
+      byId("supply-tape-note").textContent = "";
+    }
+  }
+  setTimeout(pollSupplies, 5000);
+}
+void pollSupplies();

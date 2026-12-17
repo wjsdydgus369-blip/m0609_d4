@@ -45,6 +45,7 @@ GRIPPER_OUTPUTS = (1, 2)  # 디지털 출력 1 = 쥐기, 2 = 놓기 (사용자 2
 POSE_POLL_S = 0.2        # 칼끝 위치·힘 읽기 주기(초). 서비스 응답 평균 1~3 ms (2026-12-11 측정)
 DO_POLL_S = 0.5          # 그리퍼 출력 읽기 주기(초)
 REQUEST_TIMEOUT_S = 2.0   # 읽기 서비스 답을 이만큼 못 받으면 버리고 다시 보냄
+SIGNAL_LOST_S = 1.0       # 관절값이 이만큼 안 오면 신호 끊김(events signal_lost). 웹의 "로봇 미연결" 기준과 같음
 RATE_WINDOW_S = 2.0      # 수신 주기(Hz) 계산 구간
 
 
@@ -72,6 +73,7 @@ class RobotMonitor:
         self._gripper_lock = threading.Lock()   # 버튼을 연달아 눌러도 펄스가 겹치지 않게
         self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
         self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
+        self._lost_at = None          # 관절 신호가 끊긴 것으로 기록한 때(마지막으로 받은 시각, monotonic). None = 정상
 
     def ensure_started(self):
         with self._lock:
@@ -143,6 +145,7 @@ class RobotMonitor:
 
             node.create_timer(POSE_POLL_S, poll_force)
             node.create_timer(DO_POLL_S, poll_outputs)
+            node.create_timer(0.2, self._check_signal)
             self._stop_request = MoveStop.Request
             self._stop_client = node.create_client(MoveStop, STOP_SERVICE)
             self._set_do_request = SetCtrlBoxDigitalOutput.Request
@@ -222,6 +225,10 @@ class RobotMonitor:
         with self._lock:
             self.joints = {name: values[name] for name in ARM_JOINTS}
             self.joints_at = now
+            lost_at, self._lost_at = self._lost_at, None
+        if lost_at is not None:
+            gap = now - lost_at
+            self._log_event("signal_back", f"관절값 다시 옴 · {gap:.1f}초 끊김", {"gap_s": round(gap, 2)})
             self.joint_times.append(now)
             while self.joint_times and now - self.joint_times[0] > RATE_WINDOW_S:
                 self.joint_times.popleft()
@@ -235,6 +242,23 @@ class RobotMonitor:
 
     def _on_disconnect(self, _msg):
         self._remember("robot_disconnected", "드라이버가 로봇 연결 끊김을 알림", None)
+
+    def _check_signal(self):
+        """관절값을 한 번이라도 받은 뒤 SIGNAL_LOST_S 넘게 안 오면 한 번만 signal_lost로 남긴다(돌아오면 signal_back)."""
+        with self._lock:
+            at = self.joints_at
+            if at is None or self._lost_at is not None or time.monotonic() - at <= SIGNAL_LOST_S:
+                return
+            self._lost_at = at
+        self._log_event("signal_lost", f"관절값이 {SIGNAL_LOST_S:.0f}초 넘게 안 옴 (/dsr01/joint_states)", None)
+
+    def _log_event(self, kind, reason, detail):
+        """events 표에만 남긴다(화면의 로봇 알람 목록에는 넣지 않음)."""
+        if self.on_event:
+            try:
+                self.on_event(kind, reason, detail)
+            except Exception as error:
+                self.posx_error = self.posx_error or f"이벤트 기록 실패: {error}"
 
     def _remember(self, kind, reason, detail):
         with self._lock:

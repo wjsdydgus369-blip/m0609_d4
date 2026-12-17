@@ -67,6 +67,44 @@ def add_new_columns(connection):
     connection.commit()
 
 
+# 12-17 (사용자 결정): 시공 계획 주문은 장 수 제한 없음 → DB 규칙을 넓힌다. SQLite는 CHECK를 못 바꿔서 표를 다시 만든다.
+RELAXED_CHECKS = [("orders", "CHECK (total_tiles BETWEEN 2 AND 8)", "CHECK (total_tiles >= 1)"),
+                  ("order_items", "CHECK (qty BETWEEN 1 AND 5)", "CHECK (qty >= 1)")]
+
+
+def relax_order_checks(connection, backup_dir):
+    """옛 규칙이 남은 표만 백업 후 다시 만든다(내용 그대로). 고친 표 이름 목록을 돌려준다."""
+    todo = []
+    for table, old, new in RELAXED_CHECKS:
+        row = connection.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        if row and old in row[0]:
+            todo.append((table, row[0].replace(old, new)))
+    if not todo:
+        return []
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_path = backup_dir / f"cutting-before-order-limits-{datetime.now().strftime('%Y%m%d-%H%M%S')}.db"
+    with sqlite3.connect(backup_path) as backup:
+        connection.backup(backup)
+    backup.close()
+    connection.commit()
+    connection.execute("PRAGMA foreign_keys = OFF")   # 다른 표의 REFERENCES orders는 이름으로 이어져서 새 표를 가리킨다
+    try:
+        with connection:
+            for table, sql in todo:
+                columns = ", ".join(r[1] for r in connection.execute(f"PRAGMA table_info({table})"))
+                connection.execute(sql.replace(f"CREATE TABLE {table}", f"CREATE TABLE {table}_new", 1)
+                                   .replace(f'CREATE TABLE "{table}"', f"CREATE TABLE {table}_new", 1))
+                connection.execute(f"INSERT INTO {table}_new ({columns}) SELECT {columns} FROM {table}")
+                connection.execute(f"DROP TABLE {table}")
+                connection.execute(f"ALTER TABLE {table}_new RENAME TO {table}")
+            bad = connection.execute("PRAGMA foreign_key_check").fetchall()
+            if bad:
+                raise RuntimeError(f"외래 키 확인 실패 {bad[:3]}")
+    finally:
+        connection.execute("PRAGMA foreign_keys = ON")
+    return [table for table, _sql in todo]
+
+
 def needs_migration(connection):
     return connection.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'cut_lines'").fetchone() is not None
 

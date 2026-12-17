@@ -36,8 +36,8 @@ AIR_SCRIPT = LOGIC_DIR.parent.parent / "test/line_follow.py"
 AIR_HEIGHT_MM = 5.0
 # 임시(사용자 결정 12-16): ↘ ↖ 대각선(화면 기준 왼쪽 위 ↔ 오른쪽 아래, 방향 둘 다)은 로봇에 보내지 않는다.
 # 화면 좌표(x 오른쪽 +, y 아래 +)에서 x와 y가 같은 쪽으로 변하는 선 = (x2 - x1) * (y2 - y1) > 0. 기울기는 상관없음.
-# 작업 페이지·주문서 모두(서버에서 막음). 되돌리려면 BLOCK_TL_BR_DIAGONAL = False 로 하고 서버를 다시 켠다.
-BLOCK_TL_BR_DIAGONAL = True
+# 작업 페이지·주문서 모두(서버에서 막음). 12-17 사용자 결정으로 풂(False). 다시 막으려면 True로 하고 서버를 다시 켠다.
+BLOCK_TL_BR_DIAGONAL = False
 DIAGONAL_MESSAGE = "왼쪽 위 ↔ 오른쪽 아래 대각선(↘ ↖)은 지금 임시로 막혀 있어요."
 
 
@@ -174,6 +174,12 @@ def _record_when_done(process, log_path, line_id, db_path, air=False):
                 records.finish_line(connection, line_id, status, message)
         except Exception as again:
             print(f"[safe_arm_link] #{line_id} 상태 기록도 실패: {again}", file=sys.stderr)
+    if status == "failed":   # 스크립트가 스스로 멈춤(종료 코드 1~4) → events script_abort (화면 비상정지는 따로 estop_pressed)
+        try:
+            records.add_event(db_path, "robot_script", "script_abort", reason=message[:200], stroke_pk=line_id,
+                              detail={"exit_code": code, "script": "line_follow.py" if air else "line_cut.py"})
+        except Exception as error:
+            print(f"[safe_arm_link] #{line_id} 이벤트 기록 실패: {error}", file=sys.stderr)
 
 
 KICK_LOCK = LOG_DIR / "kickback_lock.json"   # line_cut.py가 킥백으로 멈추면 남긴다(dev/arm 4fd5b3b). 있으면 다음 실행을 거부함
