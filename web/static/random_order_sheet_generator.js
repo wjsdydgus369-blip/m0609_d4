@@ -5,7 +5,7 @@
 //      소재를 고르고 "확인"을 누르면 주문번호를 붙여 ②·③에 반영하고 ②로 넘어간다. 장 수 제한 없음.
 //      12-17 사용자 결정: 예전 모양 A~G 무작위 주문(tile.json)은 폐기.
 //   ② 주문서: 주문번호·시각·조각별 자를 선·합계.
-//   ③ 기계 작업: 주문을 타일 1장씩 차례로 보여 준다. "작업 시작" · "다음 작업" = 지금 타일 1장(실제 재단, safe_arm line_cut.py).
+//   ③ 기계 작업: 주문을 타일 1장씩 차례로 보여 준다. "작업 시작" · "다음 작업" = 지금 타일 1장(safe_arm auto_process.py: 공급소에서 집기 → 사람이 지그에 넣기 → 재단 → 조각 옮기기).
 //      선은 서버가 차례로 보내므로(12-17) 다른 페이지로 가도 이어지고, 이 화면은 진행만 보여 준다.
 //      타일 상태와 선은 서버 DB 기준.
 // "확인"하면 서버 DB(orders, order_items, sheets, parts)에 저장하고 서버가 준 주문번호를 쓴다.
@@ -249,7 +249,7 @@ function renderRun() {
   start.textContent = working ? (runNow || sending ? "작업 중" : "다른 작업 중") : retry ? `이 타일 다시 (${tile.tile_no}번)`
     : done ? `다음 작업 (${tile.tile_no}번 타일)` : "작업 시작";
   start.disabled = working;
-  setStep(runNow || sending ? 1 : 0);
+  setStep(runNow ? { cut: 1, move: 2 }[runNow.phase] || 0 : 0);
 }
 
 function showTab(tab) {
@@ -386,8 +386,11 @@ async function saveResult(event) {
 }
 
 // 재단 진행 단계 한 줄 (null이면 숨김)
-function showRunStage(text) {
+// 판·조각은 흡착판(양면테이프)에 붙어 있어 사람이 떼야 한다. 로봇이 움직이는 동안 손을 넣지 않게 "멈추면"이라고 알린다.
+const HAND_TEXT = { supply: "로봇이 지그 위에서 멈추면(3초) 판을 떼서 지그에 넣으세요", move: "로봇이 멈추면(2초) 조각을 떼세요" };
+function showRunStage(text, hand = false) {
   const node = byId("run-stage");
+  node.classList.toggle("hand", hand);
   node.hidden = !text;
   node.textContent = text || "";
 }
@@ -405,6 +408,7 @@ async function startRun() {
     showMessage("로봇이 연결되지 않아 작업을 시작할 수 없어요.", "warn");
     return;
   }
+  if (!confirm(`${tile.tile_no}번 타일을 시작할까요?\n\n지그가 비어 있고 공급소에 새 판이 있나요?\n\n로봇이 판을 집어 지그 위에서 3초 멈추면, 손으로 떼서 지그에 넣으세요. 그다음 바로 재단을 시작해요.`)) return;
   const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   working = sending = true;
   renderRun();
@@ -438,29 +442,33 @@ async function pollRun() {
     run = await api("/api/robot/run");
   } catch { return; }   // 서버가 끊기면 마지막 상태를 그대로 둔다
   if (sending || !order) return;
-  const before = `${working} ${runNow && runNow.batch_id}`;
+  const key = () => `${working} ${runNow && runNow.batch_id} ${runNow && runNow.phase}`;
+  const before = key();
   const mine = run.order_id === order.no;
   working = run.state === "running";
   runNow = working && mine ? run : null;
-  const line = run.lines ? `선 ${run.index + 1}/${run.lines.length}` : "";
-  showRunStage(runNow ? `${line} · ${run.stage || "시작 중"}` : null);
+  const line = run.lines && run.phase === "cut" ? `선 ${run.index + 1}/${run.lines.length}` : "";
+  const stage = `${line && `${line} · `}${run.stage || "시작 중"}`;
+  showRunStage(runNow ? run.hand ? HAND_TEXT[run.phase] : stage : null, Boolean(runNow && run.hand));
   const watch = Number(sessionStorage.getItem(KEY_WATCH)) || null;
   if (watch && !working) {
     sessionStorage.removeItem(KEY_WATCH);
     await refreshRun();
     if (run.batch_id !== watch) showMessage("이 타일의 결과를 서버에서 확인하지 못했어요. 판을 확인하세요.", "warn");
     else finished(run, line);
-  } else if (before !== `${working} ${runNow && runNow.batch_id}`) {
+  } else if (before !== key()) {
     await refreshRun();
   }
 }
 
 function finished(run, line) {
-  const where = `${line}${run.stage ? ` ${run.stage}` : ""} · `;
-  if (run.state === "stopped") { showMessage(stoppedText(run, where), "bad"); return; }
-  if (run.state !== "done") { showMessage(`${where}멈췄어요: ${run.message}`, "bad"); return; }
+  const where = `${[line, run.stage].filter(Boolean).join(" ") || "시작 중"} · `;
+  // 재단이 끝난 뒤(조각 옮기기)에 멈추면 타일은 완료로 남는다: 다시 자르지 않는다
+  const after = run.phase === "move" ? " 재단은 끝났으니 남은 조각은 사람이 치우세요." : "";
+  if (run.state === "stopped") { showMessage(stoppedText(run, where) + after, "bad"); return; }
+  if (run.state !== "done") { showMessage(`${where}멈췄어요: ${run.message}${after}`, "bad"); return; }
   const next = currentTile();
-  if (next) { setStep(3); showMessage(`${run.sheet_no}번 타일 끝. 다음 타일을 지그에 올리고 "다음 작업"을 누르세요.`); }
+  if (next) { setStep(3); showMessage(`${run.sheet_no}번 타일 끝. 공급소에 새 판을 놓고 "다음 작업"을 누르세요.`); }
   else showMessage(skipped().length && progress.some((t) => t.status !== "completed") ? "건너뛴 타일만 남았어요." : `주문 #${order.no}의 타일을 모두 끝냈어요.`);
   const tile = progress && progress.find((t) => t.tile_no === run.sheet_no);
   if (tile && tile.status === "completed" && !tile.result) openResult(tile);   // 끝나면 바로 결과 입력

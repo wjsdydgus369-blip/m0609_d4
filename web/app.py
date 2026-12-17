@@ -590,12 +590,13 @@ def create_app():
                 "kickback_lock": safe_arm_link.kickback_lock(), "home_available": safe_arm_link.HOME_SCRIPT.is_file()}
 
     # 작업 페이지 아래 진행 막대(준비·재단·옮기기·완료·중단): 가장 최근 묶음 상태로 정한다.
-    # 옮기기는 옮기기 스크립트가 아직 없어서 켜지지 않는다(팀원 스크립트 기다림, 12-16).
+    # 옮기기는 주문서 자동 공정(auto_process.py)이 조각을 옮기는 동안만 켜진다(12-17).
     STAGE_OF_BATCH = {"queued": "cutting", "running": "cutting", "completed": "done", "failed": "aborted", "aborted": "aborted"}
 
     def current_stage():
-        if safe_arm_link.is_cutting():   # 홈 후퇴 중에는 앞 묶음 상태(중단)를 그대로 보여 준다
-            return "cutting"
+        phase = safe_arm_link.job_phase()   # 홈 후퇴 중에는 앞 묶음 상태(중단)를 그대로 보여 준다
+        if phase in ("supply", "cut", "move"):
+            return {"supply": "ready", "cut": "cutting", "move": "moving"}[phase]
         row = database().execute("SELECT status FROM cut_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
         return STAGE_OF_BATCH.get(row["status"], "ready") if row else "ready"
 

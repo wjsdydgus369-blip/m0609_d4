@@ -7,6 +7,9 @@
 - 실제 재단(사용자 결정 12-16): safe_arm cutter/logic/line_cut.py (팀원 12-16 모듈화, dev/arm 76beed0).
   `python3 -u line_cut.py x1 y1 x2 y2 --hmi [--batch=묶음번호]` — HMI 화면 좌표를 그대로 넘기고 --hmi로 스크립트가 y 부호를 바꾼다.
   같은 묶음이면 스크립트가 앞 선의 매트 높이를 다시 쓴다(logs/mat_state.json).
+- 주문서 ③ 타일(12-17): 자동 공정 test/auto_process.py 하나로 타일 1장을 끝까지 — 공급소에서 집기 → 지그 위에서 3초 멈춤(사람이 떼서 지그에
+  넣음, 흡착판 = 양면테이프) → 칼로 바꿔 선마다 line_cut.py → 흡착 그리퍼로 바꿔 조각 옮기기. 선 시작·끝은 이 스크립트가 찍는
+  LINE_START·LINE_RESULT 줄로 알고 선마다 똑같이 기록한다. 작업 페이지는 재단만(line_cut.py).
 - 종료 코드(line_cut.py): 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후).
 - 진행: 표준 출력의 `STAGE 준비 / 회전 / 하강 / 패스 k/P` 줄로 지금 단계를 알린다(GET 응답의 stage).
 - 한 번에 하나만 돈다. 화면 비상정지(POST /api/estop)는 stop_script()로 이 스크립트를 끝내고 로봇에 move_stop을 보낸다.
@@ -23,6 +26,7 @@ import math
 import os
 import re
 import runpy
+import signal
 import subprocess
 import sys
 import threading
@@ -38,6 +42,7 @@ from cutcell import LOG_DIR, LOGIC_DIR
 
 SCRIPT = LOGIC_DIR / "line_cut.py"
 HOME_SCRIPT = LOGIC_DIR / "home.py"
+AUTO_SCRIPT = LOGIC_DIR.parent.parent / "test/auto_process.py"   # 주문서 타일 1장 자동 공정
 ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 # 임시(사용자 결정 12-16): 작업 페이지 선은 재단 대신 공중 따라가기만 한다. 타일 감지(접촉 찾기) 없이 경로만 확인하려고.
 # 팀원 test/line_follow.py = ./safe_arm.sh follow 와 같음. 높이 = 지그 윗면 위 5 mm(팀원 기본값, 판이 올려져 있으면 닿을 수 있음).
@@ -90,10 +95,12 @@ def jig_hit(x1, y1, x2, y2, values=None):
 
 
 TILE_MM = 150.0
+AUTO_STAGE = re.compile(r"^STAGE (?:툴 체인지: (.+?) 자리 \[|(.+?): )")   # auto_process.py 자기 단계(움직이기 시작할 때 찍힘)
+LINE_MARK = re.compile(r"^LINE_(START|RESULT) (\d+)(?: (-?\d+) (\d+) (.+))?$")   # 선 번호 [종료 코드, line_cut PID, 선 로그]
 STAGE = re.compile(r"^STAGE (준비|회전|하강|따라가기|패스 (\d+)/(\d+)):")
 
 bp = Blueprint("safe_arm_link", __name__)
-run = {"kind": None, "process": None, "log": None, "line_id": None, "stopped": False}   # 지금(마지막) 스크립트. kind: cut | home
+run = {"kind": None, "process": None, "log": None, "line_id": None, "stopped": False}   # 지금(마지막) 스크립트. kind: cut | home | auto
 _estop = {"at": 0.0, "ok": None}   # 마지막 화면 비상정지 시각(time.time())과 정지 신호가 통했는지(아직 모르면 None)
 _job = {"state": "idle"}           # 지금(마지막) 묶음 실행. 새 실행마다 새 dict로 바꾸고, 그 실행의 스레드(_work)만 고친다
 _job_lock = threading.Lock()       # 묶음 실행 시작이 겹치지 않게
@@ -134,12 +141,13 @@ def start_run():
         if batch["status"] != "queued" or any(row["status"] != "waiting" for row in rows):
             abort(409, description=f"#{batch_id} 묶음은 이미 실행했어요.")
         air = AIR_ONLY_WORK_PAGE and batch["order_id"] is None   # 작업 페이지 선만 공중
+        auto = batch["order_id"] is not None   # 주문서 타일 = 자동 공정
         refuse = None
         if is_running():
             refuse = 409, "로봇이 이미 작업 중이에요."
         elif datetime.fromisoformat(batch["created_at"]).timestamp() <= _estop["at"]:
             refuse = 409, "비상정지를 눌러서 시작하지 않았어요."
-        elif not (AIR_SCRIPT if air else SCRIPT).is_file():
+        elif not (AIR_SCRIPT if air else SCRIPT).is_file() or (auto and not AUTO_SCRIPT.is_file()):
             refuse = 503, "safe_arm 로봇 스크립트를 찾지 못했어요."
         elif home_first and not HOME_SCRIPT.is_file():
             refuse = 503, "홈 후퇴 스크립트(home.py)가 아직 없어요."
@@ -148,7 +156,7 @@ def start_run():
         if refuse:
             records.fail_batch_of_line(db_path, rows[0]["stroke_pk"], refuse[1])
             abort(refuse[0], description=refuse[1])
-        _job = {"state": "running", "phase": "home" if home_first else "cut", "batch_id": batch_id, "order_id": batch["order_id"],
+        _job = {"state": "running", "phase": "home" if home_first else "supply" if auto else "cut", "auto": auto, "batch_id": batch_id, "order_id": batch["order_id"],
                 "sheet_no": batch["sheet_no"], "index": 0, "message": None, "stop_ok": None, "air": air, "stage": None, "log": None,
                 "since": time.time(), "material": batch["material_key"],
                 "lines": [{"line_id": r["stroke_pk"], "seq": r["seq"], "x1": r["start_x"], "y1": -r["start_y"] + 0.0,
@@ -159,7 +167,8 @@ def start_run():
 
 @bp.get("/api/robot/run")
 def run_status():
-    """지금(서버가 켜진 뒤 마지막) 묶음 실행: state idle·running·done·failed·stopped, phase home·cut, 선마다 상태, 지금 단계, 멈춘 까닭."""
+    """지금(서버가 켜진 뒤 마지막) 묶음 실행: state idle·running·done·failed·stopped, phase home·supply(판 올리기)·cut·move(조각 옮기기),
+    선마다 상태, 지금 단계, hand(사람이 흡착판에서 떼야 하는 단계), 멈춘 까닭."""
     return job_view(_job)
 
 
@@ -167,8 +176,9 @@ def job_view(job):
     if job["state"] == "idle":
         return {"state": "idle"}
     view = {key: job[key] for key in ("state", "phase", "batch_id", "order_id", "sheet_no", "index", "message", "stop_ok", "air", "lines")}
-    stage = current_stage(read_log(job["log"])) if job["log"] else None
-    return {**view, "stage": stage["text"] if stage else None}
+    lines = read_log(job["log"]) if job["log"] else []
+    text = auto_stage(lines) if job["auto"] and job["phase"] != "home" else (current_stage(lines) or {}).get("text")
+    return {**view, "auto": job["auto"], "stage": text, "hand": bool(job["auto"] and text and "놓기" in text)}
 
 
 def _work(job, db_path):
@@ -177,8 +187,12 @@ def _work(job, db_path):
     try:
         if job["phase"] == "home":
             _home(job, db_path)
-            job["phase"], job["log"] = "cut", None
-        for index, line in enumerate(job["lines"]):
+            job["phase"], job["log"] = "supply" if job["auto"] else "cut", None
+        if job["auto"]:
+            if not robot_connected():
+                raise RuntimeError("로봇 연결이 끊겨서 시작하지 않았어요.")
+            _auto(job, db_path)
+        for index, line in enumerate(job["lines"] if not job["auto"] else []):
             job["index"], job["log"] = index, None
             if not robot_connected():
                 raise RuntimeError("로봇 연결이 끊겨서 남은 선은 보내지 않았어요.")
@@ -229,6 +243,64 @@ def _cut(job, line, db_path):
     raise RuntimeError(lines[-1].strip() if lines else f"로봇 스크립트가 종료 코드 {code}로 끝났어요.")
 
 
+def _auto(job, db_path):
+    """타일 1장 자동 공정(auto_process.py). 로그를 따라 읽으며 선마다 시작·끝을 남긴다. 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
+    spec = ";".join(",".join(str(line[key]) for key in ("x1", "y1", "x2", "y2", "line_id")) for line in job["lines"])
+    command = [sys.executable, "-u", str(AUTO_SCRIPT), f"--lines={spec}", f"--batch={job['batch_id']}"]
+    command += [f"--material={job['material']}"] if job["material"] else []
+    process = _launch(job, "auto", command, "auto_web")
+    by_id, cut_log, seen = {line["line_id"]: line for line in job["lines"]}, None, 0
+    while True:
+        ended = process.poll() is not None   # 끝난 것을 먼저 보고 읽어야 마지막 줄을 놓치지 않는다
+        text = Path(job["log"]).read_bytes()
+        end = len(text) if ended else text.rfind(b"\n") + 1   # 쓰는 중인 줄은 다음에
+        for out in text[seen:end].decode(errors="replace").splitlines():
+            mark = LINE_MARK.match(out)
+            line = by_id.get(int(mark.group(2))) if mark else None
+            if line is None:
+                if out.startswith("STAGE ") and job["phase"] == "cut" and all(other["status"] == "done" for other in job["lines"]):
+                    job["phase"] = "move"
+            elif mark.group(1) == "START":
+                job["phase"], job["index"], line["status"] = "cut", job["lines"].index(line), "running"
+                run["line_id"] = line["line_id"]
+                cut_log = LOG_DIR / f"auto_line_{process.pid}_{line['line_id']}.log"
+                try:
+                    records.start_line(db_path, line["line_id"])
+                except Exception as error:
+                    print(f"[safe_arm_link] #{line['line_id']} 시작 기록 실패: {error}", file=sys.stderr)
+            elif mark.group(3) is not None:
+                code = int(mark.group(3))
+                _record(code, code != 0 and run["stopped"], read_log(mark.group(5)), int(mark.group(4)), line["line_id"], db_path)
+                line["status"], run["line_id"] = "done" if code == 0 else "failed", None
+        seen = end
+        if ended:
+            break
+        time.sleep(0.1)
+    code = process.returncode
+    if _group_alive(process):   # 자동 공정만 죽고 재단 스크립트가 남음: 다음 동작 명령을 못 보내게 끝낸다
+        _kill_group(process)
+    for line in job["lines"]:   # 자르던 중에 스크립트가 통째로 끝남(비상정지): 결과 줄이 없으니 여기서 남긴다
+        if line["status"] == "running":
+            _record(code or -1, run["stopped"], read_log(cut_log), None, line["line_id"], db_path)
+            line["status"], run["line_id"] = "failed", None
+    if run["stopped"]:
+        raise Stopped
+    if code == 0 and all(line["status"] == "done" for line in job["lines"]):
+        return
+    lines = read_log(job["log"])
+    why = lines[-1].strip() if lines else f"종료 코드 {code}"
+    why = why[why.rfind("중단"):] if "중단" in why else why
+    if code < 0:   # 밖에서 강제로 끝남: 마지막 줄은 까닭이 아니다
+        why = f"로봇 스크립트가 갑자기 끝났어요(종료 코드 {code})."
+    failed = any(line["status"] == "failed" for line in job["lines"])
+    if not failed:   # 재단 실패는 _record가 이미 남김
+        records.add_event(db_path, "robot_script", "script_abort", reason=f"종료 코드 {code}: {why}"[:200],
+                          detail={"exit_code": code, "script": "auto_process.py", "batch_id": job["batch_id"], "phase": job["phase"]})
+    elif code >= 0 and cut_log and (cut_lines := read_log(cut_log)):
+        why = cut_lines[-1].strip()
+    raise RuntimeError(why)
+
+
 def _home(job, db_path):
     """홈 후퇴. 실패면 events script_abort로 남기고 RuntimeError(비상정지는 estop_pressed로 이미 남음)."""
     process = _launch(job, "home", [sys.executable, "-u", str(HOME_SCRIPT)], "home_web")
@@ -257,7 +329,8 @@ def _launch(job, kind, command, log_prefix, line_id=None):
         if _estop["at"] >= job["since"]:
             raise Stopped
         with open(log_path, "w") as log:
-            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
+            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR),
+                                       start_new_session=True)   # 자동 공정이 켠 line_cut.py까지 한 묶음으로 끝낼 수 있게
         run.update(kind=kind, process=process, log=log_path, line_id=line_id, stopped=False)
     job["log"] = log_path
     return process
@@ -282,6 +355,16 @@ def current_stage(lines):
     return None
 
 
+def auto_stage(lines):
+    """자동 공정의 지금 단계 문구. 재단 중이면 line_cut.py 단계(패스 1/3 끝 등)."""
+    for text in reversed(lines):
+        if STAGE.match(text):
+            return current_stage([text])["text"]
+        if match := AUTO_STAGE.match(text):
+            return match.group(1) or match.group(2)
+    return None
+
+
 def run_summary(lines):
     """로그 전체 → 소재 설정, 매트 높이(지그 z), 패스 줄, CSV 경로, 마지막 결과 줄."""
     return cutcell.parse_output(lines)
@@ -291,8 +374,12 @@ def _record_when_done(process, log_path, line_id, db_path, air=False):
     """스크립트가 끝나기를 기다려 선 상태와 재단 결과를 남기고 종료 코드를 돌려준다.
     0 → completed, 비상정지로 끝냄 → aborted, 1 → failed(시작 전), 2 → failed(재단 중), 메시지 = 로그 마지막 줄."""
     code = process.wait()
-    lines = read_log(log_path)
-    aborted = run["process"] is process and run["stopped"]
+    _record(code, run["process"] is process and run["stopped"], read_log(log_path), process.pid, line_id, db_path, air)
+    return code
+
+
+def _record(code, aborted, lines, pid, line_id, db_path, air=False):
+    """선 하나의 상태·재단 결과·이벤트를 남긴다."""
     if code == 0:
         status, message = "completed", None
     elif aborted:
@@ -305,7 +392,7 @@ def _record_when_done(process, log_path, line_id, db_path, air=False):
             if air:   # 공중 따라가기: 재단 결과가 없으니 방식만 'air'로 (힘·패스 기록 없음)
                 connection.execute("UPDATE strokes SET mode = 'air', exit_code = ? WHERE stroke_pk = ?", (code, line_id))
             else:
-                cutcell.record_run(connection, line_id, code, aborted, lines, process.pid)
+                cutcell.record_run(connection, line_id, code, aborted, lines, pid)
     except Exception as error:   # 기록 실패가 서버를 멈추게 하지 않도록 (상태만이라도 남김)
         print(f"[safe_arm_link] #{line_id} 기록 실패: {error}", file=sys.stderr)
         try:
@@ -319,7 +406,6 @@ def _record_when_done(process, log_path, line_id, db_path, air=False):
                               detail={"exit_code": code, "script": "line_follow.py" if air else "line_cut.py"})
         except Exception as error:
             print(f"[safe_arm_link] #{line_id} 이벤트 기록 실패: {error}", file=sys.stderr)
-    return code
 
 
 KICK_LOCK = LOG_DIR / "kickback_lock.json"   # line_cut.py가 킥백으로 멈추면 남긴다(dev/arm 4fd5b3b). 있으면 다음 실행을 거부함
@@ -350,8 +436,9 @@ def is_running():
     return _job["state"] == "running" or script_running()
 
 
-def is_cutting():
-    return is_running() and _job.get("phase") == "cut"
+def job_phase():
+    """실행 중이면 home·supply·cut·move, 아니면 None."""
+    return _job.get("phase") if is_running() else None
 
 
 def running_batch():
@@ -411,13 +498,32 @@ def stop_script(wait_s=2.0):
     """실행 중인 로봇 스크립트를 끝낸다(다음 동작 명령을 못 보내게). 끝낸 게 있으면 True."""
     with _start_lock:   # 막 켜지는 중이던 스크립트까지 잡는다(이 뒤로는 _launch가 켜지 않음)
         process = run["process"]
-        if process is None or process.poll() is not None:
+        if process is None or not (process.poll() is None or (_job["state"] == "running" and _group_alive(process))):
             return False
         run["stopped"] = True
-    process.terminate()
-    try:
-        process.wait(timeout=wait_s)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        process.wait()
+    _kill_group(process, wait_s)
     return True
+
+
+def _group_alive(process):
+    process.poll()   # 끝났으면 거둬서 묶음에서 빠지게
+    try:
+        os.killpg(process.pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def _kill_group(process, wait_s=2.0):
+    """스크립트와 그 스크립트가 켠 것(line_cut.py)을 함께 끝낸다. 안 끝나면 강제로."""
+    for sig, limit in ((signal.SIGTERM, wait_s), (signal.SIGKILL, 2.0)):
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            break
+        deadline = time.monotonic() + limit
+        while _group_alive(process) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        if not _group_alive(process):
+            break
+    process.wait()

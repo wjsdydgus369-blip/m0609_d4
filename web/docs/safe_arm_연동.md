@@ -109,3 +109,4 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 - 12-16 오후: DB를 팀원 재단셀 설계안 구조로 바꿈(`docs/DB 설계.md`). `line_id` = `strokes.stroke_pk`. 주문 소재를 `--material`로 넘김.
 - 12-17: safe_arm을 dev/arm `94bbda5`로 교체. TCP 이름 `knife_tmp`, 폼보드 3패스, 홈 후퇴 `home.py`(홈 자세 미정), 지그 간섭 검사(웹도 시작 전에 같은 검사), 그리퍼 출력은 켠 채로 둠.
 - 12-17: 선을 차례로 보내는 일을 화면에서 서버로 옮김(`POST /api/robot/run`). `follow-line` · `robot/home` API는 없앰. 스크립트 실행 방법과 종료 코드는 그대로.
+- 12-17: 주문서 ③ 타일은 `test/auto_process.py --lines="x1,y1,x2,y2,선번호;..." --batch= --material=`로 실행. `STAGE` · `LINE_START` · `LINE_RESULT` 줄 형식과 `logs/auto_line_{PID}_{선번호}.log` 이름을 웹이 읽으니 바꾸면 알려 줄 것. 비상정지는 이 스크립트와 그 안에서 켠 `line_cut.py`를 함께 끝냄.

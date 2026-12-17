@@ -502,7 +502,7 @@ async function loadTransfers() {
   const body = byId("tr-list");
   try {
     const { transfers } = await api("/api/cutcell/transfers");
-    if (!transfers.length) { body.replaceChildren(emptyRow(8, "옮기기 기록이 없어요. 옮기기 스크립트가 오면 여기에 쌓여요.")); return; }
+    if (!transfers.length) { body.replaceChildren(emptyRow(8, "옮기기 기록이 없어요. 조각별 기록 저장은 아직 안 만들었어요.")); return; }
     const pair = (a, b) => (a === null ? "—" : `${fmt1(a)} / ${fmt1(b)}`);
     const three = (x, y, z) => (x === null ? "—" : `${fmt1(x)} / ${fmt1(y)} / ${fmt1(z)}`);
     body.replaceChildren(...transfers.map((t) => {

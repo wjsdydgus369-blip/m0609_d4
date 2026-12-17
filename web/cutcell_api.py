@@ -6,7 +6,7 @@
 - E 이상 감지 이력:   GET /api/cutcell/anomalies
 - 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
 - 조건 튜닝(Optuna):  GET /api/cutcell/tuning   (tuning_trials 표 그대로. 실험 결과가 들어오면 바로 보임)
-- 옮기기 기록:        GET /api/cutcell/transfers   (옮기기 스크립트가 아직 없어서 비어 있음, 12-16)
+- 옮기기 기록:        GET /api/cutcell/transfers   (조각별 기록 저장을 아직 안 만들어서 비어 있음, 12-17)
 - RLS 소재 확인:      GET /api/cutcell/rls         (rls_estimates 표 + 계산에 쓸 입력이 몇 개 모였는지, 12-17 틀)
 """
 
@@ -144,7 +144,7 @@ def event_list():
 
 @bp.get("/api/cutcell/transfers")
 def transfer_list():
-    """옮기기 기록(최근 100건). 옮기기 스크립트(팀원)가 오면 채운다 — 지금은 늘 빈 목록."""
+    """옮기기 기록(최근 100건). 실행은 auto_process.py가 하지만 조각별 저장은 아직 안 해서 늘 빈 목록(12-17)."""
     with db() as c:
         rows = c.execute(
             """SELECT t.*, s.order_id, s.sheet_no, s.seq FROM transfers t LEFT JOIN strokes s USING (stroke_pk)

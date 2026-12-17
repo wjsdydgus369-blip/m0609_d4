@@ -462,6 +462,7 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .run-steps span.pending { border: 1px dashed var(--line); opacity: .6; font-weight: 600; }
 .run-info p.warn { color: var(--amber); }
 .run-mid { display: grid; gap: 12px; align-content: center; min-width: 0; }
+.run-stage.hand { background: #f2b705; color: #1b1b1b; font-size: 21px; }
 .run-stage { margin: 0; padding: 8px 12px; border-radius: 9px; background: #1d3550; color: var(--text); font-weight: 800; font-size: 17px; }
 .run-start:disabled { opacity: .45; box-shadow: none; }
 .run-now { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 132px; gap: 16px; align-items: center; min-height: 0; }
