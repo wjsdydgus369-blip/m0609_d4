@@ -15,7 +15,7 @@ Doosan M0609 + OnRobot RG2(칼 쥠)로 소재를 자르는 로봇팔(그리퍼) 
 │   ├── README.md
 │   ├── arm/                     로봇팔 (ROS2 워크스페이스)
 │   │   └── src/
-│   │       ├── cutter/cutter/logic/       재단 실행 코드: line_cut.py(실행부, 웹 HMI가 실행) + 모듈 safety·frame·blade·contact·cut_pass·record·mat_state·db_log(재단 기록 DB), 값 params·materials·positions. order.py = 여러 선의 재단 순서·방향 계산(로봇 안 움직임)
+│   │       ├── cutter/cutter/logic/       재단 실행 코드: line_cut.py(실행부, 웹 HMI가 실행) + 모듈 safety·frame·blade·contact·cut_pass·record·mat_state·db_log(재단 기록 DB), 값 params·materials·positions. order.py = 여러 선의 재단 순서·방향 계산(로봇 안 움직임). home.py = 홈 후퇴(./safe_arm.sh home)
 │   │       ├── cutter/test/               시험 코드: cut_force_dsr.py(힘 측정), place_pad.py, line_follow.py(공중 선 따라가기), jig_tour.py(공중 위치 확인), order_check.py(재단 순서 계산 확인), pick_place.py(집어 옮기기), auto_process.py(자동 공정: 자재 놓기 → 절단 → 공구 바꾸기 → 조각 옮기기)
 │   │       └── cutter/logs/               재단 기록 CSV, 재단 기록 DB(cut_log.db), 웹 실행 로그, mat_state.json, jig_frame.json
 └── ws_dsr/                      두산 드라이버 워크스페이스 (별도 설치, 2장)
@@ -80,7 +80,7 @@ chmod +x safe_arm.sh
 | 순서 | 명령 | 하는 일 |
 |---|---|---|
 | ① | `./safe_arm.sh driver real` | 두산 드라이버 (가상: `driver virtual`) — 이 터미널은 켜 둔다 |
-| ② | TP에서 공구 `Tool Weight`, TCP `knife_tmp_legacy` 선택 (이름은 `cutter/logic/params.py`의 `TCP_NAME`) | 드라이버를 다시 켜면 풀린다. 스크립트가 다르면 움직이지 않고 끝낸다 |
+| ② | TP에서 공구 `Tool Weight`, TCP `knife_tmp` 선택 (이름은 `cutter/logic/params.py`의 `TCP_NAME`) | 드라이버를 다시 켜면 풀린다. 스크립트가 다르면 움직이지 않고 끝낸다 |
 | ③ | `./safe_arm.sh check` | 드라이버·로봇 응답·공구·TCP·현재 위치 (움직이지 않음) |
 | ④ | 아래 작업 명령 | 로봇이 움직인다 |
 
@@ -91,6 +91,7 @@ chmod +x safe_arm.sh
 ./safe_arm.sh cut --frame --air --offsets 0,50,100      # 여러 줄 공중 예행
 ./safe_arm.sh pad                                       # 흡착판 집기·옮기기 (15초 대기)
 ./safe_arm.sh stop                                      # 정지: move_stop만 보낸다
+./safe_arm.sh home                                      # 홈 후퇴: z를 140까지 천천히 든 뒤 홈 자세(positions.HOME_POSJ)로 천천히. 홈 값이 없으면 움직이지 않음(종료 1)
 ```
 
 ---
