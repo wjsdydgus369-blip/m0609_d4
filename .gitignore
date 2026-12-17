@@ -1,6 +1,9 @@
-__pycache__/
+# 실행 기록·빌드 결과는 올리지 않는다
+logs/
+arm/src/cutter/logs/
+arm/jobs/
 arm/build/
 arm/install/
 arm/log/
-ui/data/
-logs/
+__pycache__/
+.venv_order/

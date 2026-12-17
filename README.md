@@ -1,6 +1,6 @@
 # safe_arm — 폼보드 재단 로봇
 
-Doosan M0609 + OnRobot RG2(칼 쥠)로 폼보드를 자르고, 웹 UI에서 자를 선을 지정한다.
+Doosan M0609 + OnRobot RG2(칼 쥠)로 소재를 자르는 로봇팔(그리퍼) 제어 코드. UI(웹 HMI)는 팀 dev/web에 있고, 웹이 cutter/logic/line_cut.py를 실행한다.
 모든 실행은 통합 실행 파일 **`safe_arm.sh`** 하나로 하고, PC마다 다른 값은 **`config.env`** 에만 둔다.
 
 ---
@@ -13,20 +13,11 @@ Doosan M0609 + OnRobot RG2(칼 쥠)로 폼보드를 자르고, 웹 UI에서 자�
 │   ├── safe_arm.sh              통합 실행 파일
 │   ├── config.env               환경 설정 (PC마다 고치는 곳)
 │   ├── README.md
-│   ├── ui/                      UI
-│   │   ├── screen/              화면 (브라우저: index.html, assets/)
-│   │   ├── server/              UI 내부 (API·작업 엔진·기록 DB)
-│   │   ├── robot_link/          UI → 로봇팔 통신 (sim.py 시뮬레이션, dsr.py 로봇)
-│   │   ├── data/                기록 DB (자동 생성)
-│   │   └── requirements.txt     UI 파이썬 패키지
 │   ├── arm/                     로봇팔 (ROS2 워크스페이스)
 │   │   └── src/
-│   │       ├── cutter/cutter/ui_comm/     UI 쪽 통신 (비어 있음 · 설계 승인 대기)
-│   │       ├── cutter/cutter/logic/       내부 로직: cut_force_dsr.py, place_pad.py, jig_tour.py
-│   │       ├── cutter/cutter/robot_comm/  내부 통신 (비어 있음 · 설계 승인 대기)
-│   │       ├── cutter/logs/               절단 기록 CSV
-│   │       └── cutter_msgs/               UI ↔ 로봇팔 메시지 (비어 있음)
-│   └── docs/ui_screens/         UI 화면 캡처
+│   │       ├── cutter/cutter/logic/       재단 실행 코드: line_cut.py(실행부, 웹 HMI가 실행) + 모듈 safety·frame·blade·contact·cut_pass·record·mat_state·db_log(재단 기록 DB), 값 params·materials·positions. order.py = 여러 선의 재단 순서·방향 계산(로봇 안 움직임). home.py = 홈 후퇴(./safe_arm.sh home)
+│   │       ├── cutter/test/               시험 코드: cut_force_dsr.py(힘 측정), place_pad.py, line_follow.py, jig_tour.py, mat_frame.py, frame_x3_probe.py, rz_turn_test.py, cut_force_ros2.py(옛 버전)
+│   │       └── cutter/logs/               재단 기록 CSV, 재단 기록 DB(cut_log.db), 웹 실행 로그, mat_state.json, jig_frame.json
 └── ws_dsr/                      두산 드라이버 워크스페이스 (별도 설치, 2장)
 ```
 
@@ -65,7 +56,7 @@ git clone https://github.com/MID4512/rokey_project.git ~/ws_cobot_pjt/safe_arm  
 cd ~/ws_cobot_pjt/safe_arm
 nano config.env            # WS_DSR, ROBOT_IP, ROS_DOMAIN_ID 등 확인
 chmod +x safe_arm.sh
-./safe_arm.sh setup        # UI 가상환경 + 패키지 설치, ROS2·드라이버 점검
+./safe_arm.sh setup        # ROS2·드라이버 점검, 기록 폴더 생성
 ```
 
 ### 2-4. config.env 항목
@@ -76,11 +67,11 @@ chmod +x safe_arm.sh
 | `ROBOT_IP` / `ROBOT_PORT` / `ROBOT_MODEL` | `192.168.1.100` / `12345` / `m0609` | 실제 로봇 |
 | `ROS_DOMAIN_ID` | `80` | 같은 망의 다른 조와 다르게 |
 | `RMW_IMPLEMENTATION` | `rmw_fastrtps_cpp` | |
-| `VENV` | `~/venvs/safe_arm_ui` | UI 가상환경 (setup이 만든다) |
-| `UI_HOST` / `UI_PORT` | `127.0.0.1` / `8000` | 다른 기기에서 열 때만 `0.0.0.0` (로그인 없음 → 내부망만) |
+| `DISCOVERY_SERVER` | 비어 있음 | 디스커버리 서버 `IP:포트` (예: `172.24.0.149:11811`). 비우면 쓰지 않음 |
 
-> 교육장 `~/.bashrc` 에는 꺼진 디스커버리 서버(`ROS_DISCOVERY_SERVER`)가 설정돼 있어 그대로 두면 서비스가 안 보인다.
-> `safe_arm.sh` 는 실행할 때마다 이것을 지운다. 직접 `ros2` 명령을 칠 때는 먼저 `unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT`.
+> 디스커버리 서버: 드라이버와 모든 스크립트가 **같은 방식**이어야 서로 보인다(한쪽만 서버를 쓰면 안 보임).
+> - `DISCOVERY_SERVER`가 비어 있으면 `safe_arm.sh`는 `~/.bashrc`의 `ROS_DISCOVERY_SERVER`를 지운다. 직접 `ros2` 명령을 칠 때도 먼저 `unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT`.
+> - 값을 넣으면 `safe_arm.sh`가 그 서버를 쓴다(`ROS_SUPER_CLIENT=TRUE` 포함). 서버 PC에서 서버가 켜져 있어야 한다. 직접 `ros2` 명령을 칠 때는 `--no-daemon --spin-time 5`를 붙이고, 설정을 바꾼 뒤에는 `ros2 daemon stop`.
 
 ---
 
@@ -89,18 +80,18 @@ chmod +x safe_arm.sh
 | 순서 | 명령 | 하는 일 |
 |---|---|---|
 | ① | `./safe_arm.sh driver real` | 두산 드라이버 (가상: `driver virtual`) — 이 터미널은 켜 둔다 |
-| ② | TP에서 공구 `Tool Weight`, TCP `knife_tmp` 선택 | 드라이버를 다시 켜면 풀린다. 스크립트가 다르면 움직이지 않고 끝낸다 |
+| ② | TP에서 공구 `Tool Weight`, TCP `knife_tmp` 선택 (이름은 `cutter/logic/params.py`의 `TCP_NAME`) | 드라이버를 다시 켜면 풀린다. 스크립트가 다르면 움직이지 않고 끝낸다 |
 | ③ | `./safe_arm.sh check` | 드라이버·로봇 응답·공구·TCP·현재 위치 (움직이지 않음) |
-| ④ | `./safe_arm.sh ui` | UI 서버 → 브라우저 `http://127.0.0.1:8000` (개발자 화면 `/dev`, PIN 0000) |
-| ⑤ | 아래 작업 명령 | 로봇이 움직인다 |
+| ④ | 아래 작업 명령 | 로봇이 움직인다 |
 
 작업 명령 (기록은 `arm/src/cutter/logs/` 에 쌓인다):
 ```bash
-./safe_arm.sh tour 100                                  # 지그 네 모서리 공중 순회 (z 100)
+./safe_arm.sh tour 1 5                                 # 지그1 좌표계 등록 + 자재 네 모서리 지그 윗면 5mm 위 확인
 ./safe_arm.sh cut --frame --no-force --dx 0 --dy 150    # 지그 기준 y+ 150mm 절단
 ./safe_arm.sh cut --frame --air --offsets 0,50,100      # 여러 줄 공중 예행
 ./safe_arm.sh pad                                       # 흡착판 집기·옮기기 (15초 대기)
 ./safe_arm.sh stop                                      # 정지: move_stop만 보낸다
+./safe_arm.sh home                                      # 홈 후퇴: z를 140까지 천천히 든 뒤 홈 자세(positions.HOME_POSJ)로 천천히. 홈 값이 없으면 움직이지 않음(종료 1)
 ```
 
 ---
@@ -109,13 +100,14 @@ chmod +x safe_arm.sh
 - 사람 충돌 보호는 로봇 자체 기능과 PLC 비상정지가 맡는다. 코드는 작업 이상(판에 박힘 Z 40 N, 접촉 못 찾음)만 멈춘다.
 - **정지**: ① `./safe_arm.sh stop` 을 단독으로 → ② 작업 터미널에서 Ctrl+C → ③ `check` 로 멈춘 위치 확인.
   `move_stop` 은 현재 동작만 멈추므로 ②를 하지 않으면 스크립트가 다음 동작을 보낸다.
+- **킥백 감지(보조 안전 기능)**: 끄는 중 수평 힘이 갑자기 바뀌거나(300 N/s 이상) 칼이 뒤로 1 mm 넘게 밀리면 멈추고 올린다(이유 `kickback`). 그 뒤에는 칼·자재·고정을 확인하고 `./safe_arm.sh kick-ack` 를 해야 다시 실행된다. 기준값은 `params.py`의 `KICK_*`, 방식은 `KICKBACK`(stop / log / off). 실제 킥백으로 확인한 값은 아니다.
 - 처음 쓰는 위치·좌표계는 `tour` 나 `cut --air` 로 공중에서 먼저 확인한다.
 - 속도: 이동 50 %, 작업(접근·끌기) 35 %.
 
 ## 5. 자주 나는 문제
 | 증상 | 원인 · 조치 |
 |---|---|
-| 서비스가 안 보이거나 스크립트가 첫 줄에서 멈춤 | 드라이버를 unset 없이 켬 → `./safe_arm.sh driver real` 로 다시 |
+| 서비스가 안 보이거나 스크립트가 첫 줄에서 멈춤 | 드라이버와 스크립트의 디스커버리 서버 설정이 다름 → 둘 다 `./safe_arm.sh`로 켜거나, 서버가 켜져 있는지 확인 |
 | `ros2 service call` 이 응답 없음 | 그 명령만의 문제일 수 있음 → `./safe_arm.sh check` 로 확인 |
 | "공구/TCP가 … 아님 -> 종료" | 드라이버 재시작으로 TP 선택이 풀림 → TP에서 다시 선택 |
 | TP "heartbeat packet 5초" | 드라이버와 제어기 연결 끊김 → 드라이버 다시 켜기 |
