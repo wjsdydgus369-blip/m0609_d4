@@ -16,9 +16,7 @@ from werkzeug.exceptions import HTTPException
 
 
 LINE_STATUSES = ("waiting", "running", "completed", "failed", "aborted")
-TILE_TYPES = ("A", "B", "C", "D", "E", "F", "G")
-ORDER_PER_TYPE_MAX, ORDER_TOTAL_MIN, ORDER_TOTAL_MAX = 5, 2, 8   # 주문서 규칙 (사용자 결정)
-PLAN_PIECES_MAX = 400   # 시공 계획 주문: 장 수 제한은 없음(12-17). 잘못 보낸 요청만 막는 상한
+PLAN_PIECES_MAX = 400   # 주문(시공 계획): 장 수 제한은 없음(12-17). 잘못 보낸 요청만 막는 상한
 PIECE_NAME_MAX = 40
 BATCH_LINES_MAX = 100
 
@@ -26,7 +24,6 @@ BATCH_LINES_MAX = 100
 # 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
 BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
-TILE_TYPES_PATH = Path(__file__).with_name("tile.json")   # 타일 종류 A~G와 자르는 선 (mm, 왼쪽 위 원점, Y ↓)
 ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 
 MEMO_MAX = 500
@@ -401,44 +398,11 @@ def create_app():
 
     @app.post("/api/orders")
     def create_order():
-        """주문서 "확인": {counts: {A: n, ...}, material_key: 폼보드|데코타일} (모양마다 0~5, 전체 2~8).
-        주문번호를 붙이고 그때 tile.json 선을 같이 남긴다. 판(sheets)과 결과 입력 자리(parts)도 만든다."""
+        """주문서 "확인": 시공 계획에서 보낸 조각만 받는다(모양 A~G 무작위 주문은 12-17 사용자 결정으로 폐기)."""
         data = request.get_json(silent=True)
-        if isinstance(data, dict) and "pieces" in data:
-            return create_plan_order(data)
-        counts = data.get("counts") if isinstance(data, dict) else None
-        if not isinstance(counts, dict) or set(counts) - set(TILE_TYPES):
-            abort(400, description="counts에는 모양 A~G만 넣을 수 있어요.")
-        if any(type(n) is not int or not 0 <= n <= ORDER_PER_TYPE_MAX for n in counts.values()):
-            abort(400, description=f"모양마다 0~{ORDER_PER_TYPE_MAX}개여야 해요.")
-        total = sum(counts.values())
-        if not ORDER_TOTAL_MIN <= total <= ORDER_TOTAL_MAX:
-            abort(400, description=f"전체 {ORDER_TOTAL_MIN}~{ORDER_TOTAL_MAX}장이어야 해요.")
-        material = data.get("material_key")
-        connection = database()
-        if not isinstance(material, str) or connection.execute(
-                "SELECT 1 FROM materials WHERE material_key = ?", (material,)).fetchone() is None:
-            abort(400, description="소재를 골라야 해요(폼보드 또는 데코타일).")
-        try:
-            types = json.loads(TILE_TYPES_PATH.read_text(encoding="utf-8"))["types"]
-        except (OSError, ValueError, KeyError):
-            abort(500, description="tile.json을 읽지 못했어요.")
-        with connection:
-            order_id = connection.execute("INSERT INTO orders (total_tiles, material_key) VALUES (?, ?)",
-                                          (total, material)).lastrowid
-            item_no = 0
-            for tile_type in TILE_TYPES:
-                if counts.get(tile_type):
-                    item_no += 1
-                    connection.execute(
-                        "INSERT INTO order_items (order_id, item_no, name, qty, cuts_json) VALUES (?, ?, ?, ?, ?)",
-                        (order_id, item_no, tile_type, counts[tile_type], json.dumps(types[tile_type]["cuts"])))
-            cutcell.make_sheets(connection, order_id)
-            row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
-        # 경로 비교(order.py, 품목마다 약 3초)는 응답을 기다리게 하지 않으려고 뒤에서 채운다.
-        import threading
-        threading.Thread(target=fill_paths_safely, args=(order_id,), daemon=True).start()
-        return dict(row), 201
+        if not isinstance(data, dict) or "pieces" not in data:
+            abort(400, description="시공 계획에서 보낸 조각(pieces)만 주문할 수 있어요.")
+        return create_plan_order(data)
 
     def create_plan_order(data):
         """시공 계획 페이지에서 넘어온 주문: {pieces: [{name, cuts: [{from, to}]}], material_key, note}.
@@ -450,8 +414,8 @@ def create_app():
         for number, piece in enumerate(pieces, 1):
             name = piece.get("name") if isinstance(piece, dict) else None
             cuts = piece.get("cuts") if isinstance(piece, dict) else None
-            if not isinstance(name, str) or not 1 <= len(name.strip()) <= PIECE_NAME_MAX or name.strip() in TILE_TYPES:
-                abort(400, description=f"{number}번 조각: 이름이 없거나 너무 길어요(A~G는 못 씀).")
+            if not isinstance(name, str) or not 1 <= len(name.strip()) <= PIECE_NAME_MAX:
+                abort(400, description=f"{number}번 조각: 이름이 없거나 너무 길어요.")
             name = name.strip()
             if name in names:
                 abort(400, description=f"{number}번 조각: 이름 {name}이 겹쳐요.")
@@ -545,7 +509,7 @@ def create_app():
 
     @app.post("/api/orders/<int:order_id>/tiles/<int:tile_no>/start")
     def start_order_tile(order_id, tile_no):
-        """주문서 ③ "작업 시작": 그 판(타일) 모양의 선(주문 당시 tile.json)을 묶음 1개로 저장하고 선 번호를 돌려준다.
+        """주문서 ③ "작업 시작": 그 판(타일) 조각의 선(주문 당시 저장한 선)을 묶음 1개로 저장하고 선 번호를 돌려준다.
         로봇에 보내는 것은 화면이 선마다 POST /api/robot/follow-line으로 한다(작업 페이지와 같은 길). 소재 = 주문 소재."""
         with database() as connection:
             row = connection.execute("SELECT status, material_key FROM orders WHERE order_id = ?", (order_id,)).fetchone()
@@ -657,16 +621,8 @@ def create_app():
 
     @app.get("/hmi/order")
     def order_page():
-        # 랜덤 주문서: 타일 종류 A~G를 무작위 개수로 뽑아 보여주기만 한다 (저장 안 함, 로봇에 안 보냄)
+        # 주문서: 시공 계획에서 보낸 조각 → 확인 → 주문서 → 기계 작업
         return render_template("hmi_order.html")
-
-    @app.get("/api/tiles")
-    def tile_types():
-        """tile.json(타일 종류별 자르는 선) 그대로."""
-        try:
-            return json.loads(TILE_TYPES_PATH.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            abort(500, description="tile.json을 읽지 못했어요.")
 
     @app.get("/hmi/robot")
     def robot_pose_page():

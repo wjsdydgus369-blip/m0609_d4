@@ -110,7 +110,7 @@ HMI 왼쪽 위 주황색 "로그 페이지" 버튼으로 이동하고, 같은 �
 
 시나리오: 현장에서 어떤 모양 타일이 몇 장 필요한지 주문 → 주문서 → 기계가 주문서대로 자동 재단. 작업 페이지 왼쪽 위 "주문서" 버튼으로 들어오고, 위쪽 탭으로 하위 화면 3개를 오간다(만든 코드: `static/random_order_sheet_generator.js`).
 
-1. **① 주문 넣기**: "주문서 만들기"를 누르면 모양 A~G 개수가 무작위로 정해진다(모양마다 0~5개, 전체 2~8장. 전체 장수를 먼저 고르게 고른 뒤 모양을 하나씩 뽑음). 마음에 들면 "확인".
+1. **① 주문 넣기**: 시공 계획 페이지에서 "주문서로 보내기"한 조각이 카드로 보인다(조각 하나 = 타일 1장, 빨간 선 = 자르는 곳). 소재를 고르고 "확인". 아무것도 안 보냈으면 안내와 "시공 계획" 버튼만 있다. (모양 A~G 무작위 주문 · `tile.json` · `GET /api/tiles`는 12-17 사용자 결정으로 폐기)
 2. **② 주문서**: 확인하면 자동으로 넘어온다. 주문번호·시각·모양별 개수·자를 선 수·합계.
 3. **③ 기계 작업**: 주문을 타일 1장씩(모양 A→G 순서) 풀어 보여 준다. 타일 상태(대기·작업 중·완료·실패·중단·미완료)는 서버 DB 기준.
    - **"작업 시작" 한 번 = 지금 타일 1장**(사용자 결정 12-15): 사람이 타일을 지그에 올리고 누른다 → 그 모양의 선(주문 당시 tile.json)을 묶음으로 저장(`POST /api/orders/<id>/tiles/<n>/start`) → 선마다 로봇에 보냄(작업 페이지와 같은 `follow-line`). **로봇 동작은 실제 재단**(12-16부터 safe_arm `line_cut.py`). 진행 중에는 "선 1/2 · 패스 1/2"처럼 단계를 보여 준다.
@@ -154,15 +154,13 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 |---|---|
 | `GET /health` | 서버와 DB 응답 확인 |
 | `GET /api/hmi/config` | 재료(타일) 크기 |
-| `GET /api/tiles` | `tile.json` 그대로 (타일 종류 A~G별 자르는 선) |
 | `GET /api/status` | 로봇 연결 여부(관절값을 1초 안에 받았으면 true), 진행 단계(`ready`, `cutting`, `moving`, `done`, `aborted`) |
 | `GET /api/robot/pose` | 로봇 관절 6개(도), 칼끝 위치(베이스 기준), 받는 곳별 수신 상태 (읽기 전용) |
 | `GET /api/robot/joints/stream` | 관절 6개(도)를 초당 20번 계속 보냄(SSE, 연결 하나 최대 5분, 끊기면 브라우저가 다시 붙음). 로봇 상태 페이지 3D 그림용 |
 | `GET /api/robot/model` | 3D 그림용 로봇 관절 구조·모양 파일 이름(m0609.urdf), 칼끝 위치, 지그 자리(positions.py) |
 | `GET /robot-model/mesh/<이름>` | 두산 로봇 모양 파일(.dae), `MF0609_숫자_숫자.dae`만 |
 | `GET /api/materials` | 소재 표(폼보드·데코타일) + `in_script`(materials.py에 값이 있는지) + CURRENT |
-| `POST /api/orders` | 주문서 "확인" `{counts: {A: 2, …}, material_key}` (모양마다 0~5, 전체 2~8, 소재 필수) → 주문·판·결과 자리 저장, 주문번호(`order_id`) 돌려줌 |
-| `POST /api/orders` (시공 계획) | `{pieces: [{name, cuts: [{from: [x, y], to: [x, y]}]}], material_key, note}` → 조각마다 타일 1장(qty 1). 장 수 제한 없음(잘못된 요청만 막는 상한 400개), 이름은 겹치면 안 되고 A~G는 못 씀, 좌표 0~150 |
+| `POST /api/orders` | `{pieces: [{name, cuts: [{from: [x, y], to: [x, y]}]}], material_key, note}` → 조각마다 타일 1장(qty 1). 장 수 제한 없음(잘못된 요청만 막는 상한 400개), 이름은 겹치면 안 됨, 좌표 0~150. `counts`(예전 A~G)는 400 |
 | `GET /api/orders/<order_id>` | 주문 한 건, 소재, 모양별 개수, 타일마다 상태·사람 결과·자동값(`tiles`) |
 | `PUT /api/orders/<order_id>/tiles/<tile_no>/result` | 타일 결과 `{through_checked: bool, quality_score: 1~5, slip: bool, inspector?, note?}`. 그 타일이 완료된 뒤만(아니면 409) |
 | `GET /api/cutcell/orders` | 개발자 "재단 기록" A: 주문 목록(소재, 품목·개수, 판, 상태, 예상·실제 시간, 정지 수) + 작업 페이지 선 수 |

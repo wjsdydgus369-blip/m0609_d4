@@ -3,7 +3,7 @@
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
-const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null };
+const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
 const POINT_INPUTS = [["p1x", "p1y"], ["p2x", "p2y"]];
@@ -155,6 +155,7 @@ function render() {
     : pending.line ? `길이 ${fmt(lineLength(pending.line))} mm` : "";
   byId("add").disabled = !pending.line || queueLocked();
   byId("start").disabled = state.queue.length === 0 || queueLocked();
+  byId("queue-reset").disabled = state.working || state.queue.some((job) => job.status === "running");
   pending.points.forEach((point, i) => {
     byId(`p${i + 1}-value`).textContent = point ? `(${fmt(point.x)}, ${fmt(point.y)}) mm` : "누르고 타일 찍기";
   });
@@ -266,8 +267,30 @@ function restoreState() {
 // 대기열의 선을 하나씩 서버(/api/robot/follow-line)로 보내 실제로 재단한다 (12-16부터 safe_arm line_cut.py, 사용자 결정).
 let airRun = false;   // 임시 공중 따라가기로 돌았는지 (서버 응답 air)
 // 서버가 알려 주는 상태에 따라 각 작업 status를 running → done으로 바꾸고, 재단 중에는 단계(준비·회전·하강·패스 k/P)를 보여 준다.
+// 작업 중(묶음 저장 ~ 마지막 선)에는 state.working = true: 화면 초기화 버튼이 꺼진다.
 async function startJobs() {
-  if (!state.queue.length || queueLocked()) return;
+  if (!state.queue.length || queueLocked() || state.working) return;
+  state.working = true;
+  try {
+    await runJobs();
+  } finally {
+    state.working = false;
+    render();
+  }
+}
+
+// 화면 초기화 (12-17, 사용자 결정): 대기열 전체(완료·대기)와 점 입력을 비운다. DB 기록·로그는 그대로. 작업 중에는 못 누름.
+function resetScreen() {
+  if (state.working || state.queue.some((job) => job.status === "running")) return;
+  if (!confirm("대기열과 점 입력을 모두 비울까요? (작업 기록·로그는 지워지지 않아요)")) return;
+  state.queue = [];
+  state.picking = null;
+  airRun = false;
+  for (const id of POINT_INPUTS.flat()) byId(id).value = "";
+  render();
+}
+
+async function runJobs() {
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const jobs = state.queue.slice();
   byId("start").disabled = true;
@@ -401,6 +424,7 @@ for (const button of document.querySelectorAll(".point-pick")) {
 }
 byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
+byId("queue-reset").addEventListener("click", resetScreen);
 byId("estop").addEventListener("click", emergencyStop);
 
 // 그리퍼 열기·닫기 (12-16): 서버가 출력을 1초 켰다 끈다. 보내는 동안 두 버튼을 잠깐 끈다.

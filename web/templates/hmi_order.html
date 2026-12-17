@@ -23,11 +23,12 @@
       </header>
       <p id="order-error" class="robot-error" hidden></p>
 
-      <!-- ① 주문 넣기: "주문서 만들기"로 무작위 개수 → "확인"으로 ②·③에 반영 -->
+      <!-- ① 주문 넣기: 시공 계획에서 보낸 조각 → 소재 고르고 "확인"으로 ②·③에 반영 (A~G 무작위는 12-17 폐기) -->
       <div id="pane-pick" class="order-pane pane-pick" role="tabpanel">
         <section class="order-box">
-          <div class="order-box-head"><h2>타일 모양</h2><span class="order-hint">150 × 150 mm · 빨간 선이 자르는 곳 · 모양마다 0~5개, 전체 2~8장</span></div>
-          <ul id="order-cards" class="order-cards" aria-label="모양별 개수"></ul>
+          <div class="order-box-head"><h2>시공 계획 조각</h2><span id="pick-note" class="order-hint"></span></div>
+          <p id="pick-empty" class="pick-empty">아직 보낸 조각이 없어요. 시공 계획에서 방을 고르고 "주문서로 보내기"를 누르세요.</p>
+          <ul id="order-cards" class="order-cards plan-cards" aria-label="조각 (150 × 150 mm, 빨간 선이 자르는 곳)"></ul>
         </section>
         <aside class="order-box order-side">
           <div class="order-box-head"><h2>주문 내용</h2><span id="draft-state" class="order-hint"></span></div>
@@ -44,7 +45,7 @@
             <div><dt>자를 선</dt><dd id="draft-lines">0개</dd></div>
           </dl>
           <div class="order-buttons">
-            <button id="order-make" class="order-btn make" type="button" disabled>주문서 만들기</button>
+            <a class="order-btn make" href="{{ url_for('plan_page') }}">시공 계획</a>
             <button id="order-ok" class="order-btn ok" type="button" disabled>확인</button>
           </div>
         </aside>

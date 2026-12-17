@@ -1,24 +1,20 @@
 "use strict";
 // 주문서 페이지 (/hmi/order): 하위 화면 3개
-//   ① 주문 넣기: "주문서 만들기"를 누르면 모양 A~G 개수를 무작위로 정한다(모양마다 0~5개, 전체 2~8장).
-//      뽑는 법(사용자 결정): 전체 장수를 2~8에서 고르게 고른 뒤, 그 수만큼 모양을 하나씩 무작위로 뽑는다(5개 찬 모양은 다시 뽑음).
-//      "확인"을 누르면 주문번호를 붙여 ②·③에 반영하고 ②로 넘어간다.
-//   ② 주문서: 주문번호·시각·모양별 개수·자를 선·합계.
-//   ③ 기계 작업: 주문을 타일 1장씩 풀어 차례로 보여 준다. "작업 시작" = 지금 타일 1장을 로봇에 보냄(12-15 연결).
-//      타일 상태는 서버 DB 기준, 로봇 동작은 실제 재단(12-16, safe_arm line_cut.py).
-// "확인"하면 서버 DB(orders, order_items, sheets, parts)에 저장하고 서버가 준 주문번호를 쓴다(2026-12-15, 사용자 결정).
-// 12-16 재단셀 DB: ①에서 소재(폼보드·데코타일)를 골라야 확인할 수 있고, 그 소재로 재단한다(line_cut.py --material).
+//   ① 주문 넣기: 시공 계획 페이지(/hmi/plan)에서 "주문서로 보내기"한 조각이 "확인 전" 주문으로 들어온다.
+//      draft = {plan: true, pieces: [{name, cuts}], note} (조각 하나 = 타일 1장, 이름 = 조각 번호 LW-03 등, 선 = 그 조각의 선).
+//      소재를 고르고 "확인"을 누르면 주문번호를 붙여 ②·③에 반영하고 ②로 넘어간다. 장 수 제한 없음.
+//      12-17 사용자 결정: 예전 모양 A~G 무작위 주문(tile.json)은 폐기.
+//   ② 주문서: 주문번호·시각·조각별 자를 선·합계.
+//   ③ 기계 작업: 주문을 타일 1장씩 차례로 보여 준다. "작업 시작" = 지금 타일 1장을 로봇에 보냄(실제 재단, safe_arm line_cut.py).
+//      타일 상태와 선은 서버 DB 기준.
+// "확인"하면 서버 DB(orders, order_items, sheets, parts)에 저장하고 서버가 준 주문번호를 쓴다.
 // ③에서 타일이 끝나면 사람이 결과(관통·품질 1~5·밀림·확인자·메모)를 넣는다(타일 1장마다, 사용자 결정).
 // 같은 탭에서는 새로고침해도 화면이 유지된다(sessionStorage).
-// 12-17: 시공 계획 페이지(/hmi/plan)에서 보낸 주문도 ①에 "확인 전"으로 들어온다. 이때 draft = {plan: true, pieces: [{name, cuts}], note}
-//   (조각 하나 = 타일 1장, 이름 = 조각 번호 LW-03 등, 선 = 그 조각의 선). 장 수 제한 없음. 무작위 주문은 그대로 counts.
-const TOTAL_MIN = 2, TOTAL_MAX = 8, PER_TYPE_MAX = 5;
 const KEY_DRAFT = "hmi-order-draft", KEY_ORDER = "hmi-order", KEY_TAB = "hmi-order-tab";
 const STATUS_POLL_MS = 1000, BLADE_POLL_MS = 200, BLADE_STALE_S = 1;
 const SVG = "http://www.w3.org/2000/svg";
 const byId = (id) => document.getElementById(id);
-let tiles = null;      // tile.json types: { A: { cuts: [...] }, ... }
-let draft = null;      // ①에서 만든(아직 확인 전) 개수
+let draft = null;      // ①의 아직 확인 전 주문 (시공 계획에서 보낸 조각)
 let order = null;      // 확인한 주문
 let materials = [];    // 서버 소재 표 [{material_key, name, in_script, ...}]
 
@@ -29,33 +25,14 @@ async function api(path, options = {}) {
   return body;
 }
 
-function randomInt(min, max) {
-  const range = max - min + 1;
-  const values = new Uint32Array(1);
-  const limit = Math.floor(2 ** 32 / range) * range;   // 치우침 없게
-  do { crypto.getRandomValues(values); } while (values[0] >= limit);
-  return min + (values[0] % range);
-}
-
-function makeOrder(names) {
-  const counts = Object.fromEntries(names.map((name) => [name, 0]));
-  const total = randomInt(TOTAL_MIN, TOTAL_MAX);
-  for (let i = 0; i < total; i += 1) {
-    let name;
-    do { name = names[randomInt(0, names.length - 1)]; } while (counts[name] >= PER_TYPE_MAX);
-    counts[name] += 1;
-  }
-  return { counts, total, made_at: new Date().toISOString(), material: draft ? draft.material : null };
-}
-
 // 시공 계획 조각의 선 (이름 → cuts). 확인 전 draft와 확인한 order의 조각을 모두 기억한다.
 const pieceCuts = {};
 function rememberPieces(o) { for (const p of (o && o.pieces) || []) pieceCuts[p.name] = p.cuts; }
-const cutsOf = (name) => pieceCuts[name] || (tiles[name] ? tiles[name].cuts : []);
+const cutsOf = (name) => pieceCuts[name] || [];
 const lineCount = (name) => cutsOf(name).length;
-const picked = (o) => o.pieces ? o.pieces.map((p) => [p.name, 1]) : Object.entries(o.counts).filter(([, n]) => n > 0);
+const picked = (o) => o.pieces.map((p) => [p.name, 1]);
 const totalLines = (o) => picked(o).reduce((sum, [name, n]) => sum + n * lineCount(name), 0);
-const shapeLabel = (name) => tiles[name] ? `${name} 모양` : `${name} 조각`;
+const shapeLabel = (name) => `${name} 조각`;
 const timeText = (iso) => new Date(iso).toLocaleString("ko-KR", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 function el(tag, attrs = {}, parent = null, text = null) {
@@ -76,28 +53,25 @@ function drawTile(svg, name) {
 }
 const tileSvg = (name) => drawTile(el("svg:svg", { class: "order-tile", viewBox: "-8 -8 166 166", "aria-hidden": "true" }), name);
 
-// ① 주문 넣기
+// ① 주문 넣기: 시공 계획에서 보낸 조각을 카드로 보여 준다.
 function renderPick() {
   const cards = byId("order-cards");
   cards.replaceChildren();
-  for (const name of Object.keys(tiles)) {
-    const count = draft && draft.counts ? draft.counts[name] : 0;   // 시공 계획 주문(pieces)은 A~G 0개
-    const card = el("li", { class: "order-card " + (count ? "picked" : "zero") }, cards);
+  byId("pick-note").textContent = draft ? draft.note || "" : "";
+  byId("pick-empty").hidden = Boolean(draft);
+  for (const [name] of draft ? picked(draft) : []) {
+    const card = el("li", { class: "order-card picked" }, cards);
     el("span", { class: "order-name" }, card, name);
     el("span", { class: "order-lines" }, card, `선 ${lineCount(name)}개`);
     card.appendChild(tileSvg(name));
-    const countNode = el("span", { class: "order-count" }, card);
-    el("small", {}, countNode, "×");
-    countNode.append(String(count));
   }
   const list = byId("draft-list");
   list.replaceChildren();
-  if (!draft) el("li", { class: "empty" }, list, "\"주문서 만들기\"를 누르면 모양과 개수가 무작위로 정해져요.");
-  if (draft && draft.plan) el("li", { class: "empty" }, list, draft.note || "시공 계획에서 보낸 주문");
+  if (!draft) el("li", { class: "empty" }, list, "시공 계획에서 \"주문서로 보내기\"를 누르면 여기에 들어와요.");
   for (const [name, n] of draft ? picked(draft) : []) {
     const li = el("li", {}, list);
     li.appendChild(tileSvg(name));
-    el("span", {}, li, draft.plan ? `${name} · 선 ${lineCount(name)}개` : `${name} 모양`);
+    el("span", {}, li, `${name} · 선 ${lineCount(name)}개`);
     el("span", { class: "n" }, li, `× ${n}`);
   }
   renderMaterials();
@@ -105,7 +79,6 @@ function renderPick() {
   byId("draft-lines").textContent = `${draft ? totalLines(draft) : 0}개`;
   const confirmed = draft && order && draft.made_at === order.made_at;
   byId("draft-state").textContent = !draft ? "" : confirmed ? `주문 #${order.no} 확인됨` : "확인 전";
-  byId("order-make").disabled = false;
   byId("order-ok").disabled = !draft || confirmed || !draft.material;
 }
 
@@ -145,7 +118,7 @@ function renderSheet() {
   meta.append(timeText(order.confirmed_at));
   const table = el("table", {}, paper);
   const headRow = el("tr", {}, el("thead", {}, table));
-  for (const [text, cls] of [[order.pieces ? "조각" : "모양", ""], ["", ""], ["자를 선", "num"], ["수량", "num"]]) el("th", cls ? { class: cls } : {}, headRow, text);
+  for (const [text, cls] of [["조각", ""], ["", ""], ["자를 선", "num"], ["수량", "num"]]) el("th", cls ? { class: cls } : {}, headRow, text);
   const body = el("tbody", {}, table);
   for (const [name, n] of picked(order)) {
     const row = el("tr", {}, body);
@@ -184,7 +157,7 @@ async function refreshRun() {
   try {
     const detail = await api(`/api/orders/${order.no}`);
     progress = detail.tiles;
-    for (const tile of progress) if (!tiles[tile.tile_type] && Array.isArray(tile.cuts)) pieceCuts[tile.tile_type] = tile.cuts;
+    for (const tile of progress) if (Array.isArray(tile.cuts)) pieceCuts[tile.tile_type] = tile.cuts;
     orderStatus = detail.status;
     order.material = detail.material_key;
   } catch (error) {
@@ -264,12 +237,6 @@ function showTab(tab) {
   sessionStorage.setItem(KEY_TAB, tab);
 }
 
-function makeDraft() {
-  draft = makeOrder(Object.keys(tiles));
-  sessionStorage.setItem(KEY_DRAFT, JSON.stringify(draft));
-  renderPick();
-}
-
 async function confirmDraft() {
   if (!draft) return;
   const button = byId("order-ok");
@@ -277,8 +244,7 @@ async function confirmDraft() {
   let saved;
   try {
     saved = await api("/api/orders", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(draft.pieces ? { pieces: draft.pieces, material_key: draft.material, note: draft.note }
-        : { counts: draft.counts, material_key: draft.material }) });
+      body: JSON.stringify({ pieces: draft.pieces, material_key: draft.material, note: draft.note }) });
   } catch (error) {
     renderPick();
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 주문을 저장하지 않았어요.", "bad");
@@ -300,7 +266,7 @@ function load(key, needsNo = false) {
     const value = JSON.parse(sessionStorage.getItem(key));
     const pieces = value && Array.isArray(value.pieces) && value.pieces.length
       && value.pieces.every((p) => p && typeof p.name === "string" && Array.isArray(p.cuts));
-    const valid = value && (pieces || (value.counts && Object.keys(value.counts).every((name) => name in tiles)))
+    const valid = value && pieces
       && (!needsNo || (Number.isInteger(value.no) && typeof value.confirmed_at === "string"));
     if (valid) rememberPieces(value);
     return valid ? value : null;
@@ -450,7 +416,6 @@ async function startRun() {
 
 async function start() {
   try {
-    tiles = (await api("/api/tiles")).types;
     materials = (await api("/api/materials")).materials;
   } catch (error) {
     const box = byId("order-error");
@@ -459,13 +424,12 @@ async function start() {
     return;
   }
   draft = load(KEY_DRAFT);
-  order = load(KEY_ORDER, true);   // 예전 랜덤 주문서 값(번호 없음)은 버림
+  order = load(KEY_ORDER, true);   // 예전 A~G 주문(조각 정보 없음)은 버림
   renderPick();
   renderSheet();
   await refreshRun();
   const tab = sessionStorage.getItem(KEY_TAB);
   showTab(order && (tab === "sheet" || tab === "run") ? tab : "pick");
-  byId("order-make").addEventListener("click", makeDraft);
   byId("order-ok").addEventListener("click", confirmDraft);
   byId("to-run").addEventListener("click", () => showTab("run"));
   byId("run-start").addEventListener("click", startRun);
