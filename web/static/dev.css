@@ -304,3 +304,4 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .ana-page-title { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
 .ana-page .note { margin: 0; }
 .supply-note { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
+.note-inline { display: block; color: var(--muted); font-size: 12px; }

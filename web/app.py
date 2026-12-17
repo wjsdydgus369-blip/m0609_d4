@@ -24,7 +24,6 @@ BATCH_LINES_MAX = 100
 # 변수 이름은 DB 열(board_width_mm 등)과 맞추려고 그대로 둔다.
 BOARD_WIDTH_MM = 150.0
 BOARD_HEIGHT_MM = 150.0
-ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 
 MEMO_MAX = 500
 NAME_MAX = 40
@@ -366,7 +365,7 @@ def create_app():
         lines = data.get("lines") if isinstance(data, dict) else None
         if not isinstance(lines, list) or not 1 <= len(lines) <= BATCH_LINES_MAX:
             abort(400, description=f"선을 1~{BATCH_LINES_MAX}개 보내야 해요.")
-        points = []
+        points, script_values = [], cutcell.read_values()
         for number, line in enumerate(lines, 1):
             if not isinstance(line, dict) or set(line) - {"x1", "y1", "x2", "y2"} or len(line) != 4:
                 abort(400, description=f"{number}번 선: x1, y1, x2, y2만 보내야 해요.")
@@ -375,6 +374,8 @@ def create_app():
                 abort(400, description=f"{number}번 선: 두 점이 같아요.")
             if safe_arm_link.blocked_diagonal(x1, y1, x2, y2):
                 abort(400, description=f"{number}번 선: {safe_arm_link.DIAGONAL_MESSAGE}")
+            if why := safe_arm_link.jig_hit(x1, y1, x2, y2, script_values):
+                abort(400, description=f"{number}번 선: {why}")
             points.append((x1, y1, x2, y2))
         with database() as connection:
             return save_batch(connection, points), 201
@@ -526,6 +527,10 @@ def create_app():
                 abort(409, description=f"{tile_no}번 타일은 이미 끝났어요.")
             _item, tile_type, cuts, _copy = sequence[tile_no - 1]
             points = [(*cut["from"], *cut["to"]) for cut in cuts]
+            script_values = cutcell.read_values()
+            for number, point in enumerate(points, 1):
+                if why := safe_arm_link.jig_hit(*point, script_values):
+                    abort(409, description=f"{tile_no}번 타일 {number}번 선: {why}")
             if any(safe_arm_link.blocked_diagonal(*p) for p in points):
                 abort(409, description=f"{tile_no}번 타일({tile_type} 모양): {safe_arm_link.DIAGONAL_MESSAGE}")
             saved = save_batch(connection, points, order_id, tile_no, row["material_key"])
@@ -577,27 +582,22 @@ def create_app():
     # 신호를 받는다는 뜻일 뿐, 웹이 로봇을 움직일 수 있다는 뜻은 아니다.
     @app.get("/api/status")
     def robot_status():
-        from robot_monitor import monitor
-        monitor.ensure_started()
-        age = monitor.snapshot()["joints_age_s"]
-        from safe_arm_link import kickback_lock
-        return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": current_stage(),
-                "kickback_lock": kickback_lock()}
+        return {"robot_connected": safe_arm_link.robot_connected(), "stage": current_stage(),
+                "kickback_lock": safe_arm_link.kickback_lock(), "home_available": safe_arm_link.HOME_SCRIPT.is_file()}
 
     # 작업 페이지 아래 진행 막대(준비·재단·옮기기·완료·중단): 가장 최근 묶음 상태로 정한다.
     # 옮기기는 옮기기 스크립트가 아직 없어서 켜지지 않는다(팀원 스크립트 기다림, 12-16).
     STAGE_OF_BATCH = {"queued": "cutting", "running": "cutting", "completed": "done", "failed": "aborted", "aborted": "aborted"}
 
     def current_stage():
-        from safe_arm_link import is_running
-        if is_running():
+        if safe_arm_link.is_cutting():   # 홈 후퇴 중에는 앞 묶음 상태(중단)를 그대로 보여 준다
             return "cutting"
         row = database().execute("SELECT status FROM cut_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
         return STAGE_OF_BATCH.get(row["status"], "ready") if row else "ready"
 
     @app.post("/api/gripper")
     def gripper():
-        """그리퍼 열기·닫기 {action: "open" | "close"} — 출력 2/1을 1초 켰다 끈다(robot_monitor.gripper). 재단 중에도 허용(사용자 결정)."""
+        """그리퍼 열기·닫기 {action: "open" | "close"} — 반대쪽 출력을 끄고 2/1을 켜 둔다(robot_monitor.gripper). 재단 중에도 허용(사용자 결정)."""
         body = request.get_json(silent=True)
         action = body.get("action") if isinstance(body, dict) else None
         if action not in ("open", "close"):
@@ -859,18 +859,25 @@ def create_app():
         """화면 비상정지: 로봇에 정지(move_stop) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지.
         스크립트를 끝내는 사이에 나간 동작 명령까지 멈추려고 정지를 두 번 보낸다. 물리 비상정지를 대신하지 않는다."""
         from robot_monitor import monitor
-        from safe_arm_link import current_line_id, stop_script
+        from safe_arm_link import current_line_id, note_estop, stop_script
         import records
+        note_estop()
         line_id = current_line_id()   # 끝내기 전에 어느 선이 돌고 있었는지 기억
         first_ok, first_error = monitor.move_stop()
         script_stopped = stop_script()   # 진행 중이던 선은 지켜보는 스레드가 aborted로 기록한다
-        second_ok, second_error = monitor.move_stop() if script_stopped else (first_ok, first_error)
+        # 성공 여부는 마지막 정지 신호로 본다: 스크립트를 끝내는 사이에 나간 동작은 두 번째 신호만 멈출 수 있다(팀원 12-17)
+        second_ok, second_error = (False, "정지 신호 오류") if script_stopped else (first_ok, first_error)
+        if script_stopped:
+            try:
+                second_ok, second_error = monitor.move_stop()
+            finally:
+                safe_arm_link.run["stop_ok"] = second_ok
         records.add_event(app.config["DB_PATH"], "web", "estop_pressed", reason="operator",
-                          success=first_ok or second_ok, stroke_pk=line_id,
-                          detail={"script_stopped": script_stopped, "error": None if (first_ok or second_ok) else first_error})
-        if not (first_ok or second_ok):
+                          success=second_ok, stroke_pk=line_id,
+                          detail={"script_stopped": script_stopped, "error": second_error})
+        if not second_ok:
             done = " 실행 중이던 로봇 스크립트는 끝냈어요." if script_stopped else ""
-            abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({first_error}).{done} 물리 비상정지 버튼을 누르세요.")
+            abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({second_error}).{done} 물리 비상정지 버튼을 누르세요.")
         return {"robot_stopped": True, "script_stopped": script_stopped}
 
     @app.get("/health")

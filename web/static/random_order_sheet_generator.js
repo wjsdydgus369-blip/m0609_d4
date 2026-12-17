@@ -395,8 +395,8 @@ async function startRun() {
         stage = result.stage ? result.stage.text : stage;
         showRunStage(`선 ${index + 1}/${batch.lines.length}${stage ? ` · ${stage}` : " · 시작 중"}`);
       }
-      const where = stage ? `선 ${index + 1} ${stage} 단계에서 ` : "";
-      if (result.state === "stopped") throw Object.assign(new Error(`${where}비상정지로 작업을 멈췄어요.`), { status: 500 });
+      const where = stage ? `선 ${index + 1} ${stage} · ` : "";
+      if (result.state === "stopped") throw Object.assign(new Error(stoppedText(result, where)), { status: 500 });
       if (result.state !== "done") throw Object.assign(new Error(`${where}멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
     }
     showRunStage(null);

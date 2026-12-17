@@ -7,6 +7,7 @@
 - 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
 - 조건 튜닝(Optuna):  GET /api/cutcell/tuning   (tuning_trials 표 그대로. 실험 결과가 들어오면 바로 보임)
 - 옮기기 기록:        GET /api/cutcell/transfers   (옮기기 스크립트가 아직 없어서 비어 있음, 12-16)
+- RLS 소재 확인:      GET /api/cutcell/rls         (rls_estimates 표 + 계산에 쓸 입력이 몇 개 모였는지, 12-17 틀)
 """
 
 from flask import Blueprint, abort, current_app
@@ -167,3 +168,36 @@ def tuning():
         result.append({"study": name, "trials": trials, "best_trial": best["trial_no"] if best else None,
                        "best_from": "is_best" if marked else ("computed" if best else None)})
     return {"studies": result}
+
+
+@bp.get("/api/cutcell/rls")
+def rls():
+    """RLS 소재 추정 화면(12-17, 틀): 추정 결과(rls_estimates, 아직 계산 코드 없음)와 입력 데이터가 얼마나 모였는지.
+    입력 = 실제 재단 선의 끌기 샘플(힘 진행 성분 · 위치 · 시간) + 매트 높이 + 소재 두께. 셀 수만 세고 계산은 안 한다."""
+    with db() as c:
+        estimates = [dict(r) for r in c.execute(
+            """SELECT e.stroke_pk, e.pass_no, e.material_key, e.k_est, e.a_fixed, e.k_var, e.predicted_material, e.match,
+                      e.created_at, s.order_id, s.sheet_no
+               FROM rls_estimates e LEFT JOIN strokes s USING (stroke_pk) ORDER BY e.created_at DESC LIMIT 500""")]
+        row = c.execute(
+            """SELECT count(*) AS cut_lines,
+                      sum(EXISTS (SELECT 1 FROM force_samples f WHERE f.stroke_pk = s.stroke_pk AND f.phase = 'cut'
+                                  AND f.f_along IS NOT NULL)) AS with_force,
+                      sum(s.mat_z_mm IS NOT NULL) AS with_mat_z,
+                      sum(m.thickness_mm IS NOT NULL) AS with_thickness,
+                      sum(s.material_key IS NOT NULL) AS with_material
+               FROM strokes s LEFT JOIN materials m ON m.material_key = s.material_key
+               WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted')""").fetchone()
+        ready = c.execute(
+            """SELECT s.material_key, count(*) AS lines,
+                      (SELECT count(*) FROM force_samples f JOIN strokes t ON t.stroke_pk = f.stroke_pk
+                       WHERE t.material_key = s.material_key AND t.mode = 'cut' AND f.phase = 'cut' AND f.f_along IS NOT NULL
+                         AND t.mat_z_mm IS NOT NULL) AS samples
+               FROM strokes s JOIN materials m ON m.material_key = s.material_key
+               WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted') AND s.mat_z_mm IS NOT NULL
+                 AND m.thickness_mm IS NOT NULL
+                 AND EXISTS (SELECT 1 FROM force_samples f WHERE f.stroke_pk = s.stroke_pk AND f.phase = 'cut')
+               GROUP BY s.material_key ORDER BY s.material_key""").fetchall()
+        materials = [dict(r) for r in c.execute("SELECT material_key, name, thickness_mm FROM materials ORDER BY material_key")]
+    return {"estimates": estimates, "inputs": {k: row[k] or 0 for k in row.keys()},
+            "ready": [dict(r) for r in ready], "materials": materials}

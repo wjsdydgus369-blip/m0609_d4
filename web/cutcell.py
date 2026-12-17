@@ -187,6 +187,11 @@ def sync_materials(connection):
                                (values.get("thick"), values.get("cut_vel"), params.get("CUT_OP_SPEED"), key))
 
 
+def prep_s(params=None):
+    """선당 준비 시간. 12-17부터 스크립트가 연결 뒤 첫 요청 전에 기다리는 시간(params.FIRST_CALL_WAIT_S)이 더해진다."""
+    return PREP_S + ((read_values()[1] if params is None else params).get("FIRST_CALL_WAIT_S") or 0.0)
+
+
 # ── 계획 값 ──
 def plan_stroke(material_key, x1, y1, x2, y2, values=None):
     """화면 좌표 선 하나의 계획 열. 소재가 materials.py에 없으면 패스·속도·예상 시간은 None."""
@@ -199,7 +204,7 @@ def plan_stroke(material_key, x1, y1, x2, y2, values=None):
     speed = mat.get("cut_vel") if mat else None
     est = None
     if passes and speed and overrun is not None:
-        est = passes * (length + 2 * overrun) / speed + PREP_S
+        est = passes * (length + 2 * overrun) / speed + prep_s(params)
     return {"start_x": x1, "start_y": -y1, "end_x": x2, "end_y": -y2, "direction": "forward", "length_mm": length,
             "overcut_start_mm": overrun, "overcut_end_mm": overrun, "planned_passes": passes, "cut_speed_mm_s": speed,
             "op_speed_pct": params.get("CUT_OP_SPEED"), "est_time_s": est, "mode": "cut"}
@@ -221,7 +226,7 @@ def make_sheets(connection, order_id):
         plans = [plan_stroke(row["material_key"], *cut["from"], *cut["to"], values=values) if row["material_key"] else None
                  for cut in cuts]
         est_total = sum(p["est_time_s"] for p in plans) if plans and all(p and p["est_time_s"] for p in plans) else None
-        est_cut = est_total - PREP_S * len(plans) if est_total is not None else None
+        est_cut = est_total - prep_s() * len(plans) if est_total is not None else None
         connection.execute("INSERT INTO sheets (order_id, sheet_no, item_no, est_cut_s, est_total_s) VALUES (?, ?, ?, ?, ?)",
                            (order_id, sheet_no, item_no, est_cut, est_total))
         connection.execute("INSERT INTO parts (order_id, sheet_no, part_id, item_no, copy_no, rotated, polygon) "

@@ -39,6 +39,7 @@ function showView(view) {
   if (view === "records") void loadRecords();
   if (view === "transfer") void loadTransfers();
   if (view === "tuning") void loadTuning();
+  if (view === "rls") void loadRls();
   if (view === "system" && window.loadEvents) void loadEvents();   // 처음 열 때는 dev_records.js가 아직 안 읽혀서 거기서 부른다
 }
 
@@ -533,9 +534,10 @@ byId("estop").addEventListener("click", emergencyStop);
 
 showView("system");
 for (const name of Object.keys(SUPPLIES)) renderSupply(name);
-// 그리퍼 열기·닫기 (12-16): 서버가 출력을 1초 켰다 끈다.
+// 그리퍼 열기·닫기 (12-16): 서버가 반대쪽 출력을 끄고 이쪽을 켜 둔다(12-17).
 for (const button of document.querySelectorAll(".grip-btn")) {
   button.addEventListener("click", async () => {
+    if (button.dataset.grip === "open" && !confirm("그리퍼를 열까요? 쥐고 있는 공구(칼·흡착 그리퍼)가 떨어질 수 있어요.")) return;
     const buttons = document.querySelectorAll(".grip-btn");
     buttons.forEach((b) => { b.disabled = true; });
     try {

@@ -175,12 +175,14 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/supplies` | 개발자 페이지 시스템 > 소모품: 칼날이 끈 거리 합(mm, 실제 재단 선 전체, 힘 기록의 패스별 끈 거리, 기준 100 mm), 양면테이프 사용 횟수(칼이 판에 닿아 끈 타일 수: 주문서 ③ 같은 타일 재시도는 1회, 작업 페이지는 작업 시작마다, 기준 20회). 교체 완료는 화면에서만 0 |
 | `GET /api/analysis?period=` | 개발자 페이지 데이터 분석: 요약·날짜별·원인·주문별·실패 목록·조건별 비교(`compare`: 방향별, 로봇 관통 판정 vs 사람) (today/7d/30d/all, 한국 날짜) |
 | `GET /api/lines?limit=50&offset=0&status=&line_id=` | 선 기록 최신순 목록과 (조건에 맞는) 전체 개수 |
-| `POST /api/robot/follow-line` | `{x1, y1, x2, y2, line_id?}` (HMI 좌표 mm) — `line_id`를 주면 그 선의 상태·시각을 DB에 기록. 선 하나를 safe_arm `line_cut.py --hmi --batch=묶음 [--material=주문 소재]`로 **실제 재단**(12-16, 이전은 `line_follow.py` 공중 따라가기). 종료 코드 0 완료, 1·2 실패, 비상정지 중단. 끝나면 로그·힘 CSV로 `strokes`·`stroke_passes`·`force_samples`·`anomalies` 저장. `line_id` = `strokes.stroke_pk`. 400 형식·범위, 409 실행 중, 503 스크립트 없음. 자세한 것: `docs/safe_arm_연동.md` |
-| `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 + 지금 단계 `stage`(준비·회전·하강·패스 k/P) |
+| `POST /api/robot/follow-line` | `{x1, y1, x2, y2, line_id?}` (HMI 좌표 mm) — `line_id`를 주면 그 선의 상태·시각을 DB에 기록. 선 하나를 safe_arm `line_cut.py --hmi --batch=묶음 [--material=주문 소재]`로 **실제 재단**(12-16, 이전은 `line_follow.py` 공중 따라가기). 종료 코드 0 완료, 1·2 실패, 비상정지 중단. 끝나면 로그·힘 CSV로 `strokes`·`stroke_passes`·`force_samples`·`anomalies` 저장. `line_id` = `strokes.stroke_pk`. 400 형식·범위, 409 실행 중 · 비상정지 전에 만든 묶음의 남은 선, 503 스크립트 없음 · 로봇 미연결. 자세한 것: `docs/safe_arm_연동.md` |
+| `GET /api/robot/follow-line` | 그 실행 상태 `idle·running·done·failed·stopped` + 로그 마지막 12줄 + 마지막으로 끝난 단계 `stage`(준비·회전·하강·패스 k/P 끝) + `stop_ok`(비상정지 때 마지막 정지 신호가 통했는지) |
+| `POST /api/robot/home` | 작업 재개 버튼의 홈 후퇴(12-17): safe_arm `home.py` 실행(= `./safe_arm.sh home`). 409 실행 중, 503 `home.py` 없음 · 로봇 미연결 |
+| `GET /api/robot/home` | 홈 후퇴 상태 `idle·running·done·failed·stopped` + `message`(로그 마지막 줄) + `exit_code` |
 | `GET /api/robot/last-run` | 개발자 페이지 "재단": 마지막 실행 로그 200줄 + 소재 설정·매트 높이·패스 결과·CSV 경로·마지막 결과 |
 | `GET /api/cutting/config` | 개발자 페이지 "재단": safe_arm `materials.py`·`params.py`·OVERRUN 값 (읽기 전용) |
-| `POST /api/gripper` | 그리퍼 `{action: "close" \| "open"}` → 출력 1(닫기)·2(열기)를 1초 켰다 끔(`io/set_ctrl_box_digital_output` 직접 호출, 사용자 승인 12-16). 겹치면 409, 서비스 없으면 503 |
-| `POST /api/estop` | 화면 비상정지: 로봇에 `move_stop`(Quick stop) → 실행 중 스크립트 끝내기 → 한 번 더 `move_stop`. 정지 서비스가 없으면 503. 누를 때마다 `events`에 `estop_pressed` 기록 |
+| `POST /api/gripper` | 그리퍼 `{action: "close" \| "open"}` → 반대쪽 출력을 끄고 1(닫기)·2(열기)를 켜 둠(12-17, 팀원 자동 공정과 같은 방식. 화면에서 열기는 확인 창, `io/set_ctrl_box_digital_output` 직접 호출, 사용자 승인 12-16). 겹치면 409, 서비스 없으면 503 |
+| `POST /api/estop` | 화면 비상정지: 로봇에 `move_stop`(Quick stop) → 실행 중 스크립트 끝내기 → 한 번 더 `move_stop`. **마지막** 정지 신호에 답이 없거나 거절되면 503(물리 비상정지 안내). 누를 때마다 `events`에 `estop_pressed` 기록 |
 | `POST /api/logs/reset` | `{confirm: true}` — 백업 후 작업 기록 전체 삭제 (주문서·보정값은 남김) |
 
 ### events 표에 실제로 쌓이는 것 (12-17)
@@ -190,6 +192,6 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `estop_pressed` | 웹 | 화면 비상정지 |
 | `robot_alarm` · `robot_disconnected` | ROS (`robot_monitor`) | `/dsr01/error` · `/dsr01/robot_disconnection` 받을 때 |
 | `signal_lost` · `signal_back` | ROS (`robot_monitor`) | 관절값을 한 번 받은 뒤 1초 넘게 안 오면 한 번, 다시 오면 한 번(끊긴 시간) |
-| `script_abort` | 로봇 스크립트 (`safe_arm_link`) | line_cut.py · line_follow.py가 종료 코드 1~4로 끝날 때 (화면 비상정지로 끝난 건 빼고) |
+| `script_abort` | 로봇 스크립트 (`safe_arm_link`) | line_cut.py · line_follow.py · home.py가 종료 코드 1~4로 끝날 때 (화면 비상정지로 끝난 건 빼고) |
 
 `stop_command` · `operator_abort`는 DB 규칙에만 있고 기록하는 곳이 없어서 화면 이름표에서 뺐다.

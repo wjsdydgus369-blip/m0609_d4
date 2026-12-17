@@ -3,7 +3,8 @@
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
-const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false };
+const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false,
+  resumable: false, stopRequested: false, kickLock: false, homeAvailable: false, goingHome: false };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
 const POINT_INPUTS = [["p1x", "p1y"], ["p2x", "p2y"]];
@@ -156,6 +157,7 @@ function render() {
   byId("add").disabled = !pending.line || queueLocked();
   byId("start").disabled = state.queue.length === 0 || queueLocked();
   byId("queue-reset").disabled = state.working || state.queue.some((job) => job.status === "running");
+  renderResume();
   pending.points.forEach((point, i) => {
     byId(`p${i + 1}-value`).textContent = point ? `(${fmt(point.x)}, ${fmt(point.y)}) mm` : "누르고 타일 찍기";
   });
@@ -242,7 +244,7 @@ function removeJob(index) {
 const SAVE_KEY = "hmi-queue";
 function saveState() {
   const points = Object.fromEntries(POINT_INPUTS.flat().map((id) => [id, byId(id).value]));
-  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue }));
+  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable }));
 }
 function restoreState() {
   sessionStorage.removeItem("hmi-inputs");   // 예전 간격·등분 입력값
@@ -254,6 +256,7 @@ function restoreState() {
     }
     const valid = (job) => job && ["x1", "y1", "x2", "y2"].every((k) => Number.isFinite(job[k])) && job.status in STATUS_TEXT;
     state.queue = Array.isArray(saved.queue) ? saved.queue.filter(valid) : [];
+    state.resumable = saved.resumable === true && state.queue.length > 0;
     if (saved.mode === "touch" || saved.mode === "coord") {
       state.mode = saved.mode;
       document.querySelector(".hmi").dataset.mode = saved.mode;
@@ -271,10 +274,50 @@ let airRun = false;   // 임시 공중 따라가기로 돌았는지 (서버 응�
 async function startJobs() {
   if (!state.queue.length || queueLocked() || state.working) return;
   state.working = true;
+  state.stopRequested = false;
   try {
     await runJobs();
   } finally {
     state.working = false;
+    render();
+  }
+}
+
+// 작업 재개 버튼 (12-17): 비상정지·실패로 멈춘 뒤에만 켜진다. 못 누르는 까닭은 버튼 아랫줄에 보여 준다.
+function renderResume() {
+  if (!byId("resume")) return;   // 서버 재시작 전(옛 HTML)에는 버튼이 없다. 여기서 멈추면 비상정지·그리퍼까지 안 되므로 건너뛴다
+  const can = state.resumable && state.queue.length > 0 && !state.working;
+  const blocked = !state.homeAvailable ? "홈 기능 준비 중" : !state.robotConnected ? "로봇 미연결" : state.kickLock ? "킥백 잠금" : "";
+  byId("resume").disabled = !can || Boolean(blocked);
+  byId("resume-note").textContent = state.goingHome ? "홈으로 가는 중" : can && blocked ? blocked : "홈 후퇴 후 처음부터";
+}
+
+// 작업 재개: 홈 후퇴(safe_arm home.py) → 도착하면 대기열을 첫 선부터 다시 재단. 멈춘 선은 이어 자르지 않는다(팀원·사용자 결정 12-17).
+async function resumeJobs() {
+  if (byId("resume").disabled || state.working) return;
+  if (!confirm(`칼을 들고 홈 위치로 간 다음, 대기열 ${state.queue.length}개를 첫 선부터 바로 다시 재단해요.\n로봇 주변에 사람이 없고 판이 지그에 잘 놓여 있나요?`)) return;
+  state.working = true;
+  state.stopRequested = false;
+  state.goingHome = true;
+  render();
+  try {
+    await api("/api/robot/home", { method: "POST" });
+    let home = { state: "running" };
+    while (home.state === "running") {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      home = await api("/api/robot/home");
+    }
+    if (home.state === "stopped") throw Object.assign(new Error(stoppedText(home, "홈 후퇴 중 ")), { status: 500 });
+    if (home.state !== "done") throw Object.assign(new Error(`홈 후퇴를 못 했어요: ${home.message || "이유를 알 수 없어요."}`), { status: 500 });
+    state.goingHome = false;
+    if (state.stopRequested) return;   // 홈 도착과 동시에 비상정지를 누른 경우: 재단을 시작하지 않는다
+    for (const job of state.queue) { job.status = "waiting"; job.stage = null; }
+    await runJobs();
+  } catch (error) {
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 다시 재단하지 않았어요.", "bad");
+  } finally {
+    state.working = false;
+    state.goingHome = false;
     render();
   }
 }
@@ -284,6 +327,7 @@ function resetScreen() {
   if (state.working || state.queue.some((job) => job.status === "running")) return;
   if (!confirm("대기열과 점 입력을 모두 비울까요? (작업 기록·로그는 지워지지 않아요)")) return;
   state.queue = [];
+  state.resumable = false;
   state.picking = null;
   airRun = false;
   for (const id of POINT_INPUTS.flat()) byId(id).value = "";
@@ -304,7 +348,13 @@ async function runJobs() {
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 작업을 시작하지 않았어요.", "bad");
     return;
   }
+  state.resumable = false;
   for (const job of jobs) {
+    if (state.stopRequested) {   // 선과 선 사이에 비상정지를 누른 경우 (안내는 emergencyStop이 띄움)
+      state.resumable = true;
+      render();
+      return;
+    }
     job.status = "running";
     render();
     try {
@@ -318,8 +368,8 @@ async function runJobs() {
         const stage = result.stage ? result.stage.text : null;
         if (stage !== job.stage) { job.stage = stage; render(); }
       }
-      const where = job.stage ? `${job.stage} 단계에서 ` : "";
-      if (result.state === "stopped") throw Object.assign(new Error(`${where}비상정지로 작업을 멈췄어요.`), { status: 500 });
+      const where = job.stage ? `${job.stage} · ` : "";
+      if (result.state === "stopped") throw Object.assign(new Error(stoppedText(result, where)), { status: 500 });
       if (result.state !== "done") throw Object.assign(new Error(`${where}멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
       job.status = "done";
       job.stage = null;
@@ -327,6 +377,7 @@ async function runJobs() {
     } catch (error) {
       job.status = "waiting";
       job.stage = null;
+      state.resumable = true;
       render();
       showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
       return;
@@ -360,10 +411,14 @@ async function pollStatus() {
     setLink("robot-link", status.robot_connected, "로봇 연결됨", "로봇 미연결");
     setStage(status.stage);
     showKickLock(status.kickback_lock);
+    state.kickLock = Boolean(status.kickback_lock);
+    state.homeAvailable = status.home_available === true;
   } catch {
+    state.robotConnected = false;
     setLink("server-link", false, "", "서버 연결 끊김");
     setLink("robot-link", false, "", "로봇 상태 모름");
   }
+  renderResume();
 }
 
 // 칼날 방향: 서버가 관절 6개로 계산한 화면 회전각(blade_screen_deg, ↓ = 0, 화면 시계 방향 +).
@@ -403,6 +458,7 @@ async function loadConfig() {
 }
 
 async function emergencyStop() {
+  state.stopRequested = true;   // 다음 선·재단을 보내지 않게 먼저 표시
   try {
     await api("/api/estop", { method: "POST" });
     showMessage("로봇에 정지 신호를 보냈어요.", "bad");
@@ -425,10 +481,12 @@ for (const button of document.querySelectorAll(".point-pick")) {
 byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
 byId("queue-reset").addEventListener("click", resetScreen);
+byId("resume")?.addEventListener("click", resumeJobs);
 byId("estop").addEventListener("click", emergencyStop);
 
-// 그리퍼 열기·닫기 (12-16): 서버가 출력을 1초 켰다 끈다. 보내는 동안 두 버튼을 잠깐 끈다.
+// 그리퍼 열기·닫기 (12-16): 서버가 반대쪽 출력을 끄고 이쪽을 켜 둔다(12-17). 열기는 쥔 공구가 떨어질 수 있어 먼저 묻는다. 보내는 동안 두 버튼을 잠깐 끈다.
 async function gripper(action) {
+  if (action === "open" && !confirm("그리퍼를 열까요? 쥐고 있는 공구(칼·흡착 그리퍼)가 떨어질 수 있어요.")) return;
   const buttons = document.querySelectorAll(".grip-btn");
   buttons.forEach((b) => { b.disabled = true; });
   try {

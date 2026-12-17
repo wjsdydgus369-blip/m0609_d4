@@ -19,6 +19,13 @@ function showMessage(text, tone = "") {
   popupTimer = setTimeout(() => { popup.hidden = true; }, POPUP_MS);
 }
 
+// 비상정지로 끝난 실행의 안내: 정지 신호에 답이 없었으면(stop_ok === false) "멈췄다"고 하지 않고 물리 비상정지를 안내한다.
+function stoppedText(result, where = "") {
+  return result.stop_ok === false
+    ? "로봇이 정지 신호에 답하지 않았어요. 아직 움직일 수 있으니 물리 비상정지 버튼을 누르세요."
+    : `${where}비상정지로 작업을 멈췄어요.`;
+}
+
 // 킥백 잠금 안내(작업 페이지·주문서): /api/status의 kickback_lock이 있으면 위쪽에 계속 띄운다. 웹에서는 풀 수 없다.
 function showKickLock(lock) {
   let bar = document.getElementById("kick-lock");

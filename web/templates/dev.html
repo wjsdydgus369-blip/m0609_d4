@@ -9,6 +9,7 @@
   <script src="{{ url_for('static', filename='dev.js') }}" defer></script>
   <script src="{{ url_for('static', filename='dev_records.js') }}" defer></script>
   <script src="{{ url_for('static', filename='dev_tuning.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='dev_rls.js') }}" defer></script>
 </head>
 <body>
   <header class="top">
@@ -41,6 +42,9 @@
     </button>
     <button type="button" class="menu" data-view="tuning" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="15" r="1.6"/><circle cx="12" cy="9" r="1.6"/><circle cx="17" cy="13" r="1.6"/><path d="M4 4v16h16"/></svg>조건 튜닝
+    </button>
+    <button type="button" class="menu" data-view="rls" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c3-8 6-12 16-12M4 18h16"/><circle cx="9" cy="12" r="1.4"/><circle cx="14" cy="8.5" r="1.4"/></svg>소재 확인 (RLS)
     </button>
     <p class="menu-group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>데이터 분석</p>
     <button type="button" class="menu sub" data-view="analysis-summary" aria-pressed="false">결과 요약 분석</button>
@@ -79,7 +83,7 @@
           <button type="button" class="ghost grip-btn" data-grip="close">그리퍼 닫기</button>
           <button type="button" class="ghost grip-btn" data-grip="open">그리퍼 열기</button>
         </div>
-        <p class="note">버튼 = 그 출력을 1초 켰다 끔(1 = 켜짐). 재단 중에도 눌려요.</p>
+        <p class="note">버튼 = 반대쪽 출력을 끄고 그 출력을 켜 둠(1 = 켜짐). 1번만 켜져 있으면 공구를 쥔 상태예요. 재단 중에도 눌려요.</p>
 
         <p class="note locked">조그·홈 이동 버튼은 만들지 않아요(12-16 결정).</p>
       </article>
@@ -313,6 +317,64 @@
           <thead><tr><th class="num">시도</th><th>소재</th><th class="num">속도 (mm/s)</th><th class="num">1회 깊이 (mm)</th>
             <th class="num">시간</th><th class="num">품질</th><th>밀림</th><th>조건</th><th>상태</th></tr></thead>
           <tbody id="tune-trials"></tbody>
+        </table>
+      </article>
+    </section>
+
+    <!-- 소재 확인 (RLS, 12-17 틀): 저항 F = k × 깊이 × 속도^a, 자르는 중 k를 RLS로 갱신 → k로 소재 구분 · 다음 패스 깊이 · 속도 고르기 -->
+    <section id="view-rls" class="view records" hidden>
+      <article class="card wide">
+        <h2 class="card-title">소재 확인 (RLS) <small>틀 · 추정 계산은 아직 없음</small></h2>
+        <dl class="rows">
+          <div><dt>모델</dt><dd>저항 F = k × 깊이 × 속도<sup>a</sup>. 자르는 중 k를 재귀 최소제곱(RLS)으로 갱신</dd></div>
+          <div><dt>망각 계수 λ</dt><dd><span class="tag estimate">추정</span> 0.9 ~ 0.98 (정해지지 않음)</dd></div>
+          <div><dt>지수 a</dt><dd><span class="tag planned">예정</span> Optuna 시험 절단 데이터로 먼저 맞춤 (조건 튜닝 결과 대기)</dd></div>
+          <div><dt>깊이</dt><dd>접촉으로 찾은 윗면(zs = 매트 높이 + 두께)에서 칼끝 z까지. 자재를 따로 누르지 않음</dd></div>
+          <div><dt>쓰는 곳</dt><dd>지금 line_cut.py는 위치 제어(깊이 고정 amovel)라 힘을 자동으로 정할 수 없음 → RLS 결과는 다음 패스의 1회 깊이 · 속도를 고르는 데 씀</dd></div>
+        </dl>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">모아야 할 데이터 <small>선 = 실제 재단으로 끝난 선 · 숫자는 지금 DB에 있는 것</small></h2>
+        <table class="table">
+          <thead><tr><th>항목</th><th>어디서</th><th>DB</th><th class="num">있는 선</th><th>상태</th></tr></thead>
+          <tbody id="rls-inputs"></tbody>
+        </table>
+        <p class="note">계산에 바로 쓸 수 있는 선(힘 · 매트 높이 · 두께가 모두 있음): <b id="rls-ready">—</b></p>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">ROS 데이터 출처 <small>12-17 도메인 80에서 읽기 전용으로 확인</small></h2>
+        <table class="table">
+          <thead><tr><th>데이터</th><th>ROS</th><th>종류</th><th>확인 결과</th></tr></thead>
+          <tbody id="rls-ros"></tbody>
+        </table>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">소재별 기준 k <small>허용 소재로 구함 (폼보드 3 · 5 mm, 보드롱 5 mm)</small></h2>
+        <table class="table">
+          <thead><tr><th>소재</th><th class="num">두께</th><th class="num">추정 수</th><th class="num">k 평균</th><th class="num">k 분산</th></tr></thead>
+          <tbody id="rls-baseline"></tbody>
+        </table>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">소재 판별 <small>추정한 소재 vs 실제로 넣은 소재</small></h2>
+        <dl id="rls-match" class="rows"></dl>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">k 수렴 · 힘 예측 오차 <small>패스마다 k 추정값 (가로 = 끈 거리, 세로 = k)</small></h2>
+        <p id="rls-chart-empty" class="note">아직 추정 결과(rls_estimates)가 없어요. 계산 코드가 정해지면 여기에 수렴 그래프와 예측 오차가 나와요.</p>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">추정 기록 <small>rls_estimates · 소재 바꿔 끼우기 시험 포함</small></h2>
+        <table class="table">
+          <thead><tr><th>시각</th><th>주문 · 판 · 선</th><th class="num">패스</th><th>넣은 소재</th><th class="num">k</th><th class="num">a</th>
+            <th class="num">k 분산</th><th>추정 소재</th><th>맞음</th></tr></thead>
+          <tbody id="rls-rows"></tbody>
         </table>
       </article>
     </section>

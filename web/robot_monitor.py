@@ -30,11 +30,12 @@ FORCE_SERVICE = f"/{NAMESPACE}/dsr_controller2/aux_control/get_tool_force"
 DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/get_ctrl_box_digital_output"
 STOP_SERVICE = f"/{NAMESPACE}/dsr_controller2/motion/move_stop"
 # 그리퍼 버튼(12-16, 사용자 결정): 웹이 디지털 출력 서비스를 직접 부른다(팀 규칙 "직접 서비스는 move_stop만"의 예외, 사용자 승인).
-# 닫기 = 출력 1 ON → 1초 → OFF, 열기 = 출력 2 ON → 1초 → OFF. 값 1 = ON: 드라이버가 DRFL에 그대로 넘기고
+# 닫기 = 출력 2 OFF → 1 ON, 열기 = 출력 1 OFF → 2 ON, 켠 채로 둔다(12-17, 팀원 auto_process.py와 같은 방식: 켜진 출력으로
+# 공구를 쥐었는지 판단함. 전에는 1초 켰다 꺼서 반대쪽이 켜져 있으면 안 움직이고, 쥔 상태도 지워졌다). 값 1 = ON: 드라이버가 DRFL에 그대로 넘기고
 # DSR_ROBOT2도 ON = 1을 보낸다(srv 주석의 "0 : ON"은 코드와 다름). 재단 중에도 막지 않는다(사용자 결정).
 SET_DO_SERVICE = f"/{NAMESPACE}/dsr_controller2/io/set_ctrl_box_digital_output"
-GRIPPER_PULSE = {"close": 1, "open": 2}   # 동작 → 출력 번호
-GRIPPER_ON_S = 1.0                        # ON 유지 시간(초), 사용자 2026-12-16
+GRIPPER_OUTPUT_OF = {"close": 1, "open": 2}   # 동작 → 출력 번호
+GRIPPER_MOVE_S = 1.0                      # 출력을 켠 뒤 그리퍼가 다 움직일 때까지 기다리는 시간(초), 이 동안 다음 버튼을 막음
 ERROR_TOPIC = f"/{NAMESPACE}/error"                       # dsr_msgs2/RobotError, 알람이 날 때만 (dsr_controller2.cpp)
 DISCONNECT_TOPIC = f"/{NAMESPACE}/robot_disconnection"    # dsr_msgs2/RobotDisconnection(빈 메시지), 연결이 끊길 때만
 ALARM_LEVELS = {1: "INFO", 2: "WARN", 3: "ERROR"}         # RobotError.msg 주석 그대로
@@ -70,7 +71,7 @@ class RobotMonitor:
         self.outputs_ready = False
         self._stop_client = None      # motion/move_stop 클라이언트 (노드가 뜬 뒤 생김)
         self._set_do_client = None    # io/set_ctrl_box_digital_output 클라이언트 (그리퍼 버튼)
-        self._gripper_lock = threading.Lock()   # 버튼을 연달아 눌러도 펄스가 겹치지 않게
+        self._gripper_lock = threading.Lock()   # 버튼을 연달아 눌러도 신호가 겹치지 않게
         self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
         self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
         self._lost_at = None          # 관절 신호가 끊긴 것으로 기록한 때(마지막으로 받은 시각, monotonic). None = 정상
@@ -192,8 +193,8 @@ class RobotMonitor:
         return ok, None if ok else "로봇이 출력 변경을 거절했어요"
 
     def gripper(self, action, timeout_s=2.0):
-        """그리퍼 열기·닫기: 출력 ON → GRIPPER_ON_S초 → OFF. (성공 여부, 실패 이유, 바쁨 여부). Flask 스레드에서 부른다."""
-        index = GRIPPER_PULSE[action]
+        """그리퍼 열기·닫기: 반대쪽 출력 OFF → 이쪽 출력 ON(켠 채로 둠). (성공 여부, 실패 이유, 바쁨 여부). Flask 스레드에서 부른다."""
+        index = GRIPPER_OUTPUT_OF[action]
         self.ensure_started()
         deadline = time.monotonic() + timeout_s
         while self._set_do_client is None and self.error is None and time.monotonic() < deadline:
@@ -206,13 +207,14 @@ class RobotMonitor:
         if not self._gripper_lock.acquire(blocking=False):
             return False, "그리퍼 신호를 보내는 중이에요. 잠시 뒤 다시 누르세요.", True
         try:
+            other = next(i for i in GRIPPER_OUTPUTS if i != index)
+            ok, why = self._set_output(other, 0, timeout_s)
+            if not ok:   # 두 출력이 같이 켜지지 않게, 반대쪽을 못 껐으면 켜지 않는다
+                return False, f"출력 {other}번 끄기 실패: {why}", False
             ok, why = self._set_output(index, 1, timeout_s)
-            time.sleep(GRIPPER_ON_S if ok else 0)
-            off_ok, off_why = self._set_output(index, 0, timeout_s)   # ON이 실패해도 OFF는 항상 보낸다
             if not ok:
-                return False, why, False
-            if not off_ok:
-                return False, f"켜기는 됐는데 끄기 실패: {off_why}", False
+                return False, f"출력 {index}번 켜기 실패: {why}", False
+            time.sleep(GRIPPER_MOVE_S)
             return True, None, False
         finally:
             self._gripper_lock.release()
