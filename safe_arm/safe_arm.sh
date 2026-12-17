@@ -6,7 +6,7 @@
 #   cut x1 y1 x2 y2 [패스] [연장] [--thick=]  두 점 실제 재단 (cutter/logic/line_cut.py, 예: cut 70 0 150 -70 2 --thick=5)
 #   force [옵션]        힘 측정 시험 (test/cut_force_dsr.py, 옛 좌표 주의)
 #   pad  [옵션]         흡착판 집기·옮기기 시험 (test/place_pad.py)
-#   tour [지그 1|2] [높이]  지그 좌표계 등록 + 자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5)
+#   tour [지그 1|2] [높이] [origin|material] [멈춤 초]  지그 좌표계 등록 + 지그 원점·자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5 / 지그 원점만: tour 1 2.28 origin 20 / 자재 점 둘만: tour 1 2.28 material 20)
 #   follow x1 y1 x2 y2 [높이] [연장]  HMI 화면 좌표(y 아래 +)로 공중 따라가기 (test/line_follow.py, y는 자재 좌표로 바꿔 넘김, 예: follow 50 0 0 100)
 #   test <이름> [인자]  test 폴더의 시험 스크립트를 같은 ROS 설정(디스커버리 서버)으로 실행 (예: test rz_turn_test -30 30). 이름 없으면 목록
 #   order 파일|check [--hmi] [--start=x,y,각] [--json]  여러 선의 재단 순서·방향 계산 (cutter/logic/order.py, GTSP·OR-Tools, 로봇은 안 움직임. check = 계산 확인)

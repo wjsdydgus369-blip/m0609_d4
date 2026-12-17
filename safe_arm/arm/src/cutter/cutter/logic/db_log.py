@@ -43,7 +43,9 @@ def save_run(info, csv_path):
         phi = math.atan2(JIG_FRAME_X2[1] - JIG_FRAME_X1[1], JIG_FRAME_X2[0] - JIG_FRAME_X1[0])
         def mat(r):   # 베이스 → 자재 x, y, 지그 z (계산)
             dx, dy = f(r, "x") - JIG1_ORIGIN[0], f(r, "y") - JIG1_ORIGIN[1]
-            return (dx * math.cos(phi) + dy * math.sin(phi) - MAT_X0, -dx * math.sin(phi) + dy * math.cos(phi) - MAT_Y0, f(r, "z") - JIG1_ORIGIN[2])
+            import frame   # 보정 되돌리기(unfix). line_cut이 이미 불러온 뒤라 로봇 호출 없음
+            x, y = frame.unfix(dx * math.cos(phi) + dy * math.sin(phi) - MAT_X0, -dx * math.sin(phi) + dy * math.cos(phi) - MAT_Y0)
+            return (x, y, f(r, "z") - JIG1_ORIGIN[2])
         def loop_ms(rs):   # 기록 줄 간격 = 감시 루프 한 바퀴(서비스 호출 3~4번) ms
             d = [(f(b, "t") - f(a, "t")) * 1000 for a, b in zip(rs, rs[1:]) if not a.get("event") and not b.get("event")]
             return (round(sum(d) / len(d), 1), round(max(d), 1)) if d else (None, None)

@@ -44,7 +44,7 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
 from positions import MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0
 from materials import CURRENT, MATERIALS
-from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOP_TOL, DEPTH_TOL
+from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOOL_NAME, TOP_TOL, DEPTH_TOL
 import mat_state
 import db_log
 
@@ -65,6 +65,7 @@ THICK = float(OPT.get("thick", MAT["thick"]))   # 소재 두께 mm (--thick > �
 MAT_CLEAR = float(OPT.get("mat-clear", MAT["mat_clear"]))    # 마지막 패스를 매트 접촉 높이보다 이만큼 위에서 끈다 mm (매트 긁힘 방지)
 CUT_VEL = float(MAT["cut_vel"])        # 끌기 속도 mm/s (params.CUT_OP_SPEED가 곱해짐)
 MAT_HINT = float(OPT["mat-z"]) if "mat-z" in OPT else None   # 매트 접촉 높이(지그 z)를 직접 줄 때
+AIR_H = float(OPT["air"]) if OPT.get("air") else None   # --air=높이(지그 z): 접촉 없이 같은 경로(회전·수직 내리기 포함)를 이 높이로만 지나간다(공중 확인)
 TOP_Z = float(OPT["top-contact"]) if OPT.get("top-contact") else None   # 시작점이 자재 위: 닿은 높이를 자재 윗면으로 쓴다(예상 높이, 지그 z)
 if "top-contact" in OPT and (TOP_Z is None or MAT_HINT is not None):
     print("중단: --top-contact=예상 높이 로 주고, --mat-z와 같이 쓰지 않는다"); sys.exit(1)
@@ -109,6 +110,45 @@ print(f"소재 {MAT_NAME}: 두께 {THICK:g}mm, {PASSES}패스, 끌기 {CUT_VEL:g
 if not 0 <= OV <= OVERRUN_MAX:
     print(f"중단: 앞당김·연장 {OV:g}mm가 0~{OVERRUN_MAX:g} 밖"); sys.exit(1)
 L = math.hypot(X2 - X1, Y2 - Y1)
+# 지그(젠가) 간섭 구간 (positions.JIG_KEEPOUT = 지그가 붙은 변 위 선분, 2026-12-17 사용자 지시): 걸리면 움직이지 않는다.
+#   선을 줄이거나 방향을 바꾸지 않는다. 검사는 아래 '지그(젠가) 간섭 검사'
+from positions import JIG_KEEPOUT, PLUNGE_STOP, PLUNGE_BACK
+PLUNGE = None   # --plunge일 때만 양쪽 수직 내리기 (아래 반대편 블록은 PLUNGE가 None이면 건너뜀)
+if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김·연장 없이 시작점에서 수직으로 내려 끝점 PLUNGE_STOP 앞까지,
+    #                   칼을 돌려 끝점에서 수직으로 내려 PLUNGE_STOP + PLUNGE_BACK 만큼 반대로 긋는다 → 안전구역 끝점 검사는 하지 않는다
+    if L <= PLUNGE_STOP + PLUNGE_BACK + 5.0:
+        print(f"중단: 선 길이 {L:.1f}mm가 양쪽 수직 내리기에 너무 짧음"); sys.exit(1)
+    PLUNGE = ((X1, Y1), (X2, Y2))
+    L -= PLUNGE_STOP
+    X2, Y2 = X1 + (X2 - X1) * L / (L + PLUNGE_STOP), Y1 + (Y2 - Y1) * L / (L + PLUNGE_STOP)
+    OV = LEAD_IN = 0.0
+    from positions import PLUNGE_VEL
+    params.DOWN_VEL = min(params.DOWN_VEL, PLUNGE_VEL)   # 자재 위에서 수직으로 내리므로 천천히 (cut_pass를 불러오기 전)
+    print(f"양쪽 수직 내리기: 시작점에서 끝점 {PLUNGE_STOP:g}mm 앞 ({X2:.2f},{-Y2 + 0.0:.2f})까지, 칼을 돌려 끝점에서 {PLUNGE_STOP + PLUNGE_BACK:g}mm 반대로. "
+          f"앞당김·연장 0, 내리는 속도 {params.DOWN_VEL:g}mm/s, 안전구역 끝점 검사 안 함 (화면 좌표)")
+from positions import JIG_MARGIN
+# 지그(젠가) 간섭 검사: 시작점·끝점, 앞당김 구간, 연장 구간, 선 가운데를 0.5mm 간격으로 본다 (화면 hmi.js·웹 safe_arm_link.jig_hit과 같은 식).
+#   블록 자리 = 선분이 놓인 변의 바깥쪽 전부 + 변 안쪽 JIG_MARGIN. 변 방향으로는 선분 ± JIG_MARGIN (선분이 자재 모서리에 닿으면 모서리 밖으로 끝없이)
+_ux, _uy = (X2 - X1) / L, (Y2 - Y1) / L
+_n1, _n2, _n3 = int(LEAD_IN / 0.5) + 1, int(OV / 0.5) + 1, int(L / 0.5) + 1
+_pts = ([(0.0, "시작점"), (L, "끝점")]
+        + [(-LEAD_IN * _i / _n1, f"시작점 앞당김 {LEAD_IN:g}mm 구간") for _i in range(1, _n1 + 1)]
+        + [(L + OV * _i / _n2, f"끝점 연장 {OV:g}mm 구간") for _i in range(1, _n2 + 1)]
+        + [(L * _i / _n3, "선 가운데") for _i in range(1, _n3)])
+for _s, _nm in ([] if PLUNGE else _pts):
+    _px, _py = X1 + _ux * _s, Y1 + _uy * _s
+    for _a, _b, _c, _d in JIG_KEEPOUT:
+        if _b == _d:   # 위·아래 변에 붙은 블록
+            _lo, _hi = min(_a, _c), max(_a, _c)
+            _hit = ((_lo <= 0 or _px >= _lo - JIG_MARGIN) and (_hi >= MAT_W or _px <= _hi + JIG_MARGIN)
+                    and (_py >= -JIG_MARGIN if _b == 0 else _py <= _b + JIG_MARGIN))
+        else:          # 왼쪽·오른쪽 변에 붙은 블록
+            _lo, _hi = min(_b, _d), max(_b, _d)
+            _hit = ((_lo <= -MAT_H or _py >= _lo - JIG_MARGIN) and (_hi >= 0 or _py <= _hi + JIG_MARGIN)
+                    and (_px <= JIG_MARGIN if _a == 0 else _px >= _a - JIG_MARGIN))
+        if _hit:
+            print(f"중단: {_nm} ({_px:.1f}, {-_py + 0.0:.1f})이 지그 간섭 구간 ({_a:g},{-_b + 0.0:g})~({_c:g},{-_d + 0.0:g}) 자리 → 자를 수 없음 (화면 좌표, 여유 {JIG_MARGIN:g}mm)")
+            sys.exit(1)
 XE, YE = X2 + OV * (X2 - X1) / L, Y2 + OV * (Y2 - Y1) / L   # 연장한 끝점 (자재 좌표, 선 방향으로 OV mm)
 XS, YS = X1 - LEAD_IN * (X2 - X1) / L, Y1 - LEAD_IN * (Y2 - Y1) / L   # 처음 내리는 위치 (자재 좌표, 선 반대 방향으로 LEAD_IN mm)
 
@@ -119,7 +159,33 @@ node = rclpy.create_node("line_cut", namespace="dsr01"); DR_init.__dsr__node = n
 from DSR_ROBOT2 import get_current_posx, movel, DR_BASE
 from DR_common2 import posx
 import safety, frame, blade, contact, cut_pass, record
+# 자재 좌표 보정(제안 17-1): 단위가 아니면 한 줄 출력, 네 모서리 보정량이 FIX_MAX를 넘거나 뒤집힌 변환이면 움직이기 전 중단
+from positions import FIX_A, FIX_T, FIX_MAX
+FIX_ON = FIX_A != [[1.0, 0.0], [0.0, 1.0]] or FIX_T != [0.0, 0.0]
+FIX_D = [math.hypot(*(a - b for a, b in zip(frame.fix(cx, cy), (cx, cy)))) for cx, cy in ((0, 0), (MAT_W, 0), (MAT_W, -MAT_H), (0, -MAT_H))]
+if FIX_ON:
+    print(f"FIX 보정 켬: A {FIX_A}, t {FIX_T}, 네 모서리 보정량 {[round(d, 2) for d in FIX_D]}mm (한도 {FIX_MAX:g})")
+if max(FIX_D) > FIX_MAX or FIX_A[0][0] * FIX_A[1][1] - FIX_A[0][1] * FIX_A[1][0] <= 0:
+    print(f"중단: 보정량 {max(FIX_D):.2f}mm가 한도 {FIX_MAX:g}mm를 넘거나 보정 행렬이 뒤집힘 → positions.py FIX_A·FIX_T 확인"); rclpy.shutdown(); sys.exit(1)
 safety.connect(node)
+# 공구 무게 불러오기 (2026-12-17 사용자 "항상 Tool Weight를 불러오게"): 대기 상태일 때만 수동 모드 → set_tool → 자동 모드.
+# set_tool은 자동 모드에서 −1(12-17 로봇에서 확인). 안 되면 움직이기 전 중단
+import DSR_ROBOT2 as _dr
+from DSR_ROBOT2 import get_tool, set_tool, get_robot_state, get_robot_mode, set_robot_mode, wait, ROBOT_MODE_MANUAL, ROBOT_MODE_AUTONOMOUS
+for _cli in (_dr._ros2_get_current_tool, _dr._ros2_set_current_tool, _dr._ros2_get_robot_state, _dr._ros2_get_robot_mode, _dr._ros2_set_robot_mode):
+    while not _cli.wait_for_service(timeout_sec=2.0):
+        print("waiting for", _cli.srv_name)
+_st, _tool0 = get_robot_state(), get_tool()
+if _st != 1:
+    print(f"중단: 로봇이 대기 상태가 아님 (robot_state {_st}) → 공구 무게를 불러오지 않음"); rclpy.shutdown(); sys.exit(1)
+set_robot_mode(ROBOT_MODE_MANUAL)
+wait(0.5)
+_r = set_tool(TOOL_NAME)
+set_robot_mode(ROBOT_MODE_AUTONOMOUS)
+wait(0.5)
+print(f"공구 무게 불러옴: {_tool0!r} → set_tool({TOOL_NAME!r}) 결과 {_r}, 지금 {get_tool()!r}, robot_mode {get_robot_mode()}")
+if get_tool() != TOOL_NAME or get_robot_mode() != ROBOT_MODE_AUTONOMOUS:
+    print(f"중단: 공구 무게를 {TOOL_NAME}로 불러오지 못했거나 자동 모드가 아님"); rclpy.shutdown(); sys.exit(1)
 if not safety.tcp_ok():
     print(f"중단: TCP가 {TCP_NAME}가 아님"); rclpy.shutdown(); sys.exit(1)
 jig = frame.register_jig()   # 이상이면 이유를 출력하고 None
@@ -132,9 +198,9 @@ if h_yaw is None:
 # 3) 준비·회전: 시작점(LEAD_IN 앞) 위 공중으로, 칼날을 선 방향으로
 b1 = frame.mat_to_base(jig, XS, YS, H)
 b2 = frame.mat_to_base(jig, XE, YE, H)
-target = blade.line_angle(X1, Y1, X2, Y2)
+target = blade.line_angle(*frame.fix(X1, Y1), *frame.fix(X2, Y2))   # 칼날 방향은 보정한 두 점으로 (보정 없으면 같음)
 print(f"STAGE 준비: 자재 ({X1:g},{Y1:g})→({X2:g},{Y2:g}) [지그 원점 기준 +({MAT_X0:.2f},{MAT_Y0:.2f})] 접촉 하강(z {APPROACH_H:g}에서 최대 {MAX_DESCENT:g}mm, {CONTACT_N:g}N), 좌표계 ID {jig}, 목표 칼날 방향 {target:.1f}도(↓=0, 시계 +)")
-print(f"  시작점 앞당김 {LEAD_IN:g}mm: 처음 내리는 위치 자재 ({XS:.2f},{YS:.2f}), 지그 ({MAT_X0 + XS:.2f},{MAT_Y0 + YS:.2f}), 베이스 {[round(v, 2) for v in b1[:3]]}")
+print(f"  시작점 앞당김 {LEAD_IN:g}mm: 처음 내리는 위치 자재 ({XS:.2f},{YS:.2f}), 지그 ({MAT_X0 + frame.fix(XS, YS)[0]:.2f},{MAT_Y0 + frame.fix(XS, YS)[1]:.2f}), 베이스 {[round(v, 2) for v in b1[:3]]}")
 print(f"  끝점 연장 {OV:g}mm: 선 길이 {L:.2f} → {L + OV:.2f}, 연장 끝점 자재 ({XE:.2f},{YE:.2f}), 베이스 {[round(v, 2) for v in b2[:3]]}")
 r = safety.lift_to_air()
 if r == 0:
@@ -151,7 +217,10 @@ print(f"  준비·이동·회전 {time.monotonic() - T0:.1f}초")
 
 # 4) 매트 높이: 접촉을 찾거나(첫 선) 앞 선 높이를 다시 쓴다
 f, w, out = record.open_log()
-if MAT_HINT is None:
+if AIR_H is not None:   # 공중 확인: 모든 패스를 AIR_H 한 높이로 (두께·띄움 0, 1패스)
+    THICK, MAT_CLEAR, PASSES, zc, result = 0.0, 0.0, 1, AIR_H, "ok"
+    print(f"STAGE 공중 확인: 접촉 없이 지그 z {AIR_H:g} 높이로 같은 경로만 지나감")
+elif MAT_HINT is None:
     result, zc = contact.find_mat(jig, XS, YS, ori, w, T0)
     if result == "ok" and TOP_Z is not None:   # 닿은 곳이 자재 윗면 → 매트 높이로 바꿔 아래 계산을 그대로 쓴다
         if abs(zc - TOP_Z) > TOP_TOL:
@@ -159,6 +228,9 @@ if MAT_HINT is None:
         else:
             print(f"  윗면 접촉: 닿은 높이 {zc:.2f} = 자재 윗면 → 매트 높이 {zc - THICK:.2f}, 이번 깊이 윗면에서 {THICK - MAT_CLEAR:g}mm까지")
             zc -= THICK
+    elif result == "ok" and PLUNGE:   # 양쪽 수직 내리기: 시작점이 자재 위라 닿은 곳 = 자재 윗면
+        print(f"  양쪽 수직 내리기: 닿은 높이 {zc:.2f} = 자재 윗면 → 매트 높이 {zc - THICK:.2f}")
+        zc -= THICK
 else:
     zc = MAT_HINT
     result = contact.reuse_mat(jig, XS, YS, ori, zc, cut_pass.depth(zc, 1, PASSES, THICK, MAT_CLEAR), w, T0)
@@ -172,6 +244,25 @@ for k in range(1, PASSES + 1):
         break
     result, dz = cut_pass.run(jig, k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (XS, YS, XE, YE), ori,
                               CUT_VEL, L + LEAD_IN + OV, w, T0)
+if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼을 180도 돌려 B에서 수직으로 내려 A 쪽으로 겹쳐 자른다
+    (PAx, PAy), (PBx, PBy) = PLUNGE
+    LP = math.hypot(PAx - PBx, PAy - PBy)
+    UXa, UYa = (PAx - PBx) / LP, (PAy - PBy) / LP
+    CX, CY = PBx + UXa * (PLUNGE_STOP + PLUNGE_BACK), PBy + UYa * (PLUNGE_STOP + PLUNGE_BACK)
+    print(f"STAGE 반대편: B ({PBx:.2f},{PBy:.2f})에서 ({CX:.2f},{CY:.2f})까지 {PLUNGE_STOP + PLUNGE_BACK:g}mm")
+    r = safety.lift_to_air()
+    if r == 0:
+        bB = frame.mat_to_base(jig, PBx, PBy, H)
+        cur, _ = get_current_posx(DR_BASE)
+        r = movel(posx([bB[0], bB[1], AIR_Z] + list(cur[3:])), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+    ori2 = blade.rotate_to(blade.wrap180(target + 180.0), h_yaw) if r == 0 else None
+    if ori2 is None:
+        result = f"plunge_back_prep_{r}"
+    for k in range(1, PASSES + 1):
+        if result != "ok":
+            break
+        result, dz = cut_pass.run(jig, PASSES + k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (PBx, PBy, CX, CY), ori2,
+                                  CUT_VEL, PLUNGE_STOP + PLUNGE_BACK, w, T0)
 if zt:
     print(f"  재단 전체 {time.monotonic() - t2:.1f}초 ({PASSES}패스)")
 # 로봇 관통 판정: 모든 패스가 연장 끝점까지 갔고 마지막 패스 끝 높이가 목표 깊이와 DEPTH_TOL 안이면 1.
@@ -184,13 +275,13 @@ f.close()
 # 6) 상승 (중단이어도 올린다. 밖에서 멈췄거나 정지가 실패했으면 움직이지 않는다)
 r2 = None if result in ("stopped_early", "stop_failed") else safety.lift_to_air()
 print(f"기록 {os.path.normpath(out)}")
-mat_state.save(BATCH, MAT_NAME, "ok" if result == "ok" and r2 == 0 else "failed", zc if result == "ok" else None)
+mat_state.save(BATCH, MAT_NAME, "ok" if result == "ok" and r2 == 0 and AIR_H is None else "failed", zc if result == "ok" and AIR_H is None else None)
 if result == "ok" and r2 != 0:   # 재단은 끝났는데 마지막 상승만 실패 → 이유 이름을 따로 준다(종료 코드는 그대로 2)
     result = "lift_failed"
 if result == "kickback":         # 킥백으로 멈춤 → 잠금을 남겨 사람이 확인하기 전에는 다음 실행을 막는다
     json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "line": [X1, Y1, X2, Y2], "material": MAT_NAME}, open(KICK_LOCK, "w"), ensure_ascii=False)
 CODE = 0 if result == "ok" and r2 == 0 else 3 if result == "stopped_early" else 4 if result == "stop_failed" else 2   # 위 종료 코드
-db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
+if AIR_H is None: db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
                  "cut_vel": CUT_VEL, "mat_clear": MAT_CLEAR, "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
                  "tcp_name": TCP_NAME, "mat_z": zc, "mat_z_reused": MAT_HINT is not None, "rot_target": target,
                  "rot_err": DIR_ERR,

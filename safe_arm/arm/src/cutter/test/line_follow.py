@@ -45,12 +45,13 @@ from DSR_ROBOT2 import (get_tcp, get_current_posx, get_current_posj, set_user_ca
                         change_operation_speed, movel, wait, DR_BASE, DR_MV_MOD_REL)
 from DR_common2 import posx, posj
 import DSR_ROBOT2 as dr
+import frame   # 자재 좌표 보정 fix/unfix (제안 17-1, 계산만)
 for cli in (dr._ros2_get_current_tcp, dr._ros2_get_current_posx, dr._ros2_get_current_posj, dr._ros2_set_user_cart_coord2,
             dr._ros2_coord_transform, dr._ros2_fkin, dr._ros2_change_operation_speed, dr._ros2_movel):
     while not cli.wait_for_service(timeout_sec=2.0):
         print("waiting for", cli.srv_name)
-if get_tcp() != "knife_tmp_legacy":
-    print("중단: TCP가 knife_tmp_legacy가 아님"); rclpy.shutdown(); sys.exit(1)
+if get_tcp() != "knife_tmp":
+    print("중단: TCP가 knife_tmp가 아님"); rclpy.shutdown(); sys.exit(1)
 jig = set_user_cart_coord(x1=posx(JIG_FRAME_X1), x2=posx(JIG_FRAME_X2), x3=posx(JIG_FRAME_X3), pos=posx(JIG1_ORIGIN))
 o = coord_transform(posx([0, 0, 0, 0, 0, 0]), jig, DR_BASE)
 if jig < 101 or max(abs(o[i] - JIG1_ORIGIN[i]) for i in range(3)) > 1.0:
@@ -61,12 +62,14 @@ if isinstance(hk, int):
 ha, hb, hc = (math.radians(v) for v in hk[3:6])
 home_yaw = math.degrees(math.atan2(math.sin(ha) * math.cos(hb) * math.cos(hc) + math.cos(ha) * math.sin(hc), math.cos(ha) * math.cos(hb) * math.cos(hc) - math.sin(ha) * math.sin(hc)))
 # 2026-12-15: 입력 (x, y)는 자재 원점 기준 → 지그 좌표 = (MAT_X0 + x, MAT_Y0 + y). 지그 원점 = 왼쪽 위 지그 중심
-b1 = coord_transform(posx([MAT_X0 + XS, MAT_Y0 + YS, H, 0, 0, 0]), jig, DR_BASE)   # 처음 내리는 위치 (시작점에서 LEAD_IN 앞)
-b2 = coord_transform(posx([MAT_X0 + XE, MAT_Y0 + YE, H, 0, 0, 0]), jig, DR_BASE)   # 연장한 끝점으로 간다
+FS, FE = frame.fix(XS, YS), frame.fix(XE, YE)   # 보정 좌표 (보정 없으면 그대로)
+b1 = coord_transform(posx([MAT_X0 + FS[0], MAT_Y0 + FS[1], H, 0, 0, 0]), jig, DR_BASE)   # 처음 내리는 위치 (시작점에서 LEAD_IN 앞)
+b2 = coord_transform(posx([MAT_X0 + FE[0], MAT_Y0 + FE[1], H, 0, 0, 0]), jig, DR_BASE)   # 연장한 끝점으로 간다
 phi = math.degrees(math.atan2(JIG_FRAME_X2[1] - JIG_FRAME_X1[1], JIG_FRAME_X2[0] - JIG_FRAME_X1[0]))   # 지그 X축이 베이스 X축에서 돈 각(반시계 +)
-target = math.degrees(math.atan2(X2 - X1, Y2 - Y1)) - phi
+F1, F2 = frame.fix(X1, Y1), frame.fix(X2, Y2)
+target = math.degrees(math.atan2(F2[0] - F1[0], F2[1] - F1[1])) - phi   # 보정한 두 점으로
 print(f"STAGE 준비: 자재 ({X1:g},{Y1:g})→({X2:g},{Y2:g}) [지그 원점 기준 +({MAT_X0:.2f},{MAT_Y0:.2f})] 높이 {H:g}, 좌표계 ID {jig}, 목표 칼날 방향 {target:.1f}도(↓=0, 시계 +)")
-print(f"  시작점 앞당김 {LEAD_IN:g}mm: 처음 내리는 위치 자재 ({XS:.2f},{YS:.2f}), 지그 ({MAT_X0 + XS:.2f},{MAT_Y0 + YS:.2f}), 베이스 {[round(v, 2) for v in b1[:3]]}")
+print(f"  시작점 앞당김 {LEAD_IN:g}mm: 처음 내리는 위치 자재 ({XS:.2f},{YS:.2f}), 지그 ({MAT_X0 + FS[0]:.2f},{MAT_Y0 + FS[1]:.2f}), 베이스 {[round(v, 2) for v in b1[:3]]}")
 print(f"  끝점 연장 {OV:g}mm: 선 길이 {L:.2f} → {L + OV:.2f}, 연장 끝점 자재 ({XE:.2f},{YE:.2f}), 베이스 {[round(v, 2) for v in b2[:3]]}")
 change_operation_speed(MOVE_SPEED)
 cur, _ = get_current_posx(DR_BASE)
@@ -108,7 +111,8 @@ if r == 0:
     r = movel(posx([b1[0], b1[1], b1[2]] + ori), vel=DESC_VEL, acc=DESC_VEL * 4, ref=DR_BASE)
 p, _ = get_current_posx(DR_BASE)
 q = coord_transform(posx(list(p)), DR_BASE, jig)
-print(f"STAGE 하강: movel {r}, 자재 {[round(q[0] - MAT_X0, 2), round(q[1] - MAT_Y0, 2), round(q[2], 2)]}, 목표 내리는 위치 ({XS:.2f},{YS:.2f}), 차이 {math.hypot(q[0] - MAT_X0 - XS, q[1] - MAT_Y0 - YS):.2f}mm, 원래 시작점까지 {((X1 - (q[0] - MAT_X0)) * (X2 - X1) + (Y1 - (q[1] - MAT_Y0)) * (Y2 - Y1)) / L:.2f}mm(목표 {LEAD_IN:g})")
+q = list(frame.unfix(q[0] - MAT_X0, q[1] - MAT_Y0)) + [q[2]]   # 자재 좌표 (보정 되돌림)
+print(f"STAGE 하강: movel {r}, 자재 {[round(q[0], 2), round(q[1], 2), round(q[2], 2)]}, 목표 내리는 위치 ({XS:.2f},{YS:.2f}), 차이 {math.hypot(q[0] - XS, q[1] - YS):.2f}mm, 원래 시작점까지 {((X1 - q[0]) * (X2 - X1) + (Y1 - q[1]) * (Y2 - Y1)) / L:.2f}mm(목표 {LEAD_IN:g})")
 if r == 0:
     wait(1.0)
     change_operation_speed(OP_SPEED)
@@ -117,7 +121,7 @@ if r == 0:
     pa, pb, pc = (math.radians(v) for v in p[3:6])
     now = None if -math.cos(pb) < MIN_DOWN else -((math.degrees(math.atan2(math.sin(pa) * math.cos(pb) * math.cos(pc) + math.cos(pa) * math.sin(pc), math.cos(pa) * math.cos(pb) * math.cos(pc) - math.sin(pa) * math.sin(pc))) - home_yaw + 180.0) % 360.0 - 180.0)
     q = coord_transform(posx(list(p)), DR_BASE, jig)
-    q = [q[0] - MAT_X0, q[1] - MAT_Y0, q[2]]   # 자재 좌표로
+    q = list(frame.unfix(q[0] - MAT_X0, q[1] - MAT_Y0)) + [q[2]]   # 자재 좌표로 (보정 되돌림)
     past = ((q[0] - X1) * (X2 - X1) + (q[1] - Y1) * (Y2 - Y1)) / L - L   # 원래 끝점을 선 방향으로 지나간 거리
     print(f"STAGE 따라가기: movel {r}, 도착 자재 {[round(v, 2) for v in q[:3]]}, 연장 끝점과 차이 {math.hypot(q[0] - XE, q[1] - YE):.2f}mm, 원래 끝점을 지나간 거리 {past:.2f}mm(목표 {OV:g}), 칼날 방향 {now if now is None else round(now, 2)}도")
     wait(1.0)

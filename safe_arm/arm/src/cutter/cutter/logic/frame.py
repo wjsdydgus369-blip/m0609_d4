@@ -7,7 +7,7 @@ import math
 import os
 from DSR_ROBOT2 import set_user_cart_coord, coord_transform, DR_BASE
 from DR_common2 import posx
-from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG_FRAME_X3, JIG1_ORIGIN, MAT_X0, MAT_Y0
+from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG_FRAME_X3, JIG1_ORIGIN, MAT_X0, MAT_Y0, FIX_A, FIX_T
 
 
 STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "jig_frame.json")
@@ -47,12 +47,26 @@ def jig_rotation():
     return math.degrees(math.atan2(JIG_FRAME_X2[1] - JIG_FRAME_X1[1], JIG_FRAME_X2[0] - JIG_FRAME_X1[0]))
 
 
+def fix(x, y):
+    """자재 좌표 → 보정 좌표 (x', y') = FIX_A·(x, y) + FIX_T (계산만, 제안 17-1)"""
+    return (FIX_A[0][0] * x + FIX_A[0][1] * y + FIX_T[0], FIX_A[1][0] * x + FIX_A[1][1] * y + FIX_T[1])
+
+
+def unfix(u, v):
+    """보정 좌표 → 자재 좌표 (fix의 역, 계산만)"""
+    det = FIX_A[0][0] * FIX_A[1][1] - FIX_A[0][1] * FIX_A[1][0]
+    du, dv = u - FIX_T[0], v - FIX_T[1]
+    return ((FIX_A[1][1] * du - FIX_A[0][1] * dv) / det, (-FIX_A[1][0] * du + FIX_A[0][0] * dv) / det)
+
+
 def mat_to_base(jig, x, y, z):
-    """자재 좌표 (x, y)와 지그 z → 베이스 posx (자세 0,0,0)"""
-    return coord_transform(posx([MAT_X0 + x, MAT_Y0 + y, z, 0, 0, 0]), jig, DR_BASE)
+    """자재 좌표 (x, y)와 지그 z → 베이스 posx (자세 0,0,0). 보정(fix)을 거친다"""
+    u, v = fix(x, y)
+    return coord_transform(posx([MAT_X0 + u, MAT_Y0 + v, z, 0, 0, 0]), jig, DR_BASE)
 
 
 def base_to_mat(jig, p):
-    """베이스 posx → [자재 x, 자재 y, 지그 z]"""
+    """베이스 posx → [자재 x, 자재 y, 지그 z]. 보정을 되돌린다(unfix)"""
     q = coord_transform(posx(list(p)), DR_BASE, jig)
-    return [q[0] - MAT_X0, q[1] - MAT_Y0, q[2]]
+    x, y = unfix(q[0] - MAT_X0, q[1] - MAT_Y0)
+    return [x, y, q[2]]
