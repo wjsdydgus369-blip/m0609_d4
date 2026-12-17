@@ -6,6 +6,7 @@ DSR_ROBOT2 함수만 사용, def/class 없음. raw 서비스는 승인된 move_s
 사용: python3 auto_process.py --lines="x1,y1,x2,y2[,line_id];..." [--material=이름] [--batch=묶음] [--check]
       [--no-supply]                        자재를 사람이 올려 둠(공급소 집기·지그 놓기 뺌)
       python3 auto_process.py --probe-knife  커터칼 집는 자리 확인: (흡착 그리퍼를 쥐고 있으면 내려놓고) 빈 손으로 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
+      python3 auto_process.py --grab-knife 커터칼 집기만: 빈 손일 때 커터칼 TCP로 바꾸고 보관 자리에서 집는다(흡착 그리퍼 자리로는 가지 않음). 무엇을 쥐고 있으면 움직이지 않음
       python3 auto_process.py --change     공구 바꾸기만: 쥔 공구를 그 자리에 놓고 다른 공구를 집는다(TCP도 바뀜). 빈 손이면 흡착 그리퍼를 집는다
 쥔 공구: 그리퍼 출력이 열림(DO_OPEN 켜짐) = 빈 손, 닫힘(DO_CLOSE 켜짐) = 쥠 → TCP 이름으로 어느 공구인지. 그 밖은 움직이기 전 중단
   --lines : 자를 선(안 주면 positions.AUTO_LINES 고정 선), 화면 좌표(HMI·tile.json과 같음: 왼쪽 위 원점, y 아래 +). line_id가 있으면 결과 줄(LINE_RESULT)에 붙인다(웹 기록용)
@@ -58,7 +59,8 @@ except ValueError:
 PROBE = "probe-knife" in OPT            # 커터칼 집는 자리 확인: 빈 손으로 찍은 좌표까지 힘을 보며 내려가 그 자리에 멈춰 둔다(그리퍼는 건드리지 않음)
 HOVER = "jig-hover" in OPT              # 지그 위 대기만 따로 확인(사용자 12-17): 흡착 그리퍼를 쥐고(빈 손이면 먼저 집고) 지그 정중앙 위 멈출 높이까지 내려가 기다렸다 올린다
 PUT_ONLY = "put-tool" in OPT            # 쥔 공구를 제자리에 놓기만(사용자 12-17): 다른 공구는 집지 않는다
-CHANGE_ONLY = "change" in OPT or PROBE or HOVER or PUT_ONLY
+GRAB_KNIFE = "grab-knife" in OPT        # 커터칼 집기만(사용자 12-17 19:4x "나이프 집기 코드 실행"): 빈 손 → 커터칼 TCP → 보관 자리에서 집기
+CHANGE_ONLY = "change" in OPT or PROBE or HOVER or PUT_ONLY or GRAB_KNIFE
 if not LINES and not CHANGE_ONLY:   # 선을 안 주면 고정 선(positions.AUTO_LINES, 사용자 12-17)
     LINES = [list(map(float, l)) for l in AUTO_LINES]
 SUPPLY = not CHANGE_ONLY and "no-supply" not in OPT
@@ -126,7 +128,7 @@ for i0 in range(NX):
             PIECES[-1][2] = "skip"
 # 집는 순서(12-17 사용자): 지그 없는 쪽 조각부터 = 지그 블록에 닿는 변이 짧은 조각 먼저 (같으면 조각 번호 순)
 KEEP = [p for _, _, p in sorted((p[5], n, p) for n, p in enumerate(PIECES) if p[2] != "skip")]
-print("쥔 공구 제자리에 놓기만" if PUT_ONLY else "커터칼 집는 자리 확인" if PROBE else "지그 위 대기만 확인" if HOVER else "공구 바꾸기만" if CHANGE_ONLY else f"자동 공정: 소재 {MAT_NAME}, 선 {len(LINES)}개 → 조각 {len(PIECES)}개 (집을 것 {len(KEEP)}, 부스러기 {len(PIECES) - len(KEEP)})")
+print("커터칼 집기만" if GRAB_KNIFE else "쥔 공구 제자리에 놓기만" if PUT_ONLY else "커터칼 집는 자리 확인" if PROBE else "지그 위 대기만 확인" if HOVER else "공구 바꾸기만" if CHANGE_ONLY else f"자동 공정: 소재 {MAT_NAME}, 선 {len(LINES)}개 → 조각 {len(PIECES)}개 (집을 것 {len(KEEP)}, 부스러기 {len(PIECES) - len(KEEP)})")
 for k, (px, py, kind, area, clr, jig_len) in enumerate(PIECES):
     print(f"  조각 {k + 1}: 넓이 {area:.0f}mm², 집는 점 화면 ({px:g},{py:g}), 가장자리까지 {clr:.1f}mm, 지그에 닿는 변 {jig_len}mm"
           + (" → 부스러기, 안 집음" if kind == "skip" else (f" (흡착판 반지름 {PAD_RADIUS:g}mm보다 좁음 — 놓칠 수 있음)" if clr < PAD_RADIUS else "")))
@@ -204,6 +206,10 @@ elif PUT_ONLY:
     if HOLD == "none":
         print("중단: 쥔 공구가 없어 놓을 것이 없음"); rclpy.shutdown(); sys.exit(1)
     STEPS += CHANGE[HOLD][:2]   # 그 공구의 TCP → 보관 자리에 놓기(열기)
+elif GRAB_KNIFE:   # 빈 손 → 커터칼 TCP → 보관 자리 위 50mm → 그리퍼 열기 → 내림 → 닫기 → 올림 (자동 공정의 "커터칼 집기" 단계 그대로)
+    if HOLD != "none":
+        print(f"중단: 이미 공구를 쥐고 있음({HOLD}) → 커터칼 집기만은 빈 손에서"); rclpy.shutdown(); sys.exit(1)
+    STEPS += GRAB["knife"]
 elif CHANGE_ONLY:
     STEPS += GRAB["pad"] if HOLD == "none" else CHANGE[HOLD]   # 빈 손이면 흡착 그리퍼를 집는다(자동 공정의 첫 공구)
 if SUPPLY:   # 공급소에서 자재를 집어 지그 정중앙(자재 좌표 가운데)에 놓는다. 찍은 자세 그대로(공급소 판이 지그와 같은 방향이라고 봄, 미확인)

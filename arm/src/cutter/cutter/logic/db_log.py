@@ -10,6 +10,7 @@ import sqlite3
 from datetime import datetime, timedelta
 
 from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG1_ORIGIN, MAT_X0, MAT_Y0
+from params import RLS_A, RLS_LAMBDA, RLS_TOL
 
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "cut_log.db")
 SCHEMA = """
@@ -25,7 +26,8 @@ CREATE TABLE IF NOT EXISTS passes (
   run_id INTEGER REFERENCES runs(run_id), pass_no INTEGER, depth_z REAL, result TEXT,
   start_t REAL, secs REAL, gap_s REAL, dragged_mm REAL, target_mm REAL, len_err_pct REAL, end_err_mm REAL,
   side_dev_max REAL, depth_err_mean REAL, depth_err_max REAL,
-  fa_mean REAL, fa_max REAL, fs_max REAL, fz_mean REAL, fz_max REAL, loop_ms_mean REAL, loop_ms_max REAL);
+  fa_mean REAL, fa_max REAL, fs_max REAL, fz_mean REAL, fz_max REAL, loop_ms_mean REAL, loop_ms_max REAL,
+  rls_f REAL, rls_depth REAL, rls_k_pass REAL, rls_k REAL, rls_p REAL);
 CREATE TABLE IF NOT EXISTS samples (
   run_id INTEGER REFERENCES runs(run_id), phase TEXT, t REAL, x REAL, y REAL, z REAL, a REAL, b REAL, c REAL,
   fx REAL, fy REAL, fz REAL, mx REAL, my REAL, mz REAL, f_along REAL, f_side REAL, event TEXT, pass_no INTEGER);
@@ -93,9 +95,38 @@ def save_run(info, csv_path):
         os.makedirs(os.path.dirname(DB), exist_ok=True)
         con = sqlite3.connect(DB, timeout=5)
         con.executescript(SCHEMA)
+        have = [r[1] for r in con.execute("PRAGMA table_info(passes)")]
+        for c in ("rls_f", "rls_depth", "rls_k_pass", "rls_k", "rls_p"):   # 12-17 전에 만든 DB에 RLS 열 더하기
+            if c not in have:
+                con.execute(f"ALTER TABLE passes ADD COLUMN {c} REAL")
+        # RLS 소재 추정 (12-17 측정 묶음 방식): 패스마다 진행 방향 힘에서 공중값(끌기 1~7mm)을 빼고 판 안쪽(앞당김 끝 +15 ~ 선 끝 -15mm) 평균 F,
+        # 깊이 d = 자재 윗면 - 패스 높이, 이번 패스 k = F / d^RLS_A. 같은 소재의 앞 패스 추정(rls_k, rls_p)에서 이어서 갱신. 계산만(로봇 호출 없음)
+        last = con.execute("SELECT p.rls_k, p.rls_p FROM passes p JOIN runs r ON r.run_id = p.run_id WHERE r.material = ? AND p.rls_k IS NOT NULL "
+                           "ORDER BY p.run_id DESC, p.pass_no DESC LIMIT 1", (info.get("material"),)).fetchone()
+        kr, pr = last if last else (info.get("rls_k_ref"), 1.0)
+        rls = {}
+        if info.get("mat_z") is not None and info["lead_in"] >= 8.0 and info["line_len"] >= 40.0:   # 공중값 구간·판 안 구간이 있을 때만
+            for p in prow:
+                rs = [r for r in cut if r["pass"] == str(p[0]) and f(r, "f_along") is not None]
+                if len(rs) < 10:
+                    continue
+                m0 = mat(rs[0])
+                s = [(math.hypot(mat(r)[0] - m0[0], mat(r)[1] - m0[1]), f(r, "f_along")) for r in rs]
+                air = [v for d, v in s if 1.0 <= d <= 7.0]
+                seg = [v for d, v in s if info["lead_in"] + 15.0 <= d <= info["lead_in"] + info["line_len"] - 15.0]
+                dep = info["mat_z"] + info["thick"] - p[1]
+                if len(air) < 3 or len(seg) < 5 or dep <= 0.2:
+                    continue
+                F = abs(sum(seg) / len(seg) - sum(air) / len(air))
+                phi = dep ** RLS_A
+                if kr is None:          # 기준도 앞 기록도 없으면 첫 패스 값에서 시작
+                    kr, pr = F / phi, 1.0
+                g = pr * phi / (RLS_LAMBDA + phi * phi * pr)
+                kr, pr = kr + g * (F - phi * kr), (pr - g * phi * pr) / RLS_LAMBDA
+                rls[p[0]] = (round(F, 3), round(dep, 3), round(F / phi, 3), round(kr, 3), round(pr, 4))
         cur = con.execute(f"INSERT INTO runs ({','.join(run)}) VALUES ({','.join('?' * len(run))})", list(run.values()))
         rid = cur.lastrowid
-        con.executemany("INSERT INTO passes VALUES (" + ",".join("?" * 21) + ")", [[rid] + p for p in prow])
+        con.executemany("INSERT INTO passes VALUES (" + ",".join("?" * 26) + ")", [[rid] + p + list(rls.get(p[0], (None,) * 5)) for p in prow])
         con.executemany("INSERT INTO samples VALUES (" + ",".join("?" * 19) + ")",
                         [[rid, r["phase"]] + [f(r, k) for k in ("t", "x", "y", "z", "a", "b", "c", "fx", "fy", "fz", "mx", "my", "mz", "f_along", "f_side")]
                          + [r["event"] or None, int(r["pass"]) if r["pass"] else None] for r in rows])
@@ -106,6 +137,12 @@ def save_run(info, csv_path):
         for p in prow:
             print(f"  패스 {p[0]}: 끌기 {p[4]}초, 끝점 오차 {p[9]}mm, 길이 오차 {p[8]}%, 선 벗어남 최대 {p[10]}mm, 깊이 오차 평균 {p[11]} 최대 {p[12]}mm, "
                   f"진행 힘 평균 {p[13]} 최대 {p[14]}N, 옆 최대 {p[15]}N, |fz| 최대 {p[17]}N")
+        for n, (F, dep, kp, kk, _) in sorted(rls.items()):
+            ref = info.get("rls_k_ref")
+            msg = f"  RLS 패스 {n}: 힘 {F:.2f}N, 깊이 {dep:.2f}mm, 이번 k {kp:.2f}, 추정 k {kk:.2f}"
+            if ref:
+                msg += f" (기준 {ref:g}, 차이 {(kk - ref) / ref * 100:+.0f}%" + (", 다른 소재일 수 있음 — 경고만" if abs(kk - ref) > RLS_TOL * ref else "") + ")"
+            print(msg)
         if old and prow:
             q = con.execute("SELECT pass_no, fa_mean, fa_max, fz_max, secs, end_err_mm FROM passes WHERE run_id = ?", old).fetchall()
             for p in prow:

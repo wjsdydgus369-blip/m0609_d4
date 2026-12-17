@@ -99,6 +99,8 @@ if not 1 <= PASSES <= 5:
     print(f"중단: 패스 수 {PASSES}가 1~5 밖"); sys.exit(1)
 if MAT_HINT is None and TOP_Z is None:
     MAT_HINT = mat_state.load_hint(BATCH, MAT_NAME)
+if TOP_Z is not None and not MAT.get("top_contact"):   # 12-17: 폼보드는 칼이 윗면에 파고든 뒤에야 접촉으로 판정 → 윗면 높이를 믿을 수 없음
+    print(f"중단: 소재 {MAT_NAME}은 칼로 윗면 찾기(--top-contact)를 쓰지 않는다(materials.py top_contact) → 시작점을 자재 밖에 두거나 --mat-z"); sys.exit(1)
 KICK_LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "kickback_lock.json")   # 킥백으로 멈추면 생긴다
 if os.path.exists(KICK_LOCK):           # 지난 실행이 킥백으로 멈춤 → 사람이 확인하기 전에는 움직이지 않는다
     if "kick-ack" not in OPT:
@@ -118,6 +120,8 @@ if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김�
     #                   칼을 돌려 끝점에서 수직으로 내려 PLUNGE_STOP + PLUNGE_BACK 만큼 반대로 긋는다 → 안전구역 끝점 검사는 하지 않는다
     if L <= PLUNGE_STOP + PLUNGE_BACK + 5.0:
         print(f"중단: 선 길이 {L:.1f}mm가 양쪽 수직 내리기에 너무 짧음"); sys.exit(1)
+    if MAT_HINT is None and AIR_H is None and not MAT.get("top_contact"):   # 수직 내리기는 자재 윗면을 칼로 찾는다 → 위와 같은 까닭
+        print(f"중단: 소재 {MAT_NAME}은 칼로 윗면을 찾지 않는다 → 양쪽 수직 내리기는 --mat-z=매트 높이 또는 앞 선과 같은 --batch로"); sys.exit(1)
     PLUNGE = ((X1, Y1), (X2, Y2))
     L -= PLUNGE_STOP
     X2, Y2 = X1 + (X2 - X1) * L / (L + PLUNGE_STOP), Y1 + (Y2 - Y1) * L / (L + PLUNGE_STOP)
@@ -282,7 +286,8 @@ if result == "kickback":         # 킥백으로 멈춤 → 잠금을 남겨 사�
     json.dump({"time": time.strftime("%Y-%m-%d %H:%M:%S"), "line": [X1, Y1, X2, Y2], "material": MAT_NAME}, open(KICK_LOCK, "w"), ensure_ascii=False)
 CODE = 0 if result == "ok" and r2 == 0 else 3 if result == "stopped_early" else 4 if result == "stop_failed" else 2   # 위 종료 코드
 if AIR_H is None: db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
-                 "cut_vel": CUT_VEL, "mat_clear": MAT_CLEAR, "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
+                 "cut_vel": CUT_VEL * params.CUT_OP_SPEED / 100, "mat_clear": MAT_CLEAR,   # 실제 끌기 속도(--speed 반영)
+                 "rls_k_ref": MAT.get("rls_k"), "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
                  "tcp_name": TCP_NAME, "mat_z": zc, "mat_z_reused": MAT_HINT is not None, "rot_target": target,
                  "rot_err": DIR_ERR,
                  "depths": [cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR) for k in range(1, PASSES + 1)] if zc is not None else [],
