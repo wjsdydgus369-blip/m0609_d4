@@ -32,6 +32,7 @@ import DR_init
 
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))
+import run_log; run_log.start("material_grip")   # 화면 출력을 logs/run_*.log로 남기고 웹 서버로 보냄(12-18)
 from params import (MATERIAL_CONTACT_DN, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, TOOL_NAME, PAD_TCP_NAME, MATERIAL_APPROACH_ABOVE, MATERIAL_LIFT_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, PAD_CHUNK, PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX,
                     PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC,

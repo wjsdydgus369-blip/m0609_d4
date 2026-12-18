@@ -13,6 +13,7 @@ import os, sys, time
 import rclpy, DR_init
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
+import run_log; run_log.start("home")   # 화면 출력을 logs/run_*.log로 남기고 웹 서버로 보냄(12-18)
 from positions import HOME_POSJ
 from params import (TCP_NAME, PAD_TCP_NAME, AIR_Z, MOVE_SPEED, HOME_LIFT_VEL, HOME_LIFT_ACC, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL,
                     HOME_SRV_WAIT_S, FIRST_CALL_WAIT_S)

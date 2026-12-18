@@ -15,6 +15,7 @@ import math, os, sys, time
 import rclpy, DR_init
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))
+import run_log; run_log.start("line_follow")   # 화면 출력을 logs/run_*.log로 남기고 웹 서버로 보냄(12-18)
 from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG_FRAME_X3, JIG1_ORIGIN, MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0, LEAD_IN
 from materials import CURRENT, MATERIALS
 from params import AIR_Z, J6_LIMIT, HOME_J, MIN_DOWN   # 12-18: 여기 따로 적어 두었던 같은 값(140, 350, 기준 관절, 0.7)을 params에서 가져옴

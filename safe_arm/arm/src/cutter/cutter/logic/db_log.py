@@ -96,6 +96,7 @@ def save_run(info, csv_path):
                "host": socket.gethostname(), "pid": os.getpid(),
                **{k: info.get(k) for k in ("x1", "y1", "x2", "y2", "material", "thick", "passes", "cut_vel", "mat_clear", "lead_in", "overrun",
                                            "line_len", "batch", "jig_id", "tcp_name", "mat_z", "rot_target", "rot_err", "result", "lift", "exit_code")},
+               "source": os.environ.get("RUN_LOG_SOURCE") or "direct",   # 12-18: 웹이 실행했으면 "web:묶음", 아니면 direct
                "hmi": int(bool(info.get("hmi"))), "mat_z_reused": int(bool(info.get("mat_z_reused"))), "total_s": round(tot, 2),
                "prep_s": f(appr[0], "t") if appr else None,
                "approach_s": round(f(appr[-1], "t") - f(appr[0], "t"), 2) if appr else None,
@@ -108,6 +109,8 @@ def save_run(info, csv_path):
         for c in ("rls_f", "rls_depth", "rls_k_pass", "rls_k", "rls_p"):   # 12-17 전에 만든 DB에 RLS 열 더하기
             if c not in have:
                 con.execute(f"ALTER TABLE passes ADD COLUMN {c} REAL")
+        if "source" not in [r[1] for r in con.execute("PRAGMA table_info(runs)")]:   # 12-18: 출처 열
+            con.execute("ALTER TABLE runs ADD COLUMN source TEXT")
         # RLS 소재 추정 (12-17 측정 묶음 방식): 패스마다 진행 방향 힘에서 공중값(끌기 1~7mm)을 빼고 판 안쪽(앞당김 끝 +15 ~ 선 끝 -15mm) 평균 F,
         # 깊이 d = 자재 윗면 - 패스 높이, 이번 패스 k = F / d^RLS_A. 같은 소재의 앞 패스 추정(rls_k, rls_p)에서 이어서 갱신. 계산만(로봇 호출 없음)
         last = con.execute("SELECT p.rls_k, p.rls_p FROM passes p JOIN runs r ON r.run_id = p.run_id WHERE r.material = ? AND p.rls_k IS NOT NULL "

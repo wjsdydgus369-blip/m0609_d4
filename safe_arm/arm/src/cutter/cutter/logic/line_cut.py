@@ -49,6 +49,7 @@ import json, math, os, sys, time
 import rclpy, DR_init
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
+import run_log; run_log.start("line_cut")   # 화면 출력을 logs/run_*.log로 남기고 웹 서버로 보냄(12-18)
 from positions import MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0
 from materials import CURRENT, MATERIALS
 from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOOL_NAME, TOP_TOL, DEPTH_TOL, LIFT

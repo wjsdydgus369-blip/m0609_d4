@@ -39,6 +39,7 @@ LOGIC = os.path.dirname(os.path.abspath(__file__))
 LOGS = os.path.join(LOGIC, "..", "..", "logs")
 GRIP_SCRIPT = os.path.join(LOGIC, "..", "..", "test", "material_grip.py")
 sys.path.insert(0, LOGIC)
+import run_log; run_log.start("auto_process")   # 화면 출력을 logs/run_*.log로 남기고 웹 서버로 보냄(12-18). 자식(line_cut·material_grip) 출력도 여기 들어감
 import auto_faults
 import auto_pieces
 import auto_plan
