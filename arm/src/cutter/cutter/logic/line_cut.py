@@ -176,7 +176,7 @@ L = math.hypot(X2 - X1, Y2 - Y1)
 #   선을 줄이거나 방향을 바꾸지 않는다. 검사는 아래 '지그(젠가) 간섭 검사'
 from positions import JIG_KEEPOUT, PLUNGE_STOP, PLUNGE_BACK
 # 12-18 꺾인 점 조건 찾기(test/corner_tune.py, Optuna): 한 번만 바꾸는 옵션. 범위 밖이면 움직이기 전에 멈춤
-_TUNE = {"plunge-stop": (1.0, 10.0), "plunge-back": (3.0, 30.0), "turn-plunge-vel": (0.3, 5.0), "back-cut-vel": (1.0, 20.0), "exit-vel": (2.0, 100.0)}
+_TUNE = {"plunge-stop": (1.0, 10.0), "plunge-back": (3.0, 30.0), "turn-plunge-vel": (0.3, 5.0), "back-cut-vel": (1.0, 20.0), "exit-back": (0.0, 8.0), "exit-vel": (2.0, 100.0)}
 for _k, (_lo, _hi) in _TUNE.items():
     if OPT.get(_k) not in (None, ""):
         try:
@@ -563,7 +563,21 @@ if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼�
     if _tf:
         print(f"  돌린 뒤 옆 보정: 원래 선 왼쪽으로 {_tf:g}mm → ({_tx:+.2f}, {_ty:+.2f})mm (자재 좌표, --turn-fix=mm로 바꿈, 0이면 끔)")
     print(f"STAGE 반대편: B ({PBx:.2f},{PBy:.2f})에서 ({CX:.2f},{CY:.2f})까지 {BACK_LEN:g}mm")
-    r = safety.lift_to_air(THICK + LIFT)
+    # 12-18 22시 사용자 "처음 재단때 올리면서 말려 올라간 느낌": 정방향이 멈춘 자리에서 수직으로 빼면 밑면 껍질이 칼에 끌려 올라옴
+    #   → 이미 자른 칼자국 쪽으로 EXIT_BACK mm 물러나며 비스듬히, EXIT_TURN_VEL로 천천히 뺀다 (0이면 예전처럼 수직)
+    from positions import EXIT_BACK, EXIT_TURN_VEL
+    _eb = float(OPT["exit-back"]) if OPT.get("exit-back") not in (None, "") else EXIT_BACK
+    _ev = float(OPT["exit-vel"]) if OPT.get("exit-vel") else EXIT_TURN_VEL
+    r = 0
+    if AIR_H is None:
+        _b0, _b1 = frame.mat_to_base(jig, 0, 0, 0), frame.mat_to_base(jig, UXa, UYa, 0)
+        _dx, _dy = _b1[0] - _b0[0], _b1[1] - _b0[1]
+        print(f"  정방향 끝에서 칼 빼기: 칼자국 쪽으로 {_eb:g}mm 물러나며 {THICK + LIFT:g}mm 올림, {_ev:g}mm/s")
+        from DSR_ROBOT2 import change_operation_speed, DR_MV_MOD_REL
+        change_operation_speed(params.MOVE_SPEED)
+        r = movel(posx([_dx * _eb, _dy * _eb, THICK + LIFT, 0, 0, 0]), vel=[_ev, params.EXIT_VEL[1]], acc=params.EXIT_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
+    if r == 0:
+        r = safety.lift_to_air(0.0)
     if r == 0:
         bB = frame.mat_to_base(jig, PBx, PBy, H)
         cur, _ = get_current_posx(DR_BASE)

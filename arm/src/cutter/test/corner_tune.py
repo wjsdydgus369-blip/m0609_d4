@@ -16,7 +16,8 @@
   --plunge-back     돌린 뒤 끝점에서 반대로 긋는 길이에서 멈춤 거리를 뺀 것 (positions.PLUNGE_BACK)
   --turn-plunge-vel 돌린 뒤 끝점에 수직으로 내리는 속도 mm/s (positions.TURN_PLUNGE_VEL)
   --back-cut-vel    돌린 패스 끌기 속도 mm/s (positions.TURN_CUT_VEL)
-  --exit-vel        칼을 자재에서 뺄 때 속도 mm/s (params.EXIT_VEL)
+  --exit-vel        칼을 자재에서 뺄 때 속도 mm/s (positions.EXIT_TURN_VEL, 이 재단의 다른 빼기에도 씀)
+  --exit-back       정방향 끝에서 칼자국 쪽으로 물러나며 빼는 거리 mm (positions.EXIT_BACK, 0 = 수직)
 점수(작을수록 좋음) = 넘어감 + 덜 잘림 + 뜯김 × TEAR_W(mm로 환산) + 0.02 × 선 두 개 시간(초, 기록에서)
 """
 import csv
@@ -39,8 +40,8 @@ CUT_DB = os.path.join(LOGS, "cut_log.db")
 STUDY = "corner_finish"
 TEAR_W = 1.0       # 뜯김 한 단계 = 1mm로 본다
 TIME_W = 0.02      # 시간 1초 = 0.02mm (같으면 빠른 쪽)
-SPACE = {"plunge-stop": (3.0, 7.0), "plunge-back": (2.0, 8.0), "turn-plunge-vel": (0.3, 1.5), "back-cut-vel": (3.0, 10.0), "exit-vel": (3.0, 20.0)}   # 12-18 21시: 돌린 패스 짧고 느리게
-COLS = ["trial", "time", "material", "corner", "plunge-stop", "plunge-back", "turn-plunge-vel", "back-cut-vel", "exit-vel",
+SPACE = {"plunge-stop": (3.0, 7.0), "plunge-back": (2.0, 8.0), "turn-plunge-vel": (0.3, 1.5), "back-cut-vel": (3.0, 10.0), "exit-vel": (1.0, 10.0), "exit-back": (0.0, 6.0)}   # 12-18 21시: 돌린 패스 짧고 느리게
+COLS = ["trial", "time", "material", "corner", "plunge-stop", "plunge-back", "turn-plunge-vel", "back-cut-vel", "exit-vel", "exit-back",
         "over_mm", "short_mm", "tear", "cut_s", "score", "runs", "note"]
 
 OPT = {a[2:].split("=", 1)[0]: (a.split("=", 1)[1] if "=" in a else "") for a in sys.argv[1:] if a.startswith("--")}
@@ -62,7 +63,7 @@ def study():
 def defaults():
     import positions, params
     return {"plunge-stop": positions.PLUNGE_STOP, "plunge-back": positions.PLUNGE_BACK,
-            "turn-plunge-vel": positions.TURN_PLUNGE_VEL, "back-cut-vel": positions.TURN_CUT_VEL, "exit-vel": params.EXIT_VEL[0]}
+            "turn-plunge-vel": positions.TURN_PLUNGE_VEL, "back-cut-vel": positions.TURN_CUT_VEL, "exit-vel": positions.EXIT_TURN_VEL, "exit-back": positions.EXIT_BACK}
 
 
 def commands(c, p, mat, batch):
@@ -165,8 +166,8 @@ elif MODE == "apply":
     if not done:
         print("중단: 결과를 넣은 시도가 없음"); sys.exit(1)
     b = min(done, key=lambda t: t.value).params
-    edits = {"positions.py": [("PLUNGE_STOP", b["plunge_stop"]), ("PLUNGE_BACK", b["plunge_back"]), ("TURN_PLUNGE_VEL", b["turn_plunge_vel"]), ("TURN_CUT_VEL", b["back_cut_vel"])],
-             "params.py": []}
+    edits = {"positions.py": [("PLUNGE_STOP", b["plunge_stop"]), ("PLUNGE_BACK", b["plunge_back"]), ("TURN_PLUNGE_VEL", b["turn_plunge_vel"]), ("TURN_CUT_VEL", b["back_cut_vel"]), ("EXIT_TURN_VEL", b["exit_vel"])] + ([("EXIT_BACK", b["exit_back"])] if "exit_back" in b else []),
+}
     for fn, items in edits.items():
         path = os.path.join(LOGIC, fn)
         src = open(path).read()
@@ -174,10 +175,6 @@ elif MODE == "apply":
             src, n = re.subn(rf"^{name} = [-0-9.]+", f"{name} = {v:g}", src, count=1, flags=re.M)
             if n != 1:
                 print(f"중단: {fn}에서 {name} 줄을 못 찾음"); sys.exit(1)
-        if fn == "params.py":
-            src, n = re.subn(r"^EXIT_VEL, EXIT_ACC = \[[-0-9.]+,", f"EXIT_VEL, EXIT_ACC = [{b['exit_vel']:g},", src, count=1, flags=re.M)
-            if n != 1:
-                print("중단: params.py에서 EXIT_VEL 줄을 못 찾음"); sys.exit(1)
         shutil.copy(path, path + ".ctune.bak")
         open(path, "w").write(src)
     print("기본값으로 넣음: " + ", ".join(f"{k} {v:g}" for k, v in b.items()) + " (예전 파일 *.ctune.bak)")
