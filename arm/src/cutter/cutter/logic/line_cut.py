@@ -245,6 +245,8 @@ if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0) and not EN
         INNER = "stop"
         OV = 0.0
         from positions import INNER_STOP
+        if OPT.get("inner-stop") not in (None, ""):   # 12-18: 한 번만 바꾸기(--inner-stop=0 → 끝점까지)
+            INNER_STOP = float(OPT["inner-stop"])
         _cut = INNER_STOP * (2 if _ws else 1)
         if INNER_STOP > 0 and L - _cut > 1.0:   # 칼날이 끝점 앞으로 더 나가 남길 자재를 자르지 않게 끝점(·시작점) INNER_STOP 앞에서 멈춤
             _ux, _uy = (X2 - X1) / L, (Y2 - Y1) / L
