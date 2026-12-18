@@ -1,0 +1,7 @@
+공구 바꾸기만
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+중단: 지금 TCP ''로는 쥔 공구를 모름 → TP에서 knife_tmp(커터칼) 또는 GripperDA_v2(흡착 그리퍼)를 고른 뒤 다시

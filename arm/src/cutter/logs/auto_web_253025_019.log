@@ -1,0 +1,41 @@
+자동 공정: 소재 폼보드, 선 2개 → 조각 4개 (집을 것 4, 부스러기 0)
+  조각 1: 넓이 5019mm², 집는 점 화면 (29.5,42.5), 가장자리까지 29.5mm, 지그에 닿는 변 130mm
+  조각 2: 넓이 3713mm², 집는 점 화면 (29.5,118.5), 가장자리까지 29.5mm, 지그에 닿는 변 0mm
+  조각 3: 넓이 6669mm², 집는 점 화면 (98.5,38.5), 가장자리까지 38.0mm, 지그에 닿는 변 0mm
+  조각 4: 넓이 6503mm², 집는 점 화면 (111.5,112.5), 가장자리까지 37.0mm, 지그에 닿는 변 145mm
+  집는 순서(지그 없는 쪽부터): 조각 2 → 조각 3 → 조각 1 → 조각 4
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지난 좌표계 번호 102가 맞지 않음 → 새로 등록
+지그 좌표계 새로 등록: 102
+STAGE 준비: 쥔 공구 none(그리퍼 출력 닫기 0/열기 0, TCP 'GripperDA_v2'), 단계 22개, 좌표계 ID 102
+STAGE 툴 체인지: 흡착 그리퍼 집기 자리 [387.17, 221.87, 106.28, 28.25, -179.46, 27.9], 거치는 점 x-80 y+0
+  집기 전 그리퍼 열기: 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 0/1
+  그리퍼 닫기: 출력 2번 OFF 0, 1번 ON 0 → 읽은 값 1번 1, 2번 0
+STAGE 자재 집기(공급소): 베이스 (248.31,184.41)
+  접촉, 베이스 z 95.18, 힘 변화 10.3N, 9.8초
+STAGE 자재 놓기(지그 정중앙): 베이스 (309.17,-16.81)
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/auto_process.py", line 346, in <module>
+    f = get_tool_force(DR_BASE)
+        ^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 1261, in get_tool_force
+    rclpy.spin_until_future_complete(g_node, future)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 274, in spin_until_future_complete
+    executor.spin_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 389, in spin_until_future_complete
+    self._spin_once_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 943, in _spin_once_until_future_complete
+    self._spin_once_impl(timeout_sec, future.done)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 915, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 789, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+KeyboardInterrupt

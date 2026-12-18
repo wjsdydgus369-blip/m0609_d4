@@ -1,0 +1,7 @@
+공구 바꾸기만
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+중단: 그리퍼 출력(닫기 1번 = 0, 열기 2번 = 0)으로는 열림·닫힘을 모름 → 그리퍼를 열거나 닫은 뒤 다시

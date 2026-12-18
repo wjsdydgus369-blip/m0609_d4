@@ -1,0 +1,6 @@
+source;share/cutter/hook/pythonpath.ps1
+source;share/cutter/hook/pythonpath.dsv
+source;share/cutter/hook/pythonpath.sh
+source;share/cutter/hook/ament_prefix_path.ps1
+source;share/cutter/hook/ament_prefix_path.dsv
+source;share/cutter/hook/ament_prefix_path.sh

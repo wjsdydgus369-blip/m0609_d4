@@ -1,0 +1,36 @@
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+로봇 서비스 연결 완료, tool/tcp: Tool Weight knife_tmp
+지그1 좌표계 ID 104, 원점 → base [225.63, 55.23, 36.97] (기대 [225.63, 55.23, 36.97])
+  X1 지그 좌표 = [1.82, -268.38, 0.0]
+  X2 지그 좌표 = [421.51, -268.38, 0.0]
+  X3 지그 좌표 = [0.0, 0.0, 0.0]
+  네 모서리 지그 z 0 → base z [36.97, 36.97, 36.97, 36.97] (기대 모두 36.97)
+상승 z 140.0: movel 0
+원점 지그(0,0,5) → movel 0, 도착 지그 [-0.08, -0.02, 4.94], base [225.55, 55.21, 41.91]
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/logs/../cutter/logic/jig_tour.py", line 51, in <module>
+    r = movel(posx([b[0], b[1], b[2] + 20.0] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 2784, in movel
+    ret = _movel(pos, vel, acc, time, radius, ref, mod, ra, v, a, t, r, _async=0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 2930, in _movel
+    rclpy.spin_until_future_complete(g_node, future)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 274, in spin_until_future_complete
+    executor.spin_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 389, in spin_until_future_complete
+    self._spin_once_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 943, in _spin_once_until_future_complete
+    self._spin_once_impl(timeout_sec, future.done)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 915, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 793, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException

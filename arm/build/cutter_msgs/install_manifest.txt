@@ -1,0 +1,15 @@
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/ament_index/resource_index/package_run_dependencies/cutter_msgs
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/ament_index/resource_index/parent_prefix_path/cutter_msgs
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/environment/ament_prefix_path.sh
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/environment/ament_prefix_path.dsv
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/environment/path.sh
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/environment/path.dsv
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/local_setup.bash
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/local_setup.sh
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/local_setup.zsh
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/local_setup.dsv
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/package.dsv
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/ament_index/resource_index/packages/cutter_msgs
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/cmake/cutter_msgsConfig.cmake
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/cmake/cutter_msgsConfig-version.cmake
+/home/rokey/ws_cobot_pjt/ws_cobot1/install/cutter_msgs/share/cutter_msgs/package.xml

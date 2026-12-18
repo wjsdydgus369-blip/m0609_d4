@@ -1,0 +1,10 @@
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+로봇 서비스 연결 완료, tool/tcp: Tool Weight knife_tmp
+point2 위 z 49.47: movel 0,0,0, 도착 [225.57, 55.22, 49.4]
+접촉 됨: z 36.40, 힘 [0.9, -4.2, 9.2]
+순응 task_compliance_ctrl 0 → 1초 뒤 z 36.92, 힘 [0.6, -0.6, -0.2], release 0
+상승 → z 140.0: movel 0
+중단: 접촉 없음 또는 잰 z가 매트 31.47와 3.0mm 넘게 다름 → 등록하지 않음

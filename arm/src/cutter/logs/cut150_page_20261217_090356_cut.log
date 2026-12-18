@@ -1,0 +1,30 @@
+150 시험 자리: 원점 BASE (409.58, 13.17) = 지그 원점 기준 +(192.96, -37.83), 소재 폼보드_150, cut
+소재 폼보드_150: 두께 5mm, 2패스, 끌기 15mm/s, 띄움 0.4mm
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지난 좌표계 번호 104가 맞지 않음 → 새로 등록
+지그 좌표계 새로 등록: 102
+STAGE 준비: 자재 (150,-0)→(150,-150) [지그 원점 기준 +(192.96,-37.83)] 접촉 하강(z 12에서 최대 20mm, 8N), 좌표계 ID 102, 목표 칼날 방향 179.9도(↓=0, 시계 +)
+  시작점 앞당김 10mm: 처음 내리는 위치 자재 (150.00,10.00), 지그 (342.96,-27.83), 베이스 [559.57, 23.35, 36.92]
+  끝점 연장 10mm: 선 길이 150.00 → 160.00, 연장 끝점 자재 (150.00,-160.00), 베이스 [559.77, -146.65, 36.92]
+STAGE 회전: 지금 -0.0도 → 목표 179.9도, 돌릴 양 -180.1도 (C 35.14 → -144.92, J6 3.5 → -176.6)
+  방향 후보 +179.9(J6 183.4), -180.1(J6 -176.6), +539.9(J6 543.4 한계 밖) → -180.1 선택
+  회전 movel 0: 방향 179.98도, 목표와 차이 -0.05도, J6 179.7
+DIR_ERR -0.05
+  준비·이동·회전 8.2초
+THROUGH 0 (approach_move_-1)
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/cut150.py", line 56, in <module>
+    runpy.run_path(TARGET, run_name="__main__")
+  File "<frozen runpy>", line 286, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/../cutter/logic/line_cut.py", line 193, in <module>
+    r2 = None if result in ("stopped_early", "stop_failed") else safety.lift_to_air()
+                                                                 ^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/cutter/logic/safety.py", line 46, in lift_to_air
+    return movel(posx([0, 0, max(AIR_Z - p[2], 0), 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
+                                         ~^^^
+TypeError: 'NoneType' object is not subscriptable

@@ -1,0 +1,14 @@
+커터칼 집기만
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지난 좌표계 번호 101가 맞지 않음 → 새로 등록
+지그 좌표계 새로 등록: 102
+STAGE 준비: 쥔 공구 none(그리퍼 출력 닫기 0/열기 0, TCP 'GripperDA_v2'), 단계 2개, 좌표계 ID 102
+  커터칼 TCP: set_tcp('knife_tmp') 0, 지금 TCP 'knife_tmp', 공구 'Tool Weight', robot_mode 1
+STAGE 툴 체인지: 커터칼 집기 자리 [385.08, 119.82, 64.02, 14.15, -179.43, 14.11]
+  집기 전 그리퍼 열기: 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 0/1
+  그리퍼 닫기: 출력 2번 OFF 0, 1번 ON 0 → 읽은 값 1번 1, 2번 0
+TCP 'knife_tmp', 공구 'Tool Weight'. 전체 19.4초, 끝

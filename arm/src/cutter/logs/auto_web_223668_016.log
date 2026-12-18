@@ -1,0 +1,64 @@
+자동 공정: 소재 폼보드, 선 1개 → 조각 2개 (집을 것 2, 부스러기 0)
+  조각 1: 넓이 8850mm², 집는 점 화면 (29.5,74.5), 가장자리까지 29.5mm, 지그에 닿는 변 130mm
+  조각 2: 넓이 13350mm², 집는 점 화면 (105.5,74.5), 가장자리까지 44.5mm, 지그에 닿는 변 145mm
+  집는 순서(지그 없는 쪽부터): 조각 1 → 조각 2
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/tcp/get_current_tcp
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+waiting for dsr_controller2/motion/move_line
+지난 좌표계 번호 102가 맞지 않음 → 새로 등록
+지그 좌표계 새로 등록: 102
+STAGE 준비: 쥔 공구 none(그리퍼 출력 닫기 0/열기 0, TCP 'GripperDA_v2'), 단계 17개, 좌표계 ID 102
+STAGE 툴 체인지: 흡착 그리퍼 집기 자리 [387.17, 221.87, 106.28, 28.25, -179.46, 27.9], 거치는 점 x-80 y+0
+  집기 전 그리퍼 열기: 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 0/1
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/auto_process.py", line 286, in <module>
+    r = movel(posx(list(STORE)), vel=TOOL_VEL, acc=TOOL_ACC, ref=DR_BASE)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 2784, in movel
+    ret = _movel(pos, vel, acc, time, radius, ref, mod, ra, v, a, t, r, _async=0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 2930, in _movel
+    rclpy.spin_until_future_complete(g_node, future)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 274, in spin_until_future_complete
+    executor.spin_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 389, in spin_until_future_complete
+    self._spin_once_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 943, in _spin_once_until_future_complete
+    self._spin_once_impl(timeout_sec, future.done)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 915, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 789, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+KeyboardInterrupt

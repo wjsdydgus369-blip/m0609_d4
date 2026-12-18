@@ -1,0 +1,10 @@
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+STAGE 준비: 지그 (0,-50)→(50,-0) 높이 5, 좌표계 ID 102, 목표 칼날 방향 44.9도(↓=0, 시계 +)
+STAGE 회전: 지금 123.7도 → 목표 44.9도, 돌릴 양 -78.8도 (C 148.72 → 69.93, J6 122.1 → 43.3)
+  회전 movel 0: 방향 44.91도, 목표와 차이 0.02도, J6 46.6
+STAGE 하강: movel 0, 지그 [-0.02, -50.0, 4.95]
+STAGE 따라가기: movel 0, 도착 지그 [50.01, 0.04, 4.98], 칼날 방향 44.91도
+끝

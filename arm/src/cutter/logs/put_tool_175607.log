@@ -1,0 +1,11 @@
+쥔 공구 제자리에 놓기만
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지그 좌표계 번호 다시 씀: 102
+STAGE 준비: 쥔 공구 knife(그리퍼 출력 닫기 1/열기 0, TCP 'knife_tmp'), 단계 2개, 좌표계 ID 102
+STAGE 툴 체인지: 커터칼 보관 자리 [385.08, 119.82, 64.02, 14.15, -179.43, 14.11]
+  그리퍼 열기: 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 2번 1, 1번 0
+TCP 'knife_tmp', 공구 'Tool Weight'. 전체 18.1초, 끝

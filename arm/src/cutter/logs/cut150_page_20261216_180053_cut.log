@@ -1,0 +1,47 @@
+150 시험 자리: 원점 BASE (409.58, 13.17) = 지그 원점 기준 +(192.96, -37.83), 소재 폼보드_150, cut
+소재 폼보드_150: 두께 5mm, 2패스, 끌기 15mm/s, 띄움 0.4mm
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지그 좌표계 번호 다시 씀: 104
+STAGE 준비: 자재 (150,-150)→(0,-150) [지그 원점 기준 +(192.96,-37.83)] 접촉 하강(z 12에서 최대 20mm, 8N), 좌표계 ID 104, 목표 칼날 방향 -90.1도(↓=0, 시계 +)
+  시작점 앞당김 10mm: 처음 내리는 위치 자재 (160.00,-150.00), 지그 (352.96,-187.83), 베이스 [569.76, -136.64, 36.92]
+  끝점 연장 10mm: 선 길이 150.00 → 160.00, 연장 끝점 자재 (-10.00,-150.00), 베이스 [399.76, -136.84, 36.92]
+STAGE 회전: 지금 179.9도 → 목표 -90.1도, 돌릴 양 +90.0도 (C -174.23 → -84.24, J6 164.0 → 254.0)
+  방향 후보 +90.0(J6 254.0), -270.0(J6 -106.0), +450.0(J6 614.0 한계 밖) → +90.0 선택
+  회전 movel 0: 방향 -90.04도, 목표와 차이 -0.02도, J6 255.6
+DIR_ERR -0.02
+  준비·이동·회전 5.5초
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/cut150.py", line 55, in <module>
+    runpy.run_path(TARGET, run_name="__main__")
+  File "<frozen runpy>", line 286, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/../cutter/logic/line_cut.py", line 155, in <module>
+    result, zc = contact.find_mat(jig, XS, YS, ori, w, T0)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/cutter/logic/contact.py", line 49, in find_mat
+    d = descend_until_force(posx([0, 0, -MAX_DESCENT, 0, 0, 0]), APPROACH_VEL, w, t0, mod=DR_MV_MOD_REL)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/cutter/logic/contact.py", line 23, in descend_until_force
+    while check_motion() != 0:
+          ^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 3847, in check_motion
+    rclpy.spin_until_future_complete(g_node, future)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 274, in spin_until_future_complete
+    executor.spin_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 389, in spin_until_future_complete
+    self._spin_once_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 943, in _spin_once_until_future_complete
+    self._spin_once_impl(timeout_sec, future.done)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 915, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 793, in _wait_for_ready_callbacks
+    raise ExternalShutdownException()
+rclpy.executors.ExternalShutdownException

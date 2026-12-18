@@ -1,0 +1,14 @@
+커터칼 집는 자리 확인
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지난 좌표계 번호 102가 맞지 않음 → 새로 등록
+지그 좌표계 새로 등록: 102
+STAGE 준비: 쥔 공구 none(그리퍼 출력 닫기 0/열기 1, TCP 'GripperDA_v2'), 단계 2개, 좌표계 ID 102
+  커터칼 TCP: set_tcp('knife_tmp') 0, 지금 TCP 'knife_tmp', 공구 'Tool Weight', robot_mode 1
+STAGE 커터칼 집는 자리 확인: 베이스 (385.08,119.82)
+  멈출 높이까지 옴(안 닿음), 베이스 z 63.95(멈출 높이 64.02), 힘 변화 0.4N, 17.0초
+  이 자리에 멈춰 둠: 베이스 [385.01, 119.8, 63.95, 14.22, -179.42, 14.18]
+TCP 'knife_tmp', 공구 'Tool Weight'. 전체 23.4초, 끝

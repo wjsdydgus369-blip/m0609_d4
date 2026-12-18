@@ -1,0 +1,12 @@
+지그 위 대기만 확인
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지그 좌표계 번호 다시 씀: 102
+STAGE 준비: 쥔 공구 none(그리퍼 출력 닫기 0/열기 1, TCP 'GripperDA_v2'), 단계 2개, 좌표계 ID 102
+STAGE 자재 놓기(지그 정중앙): 베이스 (309.17,-16.81)
+  멈출 높이까지 옴(안 닿음), 베이스 z 133.97(멈출 높이 134.03), 힘 변화 -0.3N, 1.5초
+  이 자리에 멈춰 둠: 베이스 [309.11, -16.81, 133.97, 37.13, -178.12, 36.39]
+TCP 'GripperDA_v2', 공구 'Tool Weight'. 전체 9.2초, 끝

@@ -1,0 +1,23 @@
+150 시험 자리: 원점 BASE (409.58, 13.17) = 지그 원점 기준 +(192.96, -37.83), 소재 폼보드_150, cut
+소재 폼보드_150: 두께 5mm, 2패스, 끌기 15mm/s, 띄움 0.4mm
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+중단: TCP가 knife_tmp_legacy가 아님
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/cut150.py", line 55, in <module>
+    runpy.run_path(TARGET, run_name="__main__")
+  File "<frozen runpy>", line 286, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/../cutter/logic/line_cut.py", line 124, in <module>
+    print(f"중단: TCP가 {TCP_NAME}가 아님"); rclpy.shutdown(); sys.exit(1)
+                                             ^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 134, in shutdown
+    _shutdown(context=context)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/utilities.py", line 82, in shutdown
+    context.shutdown()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py", line 129, in shutdown
+    self.__context.shutdown()
+rclpy._rclpy_pybind11.RCLError: failed to shutdown: rcl_shutdown already called on the given context, at ./src/rcl/init.c:333

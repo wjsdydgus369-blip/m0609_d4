@@ -1,0 +1,22 @@
+running develop
+running egg_info
+creating cutter.egg-info
+writing cutter.egg-info/PKG-INFO
+writing dependency_links to cutter.egg-info/dependency_links.txt
+writing requirements to cutter.egg-info/requires.txt
+writing top-level names to cutter.egg-info/top_level.txt
+writing manifest file 'cutter.egg-info/SOURCES.txt'
+reading manifest file 'cutter.egg-info/SOURCES.txt'
+writing manifest file 'cutter.egg-info/SOURCES.txt'
+running build_ext
+Creating /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/lib/python3.12/site-packages/cutter.egg-link (link to .)
+
+Installed /home/rokey/ws_cobot_pjt/safe_arm/arm/build/cutter
+running symlink_data
+creating /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/ament_index
+creating /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/ament_index/resource_index
+creating /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/ament_index/resource_index/packages
+symbolically linking /home/rokey/ws_cobot_pjt/safe_arm/arm/build/cutter/resource/cutter -> /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/ament_index/resource_index/packages
+symbolically linking /home/rokey/ws_cobot_pjt/safe_arm/arm/build/cutter/package.xml -> /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/cutter
+creating /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/cutter/launch
+symbolically linking /home/rokey/ws_cobot_pjt/safe_arm/arm/build/cutter/launch/auto_process.launch.py -> /home/rokey/ws_cobot_pjt/safe_arm/arm/install/cutter/share/cutter/launch

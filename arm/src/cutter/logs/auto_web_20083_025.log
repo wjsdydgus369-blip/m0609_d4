@@ -1,0 +1,64 @@
+자동 공정: 소재 폼보드, 선 2개 → 조각 4개 (집을 것 4, 부스러기 0)
+  조각 1: 넓이 5019mm², 집는 점 화면 (29.5,42.5), 가장자리까지 29.5mm, 지그에 닿는 변 130mm
+  조각 2: 넓이 3713mm², 집는 점 화면 (29.5,118.5), 가장자리까지 29.5mm, 지그에 닿는 변 0mm
+  조각 3: 넓이 6669mm², 집는 점 화면 (98.5,38.5), 가장자리까지 38.0mm, 지그에 닿는 변 0mm
+  조각 4: 넓이 6503mm², 집는 점 화면 (111.5,112.5), 가장자리까지 37.0mm, 지그에 닿는 변 145mm
+  집는 순서(지그 없는 쪽부터): 조각 2 → 조각 3 → 조각 1 → 조각 4
+  빠진 좌표: 없음
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+지그 좌표계 번호 다시 씀: 102
+STAGE 준비: 쥔 공구 none(그리퍼 출력 닫기 0/열기 1, TCP 'knife_tmp'), 단계 20개, 좌표계 ID 102
+STAGE 자재 집어 지그에 놓기: material_grip.py
+자재 집기 시험: 집을 자리 베이스 (301.22,248.05) z 154.91, 자세 [17.83, -178.73, -75.0]
+  거치는 점 없음: 집을 자리 위로 바로 가서 곧게 내림
+  위에서 다가가는 높이 z 204.91 (집을 z + 50), 쥔 뒤 들어 올림 z 234.91(+80), 자재 아랫변은 집은 점 아래 116.00mm
+  지그에 놓기: 옮기는 높이 z 256.00(아랫변 140) → 툴 Ry +45도 기울임 → 가장 낮은 변이 지그 윗면 + 3mm에서 그리퍼 열기 → 3초 → 50mm 올림 → 홈 [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]
+_robot_id =dsr01
+_robot_model =m0609
+_srv_name_prefix =dsr_controller2/
+_topic_name_prefix =dsr_controller2/
+공구 'Tool Weight' → set_tool('Tool Weight') 결과 0, 지금 'Tool Weight' / TCP 'knife_tmp' → set_tcp 결과 0, 지금 'GripperDA_v2', robot_mode 1
+지그 좌표계 번호 다시 씀: 102
+STAGE 준비: 빈 손(그리퍼 출력 닫기 0/열기 1), TCP 'GripperDA_v2', 시작 위치 [366.71, 7.43, 201.58], 지그 정중앙 베이스 (309.17,-16.81) 윗면 z 36.92, 좌표계 ID 102
+  6축: 지금 J6 -0.0, 자세 차이 +92.7도 → 거치는 점·집을 자리·지그에서 J6 약 -54.4, -54.4, -97.0
+STAGE 자재 집기: z 204.91에서 거치는 점 (301.22,248.05) → 집을 자리 위 (301.22,248.05)
+  그리퍼 열기: 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 0/1
+  내림: 안 닿고 집을 높이까지 옴, 베이스 z 154.87 (집을 z 154.91), 힘 변화 수직 2.7N 수평 0.6N, 7.3초
+  그리퍼 닫기: 출력 2번 OFF 0, 1번 ON 0 → 읽은 값 1/0
+  80mm 올림 0: 힘 변화 수직 -1.9N 수평 2.2N (자재 무게·걸림 확인용)
+STAGE 지그에 놓기: 곧게 z 256.00(아랫변 140) → 툴 Ry +45도 기울임
+  기운 자세 [91.62, -134.62, -1.75], J6 -45.2; 아랫변 벡터 [2.3, -82.5, -81.5], 판 가운데 벡터 [-51.9, -2.6, 1.1]
+  지그 정중앙 (309.17,-16.81) 윗면 z 36.92 → 놓을 점 베이스 (360.88,-6.67), 놓을 높이 z 121.90 (가장 낮은 변이 지그 윗면 + 3)
+  지그로 내림: z 121.84 (목표 121.90), 안 닿음, 힘 변화 수직 1.7N 수평 1.6N
+  그리퍼 열기(놓음): 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 0/1, 3초 대기
+STAGE 홈으로: [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]
+끝난 자리 베이스 [366.73, 7.43, 201.59, 84.34, 179.97, 84.2], J6 -0.0, 그리퍼 자재를 쥐지 않음, TCP 'GripperDA_v2'
+전체 64.4초, 끝
+  자재 집어 지그에 놓기 종료 0, 로그 /home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/../logs/auto_grip_72225.log
+  커터칼 TCP: set_tcp('knife_tmp') 0, 지금 TCP 'knife_tmp', 공구 'Tool Weight', robot_mode 1
+STAGE 툴 체인지: 커터칼 집기 자리 [369.55, 118.29, 63.5, 44.38, -178.74, 43.44]
+  집기 전 그리퍼 열기: 출력 1번 OFF 0, 2번 ON 0 → 읽은 값 0/1
+Traceback (most recent call last):
+  File "/home/rokey/ws_cobot_pjt/safe_arm/arm/src/cutter/test/auto_process.py", line 380, in <module>
+    g1, g2 = get_digital_output(DO), get_digital_output(OTHER)
+             ^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/rokey/ws_cobot_pjt/ws_dsr/install/dsr_common2/lib/dsr_common2/imp/DSR_ROBOT2.py", line 5900, in get_digital_output
+    rclpy.spin_until_future_complete(g_node, future)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 274, in spin_until_future_complete
+    executor.spin_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 389, in spin_until_future_complete
+    self._spin_once_until_future_complete(future, timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 943, in _spin_once_until_future_complete
+    self._spin_once_impl(timeout_sec, future.done)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 915, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 885, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 789, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+KeyboardInterrupt
