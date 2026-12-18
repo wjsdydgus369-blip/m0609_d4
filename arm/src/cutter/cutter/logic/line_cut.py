@@ -170,7 +170,33 @@ L = math.hypot(X2 - X1, Y2 - Y1)
 from positions import JIG_KEEPOUT, PLUNGE_STOP, PLUNGE_BACK
 PLUNGE_PROBE_IN = 5.0   # 양쪽 수직 내리기의 윗면 접촉 찾기: 시작점에서 선 안쪽으로 이만큼 mm (2026-12-17 시연 준비)
 import jig_check
-if "auto-plunge" in OPT and "plunge" not in OPT:   # 2026-12-17 시연 준비: 앞당김·연장이 지그에 걸리면 저절로 양쪽 수직 내리기
+from positions import END_TURN, END_STOP_JIG
+JIG_START = None   # 12-18 돌리지 않는 지그 쪽 끝: (원래 시작, 원래 끝) = 지그 쪽 끝에서 수직으로 내려 시작(앞당김 0), 지그 검사는 선 자체만
+if "auto-plunge" in OPT and "plunge" not in OPT and not END_TURN and L > 0 \
+        and jig_check.hit(X1, Y1, X2, Y2, LEAD_IN, OV, MAT_W, MAT_H) is not None:
+    _ux, _uy = (X2 - X1) / L, (Y2 - Y1) / L
+    _js = LEAD_IN > 0 and jig_check.hit(X1, Y1, X1 - _ux * LEAD_IN, Y1 - _uy * LEAD_IN, 0, 0, MAT_W, MAT_H) is not None   # 시작 앞이 지그
+    _je = OV > 0 and jig_check.hit(X2, Y2, X2 + _ux * OV, Y2 + _uy * OV, 0, 0, MAT_W, MAT_H) is not None            # 끝 뒤가 지그
+    _wb = jig_check.why_blocked(X1, Y1, X2, Y2, MAT_W, MAT_H)
+    if _wb and L > jig_check.SKIP_MAX:
+        print(f"중단: 지그 때문에 못 자름 — {_wb} (화면 좌표, 여유 {jig_check.JIG_MARGIN:g}mm)"); sys.exit(1)
+    if _js or _je:
+        if _je and not _js:   # 지그 쪽 끝을 시작으로 → 거기서 수직으로 내려 판 밖(지그 없는 쪽)으로 끌고 나간다
+            X1, Y1, X2, Y2 = X2, Y2, X1, Y1
+            _js, _je = True, False
+            print("지그 쪽 끝을 시작점으로: 선 방향을 뒤집음 (돌리지 않음)")
+        JIG_START = ((X1, Y1), (X2, Y2))
+        LEAD_IN = 0.0
+        if _je:   # 양 끝 다 지그 → 끝 쪽 지그 벽 END_STOP_JIG 앞에서 멈춘다(남은 만큼 손으로)
+            OV = 0.0
+            L -= END_STOP_JIG
+            X2, Y2 = X1 + (X2 - X1) * L / (L + END_STOP_JIG), Y1 + (Y2 - Y1) * L / (L + END_STOP_JIG)
+            print(f"  경고: 양 끝이 다 지그 → 끝 쪽 지그 앞 {END_STOP_JIG:g}mm에서 멈춤, 남은 {END_STOP_JIG:g}mm는 손으로 떼세요")
+        from positions import PLUNGE_VEL
+        params.DOWN_VEL = min(params.DOWN_VEL, PLUNGE_VEL)
+        print(f"지그 쪽 끝: 시작점 ({X1:g},{-Y1 + 0.0:g})에서 수직으로 내려 시작(앞당김 0, 칼 안 돌림), "
+              + (f"끝은 판 밖 {OV:g}mm까지" if OV > 0 else "끝도 지그라 연장 0") + f", 내리는 속도 {params.DOWN_VEL:g}mm/s (화면 좌표)")
+if "auto-plunge" in OPT and "plunge" not in OPT and END_TURN:   # 2026-12-17 시연 준비: 앞당김·연장이 지그에 걸리면 저절로 양쪽 수직 내리기
     _jh = jig_check.hit(X1, Y1, X2, Y2, LEAD_IN, OV, MAT_W, MAT_H)
     if _jh is not None and L > jig_check.PLUNGE_MIN:
         print(f"자동 양쪽 수직 내리기: {_jh[0]} ({_jh[1]:.1f}, {-_jh[2] + 0.0:.1f})이 지그 간섭 구간 → --plunge로 자름 (화면 좌표)")
@@ -180,6 +206,13 @@ BACK_LEN = PLUNGE_STOP + PLUNGE_BACK   # 반대편에서 끝점부터 거꾸로 
 INNER = None        # 안쪽 끝 예외(positions.INNER_END): None = 아님, "end" = 끝만 연장 못 함, "both" = 양쪽 다
 START_DOWN = False  # 시작점이 자재 위: 매트 높이를 안 뒤 시작점 위 공중(윗면 + LIFT)에서 수직으로 내려 시작(접촉 찾기를 자재 위에서 하지 않음)
 PROBE_PT = None     # 매트 높이를 찾을 판 밖 매트 점(양쪽 다 안쪽인데 매트 높이가 없을 때)
+if JIG_START:   # 시작점이 지그 쪽 판 가장자리(자재 위) → 매트 높이를 안 뒤 시작점 위 공중에서 수직으로 내린다
+    import edge
+    START_DOWN = True
+    if MAT_HINT is None and AIR_H is None:   # 매트 높이를 모름 → 가까운 판 밖 매트(지그 아닌 곳)에서 먼저 찾는다
+        PROBE_PT = edge.probe_point(X1, Y1, MAT_W, MAT_H, OVERRUN)
+        if PROBE_PT is None:
+            print("중단: 지그 쪽 끝 선인데 매트 높이를 찾을 판 밖 자리가 모두 지그에 걸림 → --mat-z 또는 앞 선과 같은 --batch로"); sys.exit(1)
 if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김·연장 없이 시작점에서 수직으로 내려 끝점 PLUNGE_STOP 앞까지,
     #                   칼을 돌려 끝점에서 수직으로 내려 PLUNGE_STOP + PLUNGE_BACK 만큼 반대로 긋는다 → 안전구역 끝점 검사는 하지 않는다
     if L <= PLUNGE_STOP + PLUNGE_BACK + 5.0:
@@ -199,7 +232,30 @@ if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김�
 #   앞당김·연장 구간이 판 안쪽(남길 자재)이나 지그 블록 자리를 지나는 끝은 연장하지 않는다 (cutter/logic/edge.py, positions.INNER_END)
 from positions import INNER_END, INNER_MIN
 import edge
-if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0):
+if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0) and not END_TURN:
+    # 12-18 실기(180도 돌리면 2mm 어긋남): 돌리지 않는다. 남길 자재 쪽 끝은 연장 없이 끝점에서 멈추고, 시작 앞도 그렇면 시작점에서 수직으로 내린다
+    _ws = edge.end_reason(X2, Y2, X1, Y1, LEAD_IN, MAT_W, MAT_H) if LEAD_IN > 0 else None
+    _we = edge.end_reason(X1, Y1, X2, Y2, OV, MAT_W, MAT_H) if OV > 0 else None
+    _wn = {"inner": "판 안쪽(남길 자재)", "jig": "지그 블록 자리"}
+    if _ws and not _we:   # 시작 쪽만 → 방향을 뒤집어 판 밖에서 시작하게
+        X1, Y1, X2, Y2 = X2, Y2, X1, Y1
+        _ws, _we = None, _ws
+        print(f"안쪽 끝: 선 방향을 뒤집음 (화면 좌표)")
+    if _we:
+        INNER = "stop"
+        OV = 0.0
+        if _ws:
+            LEAD_IN = 0.0
+            START_DOWN = True
+            if MAT_HINT is None and AIR_H is None:
+                PROBE_PT = edge.probe_point(X1, Y1, MAT_W, MAT_H, OVERRUN)
+                if PROBE_PT is None:
+                    print("중단: 양쪽 끝이 판 안쪽인데 매트 높이를 찾을 판 밖 자리가 모두 지그에 걸림 → --mat-z 또는 앞 선과 같은 --batch로"); sys.exit(1)
+            from positions import PLUNGE_VEL
+            params.DOWN_VEL = min(params.DOWN_VEL, PLUNGE_VEL)
+        print(f"안쪽 끝: 끝점 ({X2:g},{-Y2 + 0.0:g}) 뒤가 {_wn[_we]} → 연장 0, 칼 안 돌리고 끝점에서 멈춤"
+              + (f", 시작 앞도 {_wn[_ws]} → 시작점에서 수직으로 내려 시작" if _ws else f", 시작은 판 밖 {LEAD_IN:g}mm 앞에서") + " (화면 좌표)")
+elif INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0):
     _ws = edge.end_reason(X2, Y2, X1, Y1, LEAD_IN, MAT_W, MAT_H) if LEAD_IN > 0 else None   # 시작 앞 구간
     _we = edge.end_reason(X1, Y1, X2, Y2, OV, MAT_W, MAT_H) if OV > 0 else None            # 끝 뒤 구간
     _wn = {"inner": "판 안쪽(남길 자재)", "jig": "지그 블록 자리"}
@@ -236,7 +292,7 @@ if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0):
 from positions import JIG_MARGIN
 # 지그(젠가) 간섭 검사: 시작점·끝점, 앞당김 구간, 연장 구간, 선 가운데를 0.5mm 간격으로 본다 (화면 hmi.js·웹 safe_arm_link.jig_hit과 같은 식).
 #   블록 자리 = 선분이 놓인 변의 바깥쪽 전부 + 변 안쪽 JIG_MARGIN. 변 방향으로는 선분 ± JIG_MARGIN (선분이 자재 모서리에 닿으면 모서리 밖으로 끝없이)
-_jh = None if PLUNGE and INNER is None else jig_check.hit(X1, Y1, X2, Y2, LEAD_IN, OV, MAT_W, MAT_H)
+_jh = None if (PLUNGE and INNER is None) or JIG_START else jig_check.hit(X1, Y1, X2, Y2, LEAD_IN, OV, MAT_W, MAT_H)   # 지그 쪽 끝 선은 위에서 선 자체를 봤다
 if PLUNGE and INNER is None:   # 12-18: 양쪽 수직 내리기도 선 자체가 지그 옆을 따라가거나 가운데로 지나가면 움직이지 않는다(예전엔 검사 없음)
     _wb = jig_check.why_blocked(PLUNGE[0][0], PLUNGE[0][1], PLUNGE[1][0], PLUNGE[1][1], MAT_W, MAT_H)
     if _wb:
@@ -246,7 +302,7 @@ if _jh is not None:
     print(f"중단: {_nm} ({_px:.1f}, {-_py + 0.0:.1f})이 지그 간섭 구간 ({_a:g},{-_b + 0.0:g})~({_c:g},{-_d + 0.0:g}) 자리 → 자를 수 없음 (화면 좌표, 여유 {JIG_MARGIN:g}mm)"
           + ("" if "auto-plunge" in OPT else " → --auto-plunge면 양쪽 수직 내리기로 자름"))
     sys.exit(1)
-if INNER:   # 지그 검사는 원래 끝점까지 본 뒤 앞으로 긋는 끝을 끝점 PLUNGE_STOP 앞으로 줄인다
+if INNER and INNER != "stop":   # 지그 검사는 원래 끝점까지 본 뒤 앞으로 긋는 끝을 끝점 PLUNGE_STOP 앞으로 줄인다
     L -= PLUNGE_STOP
     X2, Y2 = X1 + (X2 - X1) * L / (L + PLUNGE_STOP), Y1 + (Y2 - Y1) * L / (L + PLUNGE_STOP)
 XE, YE = X2 + OV * (X2 - X1) / L, Y2 + OV * (Y2 - Y1) / L   # 연장한 끝점 (자재 좌표, 선 방향으로 OV mm)
@@ -461,6 +517,12 @@ if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼�
     UXa, UYa = (PAx - PBx) / LP, (PAy - PBy) / LP
     CX, CY = PBx + UXa * BACK_LEN, PBy + UYa * BACK_LEN
     PBx, PBy, CX, CY = PBx - SX, PBy - SY, CX - SX, CY - SY   # 반대 방향으로 끌므로 옆 보정도 반대쪽(진행 방향 오른쪽)
+    # 12-18 돌린 뒤 어긋남 보정: 칼끝이 진행 방향 왼쪽으로 치우쳐 반대로 그으면 정방향 자국의 오른쪽에 생긴다 → 원래 선의 왼쪽으로 TURN_FIX mm
+    _tf = float(OPT["turn-fix"]) if OPT.get("turn-fix") not in (None, "") else params.TURN_FIX_MM
+    _tx, _ty = -_tf * math.sin(_th), _tf * math.cos(_th)   # 원래 진행 방향 왼쪽 = 오른쪽 법선 (sin, -cos)의 반대
+    PBx, PBy, CX, CY = PBx + _tx, PBy + _ty, CX + _tx, CY + _ty
+    if _tf:
+        print(f"  돌린 뒤 옆 보정: 원래 선 왼쪽으로 {_tf:g}mm → ({_tx:+.2f}, {_ty:+.2f})mm (자재 좌표, --turn-fix=mm로 바꿈, 0이면 끔)")
     print(f"STAGE 반대편: B ({PBx:.2f},{PBy:.2f})에서 ({CX:.2f},{CY:.2f})까지 {BACK_LEN:g}mm")
     r = safety.lift_to_air()
     if r == 0:

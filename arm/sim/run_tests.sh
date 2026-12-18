@@ -29,7 +29,8 @@ check 3_예전코드_멈춤     99 "SIM_HANG"                          env DSR_G
 check 4_힘읽기_무응답      6 "재연결하며"                         env DSR_RECOVER_S=3 SIM_HANG=get_tool_force python3 line_cut.py 60 0 60 150 --hmi --batch=s4
 check 5_자재없음_RLS멈춤   2 "ANOMALY stop no_material"          env SIM_NO_MATERIAL=1 RLS_ANOMALY=stop python3 line_cut.py 60 0 60 150 --hmi --batch=s5
 check 6_RLS_warn이면계속   0 "THROUGH 1"                         env SIM_K=4.5 python3 line_cut.py 60 0 60 150 --hmi --batch=s6
-check 7_지그선_수직내리기  0 "STAGE 반대편"                      python3 line_cut.py 100 80 100 150 --hmi --batch=s7 --auto-plunge --mat-z=4.0
+check 7_지그선_수직내리기  0 "지그 쪽 끝: 시작점.*칼 안 돌림"     python3 line_cut.py 100 80 100 150 --hmi --batch=s7 --auto-plunge --mat-z=4.0
+check 7d_돌려겹치기_plunge옵션 0 "STAGE 반대편"                    python3 line_cut.py 100 80 100 150 --hmi --batch=s7d --plunge --mat-z=4.0
 check 7b_지그쪽끝_수직       0 "THROUGH 1"                         python3 line_cut.py 0 40 150 40 --hmi --batch=s7b --auto-plunge --mat-z=4.0
 check 7c_지그옆따라감_거부   1 "지그 옆을"                          python3 line_cut.py 2 10 2 60 --hmi --batch=s7c --auto-plunge --mat-z=4.0
 cd "$TEST"

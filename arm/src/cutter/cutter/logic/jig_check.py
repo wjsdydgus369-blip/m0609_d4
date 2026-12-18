@@ -59,8 +59,10 @@ def why_blocked(x1, y1, x2, y2, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None, ma
     - 선 자체가 지그 여유 구역에 끝이 아닌 곳에서 들어감(칼이 지그를 지나감)
     - 끝에서 들어간 구간이 END_RUN_MAX보다 김(지그 옆을 따라 긋게 됨)"""
     runs, L = body_runs(x1, y1, x2, y2, mat_w, mat_h, keepout, margin)
-    if L <= PLUNGE_MIN:
-        return f"선 길이 {L:.1f}mm가 지그 쪽 수직 내리기에 너무 짧음(최소 {PLUNGE_MIN:g}mm)"
+    from positions import END_TURN
+    _min = PLUNGE_MIN if END_TURN else SKIP_MAX   # 12-18: 돌리지 않으면(지그 쪽 끝에서 내려 시작) 겹쳐 긋기 길이가 필요 없다
+    if L <= _min:
+        return f"선 길이 {L:.1f}mm가 지그 쪽 수직 내리기에 너무 짧음(최소 {_min:g}mm)"
     for a, b in runs:
         at_end = a <= 0.5 or b >= L - 0.5
         if not at_end:
