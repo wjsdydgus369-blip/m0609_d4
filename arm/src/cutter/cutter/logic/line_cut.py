@@ -540,7 +540,7 @@ if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼�
     if _tf:
         print(f"  돌린 뒤 옆 보정: 원래 선 왼쪽으로 {_tf:g}mm → ({_tx:+.2f}, {_ty:+.2f})mm (자재 좌표, --turn-fix=mm로 바꿈, 0이면 끔)")
     print(f"STAGE 반대편: B ({PBx:.2f},{PBy:.2f})에서 ({CX:.2f},{CY:.2f})까지 {BACK_LEN:g}mm")
-    r = safety.lift_to_air()
+    r = safety.lift_to_air(THICK + LIFT)
     if r == 0:
         bB = frame.mat_to_base(jig, PBx, PBy, H)
         cur, _ = get_current_posx(DR_BASE)
@@ -576,7 +576,7 @@ print(f"THROUGH {THROUGH} (" + (f"마지막 패스 끝 높이 차이 {dz:+.2f}mm
 f.close()
 
 # 6) 상승 (중단이어도 올린다. 밖에서 멈췄거나 정지가 실패했으면 움직이지 않는다)
-r2 = None if result in ("stopped_early", "stop_failed") else safety.lift_to_air()
+r2 = None if result in ("stopped_early", "stop_failed") else safety.lift_to_air(THICK + LIFT)   # 12-18: 자재에서 칼을 빼는 동안 천천히
 print(f"기록 {os.path.normpath(out)}")
 mat_state.save(BATCH, MAT_NAME, "ok" if result == "ok" and r2 == 0 and AIR_H is None else "failed", zc if result == "ok" and AIR_H is None else None)
 if result == "ok" and r2 != 0:   # 재단은 끝났는데 마지막 상승만 실패 → 이유 이름을 따로 준다(종료 코드는 그대로 2)

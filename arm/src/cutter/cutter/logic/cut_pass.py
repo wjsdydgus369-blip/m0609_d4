@@ -100,7 +100,8 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
         #                                   12-18 전 k < passes: 반대편 패스가 칼을 안 들고 다음 시작점으로 거꾸로 끌림)
         change_operation_speed(MOVE_SPEED)
         be = frame.mat_to_base(jig, xe, ye, zt + LIFT)
-        r = movel(posx([be[0], be[1], be[2]] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+        import params as _pm   # 12-18: 칼을 자재에서 뺄 때는 천천히(판이 들리지 않게)
+        r = movel(posx([be[0], be[1], be[2]] + ori), vel=_pm.EXIT_VEL, acc=_pm.EXIT_ACC, ref=DR_BASE)
         if r != 0:
             result = f"pass{k}_lift_{r}"
     return result, q[2] - zk

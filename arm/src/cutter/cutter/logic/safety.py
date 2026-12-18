@@ -165,8 +165,17 @@ def install_exit_guard():
     atexit.register(_at_exit)
 
 
-def lift_to_air():
-    """자세는 그대로 두고 베이스 z AIR_Z까지 올린다 → movel 결과(0 = 성공)"""
+def lift_to_air(slow_mm=0.0):
+    """자세는 그대로 두고 베이스 z AIR_Z까지 올린다 → movel 결과(0 = 성공).
+    slow_mm > 0이면 처음 그만큼은 params.EXIT_VEL로 천천히(칼을 자재에서 뺄 때 판이 들리지 않게, 12-18)"""
     change_operation_speed(MOVE_SPEED)
     p, _ = get_current_posx(DR_BASE)
+    if slow_mm > 0:
+        import params as _pm
+        _d = min(slow_mm, max(AIR_Z - p[2], 0))
+        if _d > 0:
+            r = movel(posx([0, 0, _d, 0, 0, 0]), vel=_pm.EXIT_VEL, acc=_pm.EXIT_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
+            if r != 0:
+                return r
+            p, _ = get_current_posx(DR_BASE)
     return movel(posx([0, 0, max(AIR_Z - p[2], 0), 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
