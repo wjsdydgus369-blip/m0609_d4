@@ -15,7 +15,7 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
 from positions import HOME_POSJ
 from params import (TCP_NAME, PAD_TCP_NAME, AIR_Z, MOVE_SPEED, HOME_LIFT_VEL, HOME_LIFT_ACC, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL,
-                    HOME_SRV_WAIT_S, FIRST_CALL_WAIT_S, FIRST_CALL_TIMEOUT_S, FIRST_CALL_TRIES)
+                    HOME_SRV_WAIT_S, FIRST_CALL_WAIT_S)
 
 if HOME_POSJ is None or len(HOME_POSJ) != 6:
     print("중단: 홈 자세가 정해지지 않음(positions.HOME_POSJ) → 움직이지 않음"); sys.exit(1)
@@ -23,7 +23,6 @@ if HOME_POSJ is None or len(HOME_POSJ) != 6:
 rclpy.init()
 node = rclpy.create_node("home", namespace="dsr01"); DR_init.__dsr__node = node
 import DSR_ROBOT2 as dr
-from dsr_msgs2.srv import GetRobotState
 from DSR_ROBOT2 import (get_robot_state, get_tcp, get_current_posx, get_current_posj, change_operation_speed, movel, movej, wait,
                         DR_BASE, DR_MV_MOD_REL)
 from DR_common2 import posx, posj
@@ -36,15 +35,9 @@ for cli in (dr._ros2_get_robot_state, dr._ros2_get_current_tcp, dr._ros2_get_cur
         rclpy.shutdown(); sys.exit(1)
 wait(FIRST_CALL_WAIT_S)   # 새 프로그램의 첫 요청 답이 가끔 안 오는 것 줄이기(safety.connect와 같은 이유)
 
-# 12-18 사용자 승인: 첫 요청은 서비스를 직접 불러 시간 제한을 둔다(safety.connect와 같은 방식). 답이 없으면 다시 보내고, 끝내 없으면 움직이지 않고 끝냄
-for _k in range(FIRST_CALL_TRIES):
-    _fut = dr._ros2_get_robot_state.call_async(GetRobotState.Request())
-    rclpy.spin_until_future_complete(node, _fut, timeout_sec=FIRST_CALL_TIMEOUT_S)
-    if _fut.done() and _fut.result() is not None:
-        break
-    print(f"  첫 요청(로봇 상태 읽기) 답 없음 {_k + 1}/{FIRST_CALL_TRIES} ({FIRST_CALL_TIMEOUT_S:g}초) → 다시 보냄", flush=True)
-else:
-    print("중단: 드라이버가 답하지 않음 → 움직이지 않음. 다시 실행하거나 드라이버를 확인"); rclpy.shutdown(); sys.exit(1)
+# 12-18: 요청 감시(safety.watch)를 건다 → 첫 요청부터 모든 요청에 시간 제한·다시 보내기. 끝내 답이 없으면 정지 후 종료 5
+import safety
+safety.watch(node)
 st, tcp = get_robot_state(), get_tcp()
 p0, _ = get_current_posx(DR_BASE)
 j0 = get_current_posj()
