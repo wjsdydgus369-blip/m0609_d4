@@ -1,16 +1,25 @@
 """재단 기록 DB (logs/cut_log.db, SQLite). 로봇 호출 없음: line_cut이 끝날 때 방금 쓴 CSV와 실행 값으로 계산해 넣는다.
 표: runs(선 하나) / passes(패스 하나) / samples(CSV 한 줄). 이름은 웹 DB의 cut_runs·run_samples에 맞춤.
 자재 좌표 변환은 계산(지그 면 수평, 축 = JIG_FRAME_X1→X2, 원점 = JIG1_ORIGIN, frame.register_jig가 1mm 안으로 확인한 좌표계와 같은 정의).
-DB 쓰기가 실패해도 재단 결과·종료 코드에는 영향이 없다(오류만 출력)."""
+DB 쓰기가 실패해도 재단 결과·종료 코드에는 영향이 없다(오류만 출력).
+웹 DB로 보내기(12-18): 기록한 뒤 push()가 아직 안 보낸 run을 웹 서버(params.WEB_URL) POST /api/robot/runs로 보낸다.
+  못 보내면(서버 꺼짐·네트워크) runs.sent = 0으로 남겨 두고 다음 실행 때 같이 보낸다. 웹은 같은 기록을 두 번 넣지 않는다.
+  밀린 것 전부 보내기: python3 db_log.py --push"""
 import csv
+import gzip
+import json
 import math
 import os
 import socket
 import sqlite3
+import sys
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta
 
 from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG1_ORIGIN, MAT_X0, MAT_Y0
 from params import RLS_A, RLS_LAMBDA, RLS_TOL
+import params
 
 DB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "cut_log.db")
 SCHEMA = """
@@ -153,7 +162,56 @@ def save_run(info, csv_path):
                     print(f"  패스 {p[0]} 이전 같은 소재 정상 run {old[0]} 대비: 진행 힘 평균 {p[13] - o[1]:+.2f} 최대 {p[14] - o[2]:+.2f}N, "
                           f"|fz| 최대 {p[17] - o[3]:+.2f}N, 시간 {p[4] - o[4]:+.2f}초, 끝점 오차 {p[9] - o[5]:+.3f}mm")
         con.close()
-        return rid
     except Exception as e:
         print(f"DB 기록 실패(재단 결과와 무관): {e!r}")
         return None
+    push()
+    return rid
+
+
+def push(limit=None):
+    """아직 안 보낸 run을 웹 서버로 보낸다 → 보낸 개수. 실패는 출력만(재단 결과와 무관), 다음 실행 때 다시.
+    limit: 한 번에 보낼 최대 개수(없으면 params.PUSH_LIMIT, 0이면 전부)"""
+    url = getattr(params, "WEB_URL", "")
+    if not url or not os.path.exists(DB):
+        return 0
+    limit = getattr(params, "PUSH_LIMIT", 20) if limit is None else limit
+    timeout = getattr(params, "PUSH_TIMEOUT_S", 3.0)
+    sent = 0
+    try:
+        con = sqlite3.connect(DB, timeout=5)
+        con.row_factory = sqlite3.Row
+        if "sent" not in [r[1] for r in con.execute("PRAGMA table_info(runs)")]:   # 12-18 전 DB: 열 더하기(전 기록은 0 = 안 보냄 → 차례로 보냄)
+            con.execute("ALTER TABLE runs ADD COLUMN sent INTEGER NOT NULL DEFAULT 0")
+            con.commit()
+        todo = con.execute("SELECT * FROM runs WHERE sent = 0 ORDER BY run_id" + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
+        left = con.execute("SELECT count(*) FROM runs WHERE sent = 0").fetchone()[0]
+        for r in todo:
+            run = dict(r)
+            rid = run.pop("run_id")
+            run.pop("sent")
+            body = {"host": run.get("host") or socket.gethostname(), "local_run_id": rid, "run": run,
+                    "passes": [{k: p[k] for k in p.keys() if k != "run_id"} for p in con.execute("SELECT * FROM passes WHERE run_id = ? ORDER BY pass_no", (rid,))],
+                    "samples": [{k: s[k] for k in s.keys() if k != "run_id"} for s in con.execute("SELECT * FROM samples WHERE run_id = ? ORDER BY t", (rid,))]}
+            req = urllib.request.Request(url.rstrip("/") + "/api/robot/runs", data=gzip.compress(json.dumps(body).encode()), method="POST",
+                                         headers={"Content-Type": "application/json", "Content-Encoding": "gzip"})
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    ok = resp.status in (200, 201)
+            except urllib.error.HTTPError as e:   # 서버가 거절(형식 등): 이 기록은 남겨 두고 다음 기록으로
+                print(f"웹 DB로 보내기 거절 run {rid}: {e.code} {e.read()[:200].decode(errors='replace')}")
+                continue
+            if ok:
+                con.execute("UPDATE runs SET sent = 1 WHERE run_id = ?", (rid,))
+                con.commit()
+                sent += 1
+        con.close()
+        if todo:
+            print(f"웹 DB로 보냄: {sent}/{len(todo)}개" + (f" (안 보낸 기록 {left - sent}개 남음)" if left - sent else ""))
+    except Exception as e:   # 서버 꺼짐 · 네트워크 · 시간 초과: 남겨 두고 다음 실행 때 다시
+        print(f"웹 DB로 보내기 실패(재단 결과와 무관, 다음 실행 때 다시): {e!r}" + (f" — {sent}개는 보냄" if sent else ""))
+    return sent
+
+
+if __name__ == "__main__" and "--push" in sys.argv:   # 밀린 기록 전부 보내기 (로봇 호출 없음)
+    print(f"보낸 기록 {push(limit=0)}개")
