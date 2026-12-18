@@ -23,6 +23,7 @@ DR_QSTOP = 1                           # MoveStop stop_mode: Quick stop
 AIR_Z = 140.0                          # 공중 이동 높이 (베이스 z mm)
 MOVE_SPEED, OP_SPEED = 100, 35         # 속도 비율 %: 공중 이동 100, 접촉 찾기 35
 CUT_OP_SPEED = 100                     # 속도 비율 %: 끌기
+CUT_VEL_RANGE = (2.5, 15.0)            # --cut-vel(끌기 속도 mm/s) 허용 범위: 12-17 Optuna에서 실제로 끌어 본 가장 느린·빠른 속도 (웹 조건 튜닝 "이 속도 적용", 12-18)
 MOVE_VEL, MOVE_ACC = [100, 60], [200, 120]   # 공중 이동 [직선 mm/s, 회전 deg/s], 가속 [mm/s2, deg/s2]
 DOWN_VEL, DOWN_ACC = 15, 30            # 패스 시작 깊이로 내려갈 때만 mm/s (자재 밖 매트 바로 위라 느리게)
 J6_LIMIT = 350.0                       # M0609 6축 ±360 (미확인) 보다 10도 안쪽

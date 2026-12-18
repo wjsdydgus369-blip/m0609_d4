@@ -13,6 +13,7 @@
   --mat-clear=mm  : 소재 표의 띄움 대신 이 값 (1패스면 깊이 = 두께 - 띄움, 단계별 재단용)
   --force=N       : 끌기 중 수평 힘(끌며 자르는 힘) 한계를 이 값으로 낮춘다(Z 한계는 그대로, params 값보다 크게는 못 함)
   --speed=%       : 공중 이동·끌기 속도 비율을 이 값 이하로 낮춘다(10~100)
+  --cut-vel=mm/s  : 끌기 속도만 바꾼다(소재 표 cut_vel 대신, 패스 수 · 두께 그대로). 범위 params.CUT_VEL_RANGE. 웹 조건 튜닝 적용(12-18)
   --kickback=stop|log|off : 킥백 감지 방식(없으면 params.KICKBACK). stop = 정지 후 상승 + 다음 실행 잠금, log = 기록만, off = 끔
   --resume-pass=k : 이어 자르기(비상정지 뒤 그 자리에서 마저). 매트 높이(--mat-z 또는 같은 --batch)가 있어야 한다.
                     칼이 자재 안에 꽂혀 있으면: 높이가 k패스 깊이와 RESUME_Z_TOL, 선에서 RESUME_SIDE_TOL, 칼날 방향이 ROT_TOL 안일 때만
@@ -95,6 +96,13 @@ if "speed" in OPT:
     if not 10 <= sp <= 100:
         print(f"중단: 속도 {sp:g}%가 10~100 밖"); sys.exit(1)
     params.MOVE_SPEED, params.CUT_OP_SPEED = min(params.MOVE_SPEED, sp), min(params.CUT_OP_SPEED, sp)
+if "cut-vel" in OPT:                    # 끌기 속도 mm/s만 바꾼다(소재 표 cut_vel 대신, 패스 수 · 두께는 그대로). 웹 조건 튜닝 "이 속도 적용"(12-18)
+    try:
+        CUT_VEL = float(OPT["cut-vel"])
+    except ValueError:
+        print(f"중단: --cut-vel={OPT['cut-vel']}가 숫자가 아님"); sys.exit(1)
+    if not params.CUT_VEL_RANGE[0] <= CUT_VEL <= params.CUT_VEL_RANGE[1]:
+        print(f"중단: 끌기 속도 {CUT_VEL:g}mm/s가 {params.CUT_VEL_RANGE[0]:g}~{params.CUT_VEL_RANGE[1]:g} 밖(params.CUT_VEL_RANGE)"); sys.exit(1)
 if "kickback" in OPT:                   # 킥백 감지 방식
     if OPT["kickback"] not in ("stop", "log", "off"):
         print(f"중단: --kickback={OPT['kickback']} (stop, log, off 중 하나)"); sys.exit(1)

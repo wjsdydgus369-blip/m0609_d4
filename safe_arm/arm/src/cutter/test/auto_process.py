@@ -3,7 +3,8 @@
 --no-supply면 자재 놓기를 빼고(사람이 지그에 올림) 절단부터. 끝날 때 쥐는 공구 = params.END_TOOL(12-17 기본 none → 흡착 그리퍼까지 내려놓고 홈으로).
 DSR_ROBOT2 함수만 사용, def/class 없음. raw 서비스는 승인된 move_stop만(safety.quick_stop).
 
-사용: python3 auto_process.py --lines="x1,y1,x2,y2[,line_id];..." [--material=이름] [--batch=묶음] [--check]
+사용: python3 auto_process.py --lines="x1,y1,x2,y2[,line_id];..." [--material=이름] [--batch=묶음] [--cut-vel=mm/s] [--check]
+      [--cut-vel=mm/s]                     끌기 속도만 바꿔 line_cut.py에 그대로 넘김(웹 조건 튜닝 적용, 12-18). 범위는 params.CUT_VEL_RANGE
       [--no-supply]                        자재를 사람이 올려 둠(공급소 집기·지그 놓기 뺌)
       python3 auto_process.py --probe-knife  커터칼 집는 자리 확인: (흡착 그리퍼를 쥐고 있으면 내려놓고) 빈 손으로 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
       python3 auto_process.py --grab-knife 커터칼 집기만: 빈 손일 때 커터칼 TCP로 바꾸고 보관 자리에서 집는다(흡착 그리퍼 자리로는 가지 않음). 무엇을 쥐고 있으면 움직이지 않음
@@ -36,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGIC = os.path.join(HERE, "..", "cutter", "logic")
 LOGS = os.path.join(HERE, "..", "logs")
 sys.path.insert(0, LOGIC)
-from params import (AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_SEARCH_Z, PAD_MIN_Z, PAD_CHUNK,
+from params import (CUT_VEL_RANGE, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_SEARCH_Z, PAD_MIN_Z, PAD_CHUNK,
                     PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PAD_HOLD_S, PAD_RELEASE_S,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, TOOL_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
                     PIECE_GAP, PIECE_MIN_AREA, PAD_RADIUS, END_TOOL, SUPPLY_ABOVE, APPROACH_ABOVE, PAD_SURFACE_Z,
@@ -64,6 +65,15 @@ CHANGE_ONLY = "change" in OPT or PROBE or HOVER or PUT_ONLY or GRAB_KNIFE
 if not LINES and not CHANGE_ONLY:   # 선을 안 주면 고정 선(positions.AUTO_LINES, 사용자 12-17)
     LINES = [list(map(float, l)) for l in AUTO_LINES]
 SUPPLY = not CHANGE_ONLY and "no-supply" not in OPT
+CUT_VEL_OPT = []                        # --cut-vel: 움직이기 전에 범위를 보고 line_cut.py에 그대로 넘긴다(12-18)
+if "cut-vel" in OPT:
+    try:
+        _v = float(OPT["cut-vel"])
+    except ValueError:
+        print(f"중단: --cut-vel={OPT['cut-vel']}가 숫자가 아님"); sys.exit(1)
+    if not CUT_VEL_RANGE[0] <= _v <= CUT_VEL_RANGE[1]:
+        print(f"중단: 끌기 속도 {_v:g}mm/s가 {CUT_VEL_RANGE[0]:g}~{CUT_VEL_RANGE[1]:g} 밖(params.CUT_VEL_RANGE)"); sys.exit(1)
+    CUT_VEL_OPT = [f"--cut-vel={_v:g}"]
 if (not LINES and not CHANGE_ONLY) or any(len(l) not in (4, 5) for l in LINES):
     print("중단: --lines는 선마다 x1,y1,x2,y2[,line_id]"); sys.exit(1)
 if any(not (0 <= v <= W) for l in LINES for v, W in zip(l[:4], (MAT_W, MAT_H, MAT_W, MAT_H))):
@@ -293,7 +303,7 @@ while i < len(STEPS):
             print(f"STAGE {NAME}: ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g})", flush=True)
             os.makedirs(LOGS, exist_ok=True)
             lpath = os.path.join(LOGS, f"auto_line_{os.getpid()}_{lid if lid is not None else NAME.split()[1].replace('/', 'of')}.log")
-            cmd = [sys.executable, "-u", os.path.join(LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={MAT_NAME}"] \
+            cmd = [sys.executable, "-u", os.path.join(LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={MAT_NAME}"] + CUT_VEL_OPT \
                 + [f"--batch={OPT.get('batch') or 'auto_' + str(os.getpid())}"]   # 묶음 이름이 없으면 실행마다 스스로 만든다 → 둘째 선부터 앞 선 매트 높이를 다시 씀(접촉 다시 안 찾음)
             print(f"LINE_START {lid}", flush=True)
             with open(lpath, "w") as lf:
