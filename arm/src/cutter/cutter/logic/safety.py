@@ -1,11 +1,11 @@
 """연결 확인·정지·상승. 정지는 DSR_ROBOT2에 함수가 없어 move_stop 서비스를 직접 부른다(사용자 승인).
 DSR_ROBOT2를 불러오므로 DR_init.__dsr__node를 정한 뒤 import 한다."""
 import rclpy
-from dsr_msgs2.srv import MoveStop
+from dsr_msgs2.srv import MoveStop, GetRobotState
 import DSR_ROBOT2 as dr
 from DSR_ROBOT2 import get_tcp, get_current_posx, change_operation_speed, movel, wait, DR_BASE, DR_MV_MOD_REL
 from DR_common2 import posx
-from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, STOP_TRIES, STOP_WAIT, FIRST_CALL_WAIT_S
+from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, STOP_TRIES, STOP_WAIT, FIRST_CALL_WAIT_S, FIRST_CALL_TIMEOUT_S, FIRST_CALL_TRIES
 
 _node = None
 _stop_cli = None
@@ -23,6 +23,18 @@ def connect(node):
             print("waiting for", cli.srv_name)
     # 서비스가 보여도 바로 보낸 첫 요청의 답이 가끔 안 온다(12-17 측정) → 드라이버 쪽이 이 프로그램을 알 때까지 기다린 뒤 첫 요청
     wait(FIRST_CALL_WAIT_S)
+    # 12-18 사용자 승인: DSR_ROBOT2 함수는 답이 올 때까지 끝없이 기다린다(12:07 자동 공정 뒤 첫 절단이 get_robot_state에서 40초 멈춤)
+    # → 첫 요청만 서비스를 직접 불러 FIRST_CALL_TIMEOUT_S초씩 기다리고, 답이 없으면 다시 보낸다. 끝내 없으면 움직이지 않고 끝낸다
+    for k in range(FIRST_CALL_TRIES):
+        fut = dr._ros2_get_robot_state.call_async(GetRobotState.Request())
+        rclpy.spin_until_future_complete(node, fut, timeout_sec=FIRST_CALL_TIMEOUT_S)
+        if fut.done() and fut.result() is not None:
+            if k:
+                print(f"  첫 요청 {k + 1}번째에 답 받음 (로봇 상태 {fut.result().robot_state})", flush=True)
+            return
+        print(f"  첫 요청(로봇 상태 읽기) 답 없음 {k + 1}/{FIRST_CALL_TRIES} ({FIRST_CALL_TIMEOUT_S:g}초) → 다시 보냄", flush=True)
+    print("중단: 드라이버가 답하지 않음 → 움직이지 않고 끝냄. 다시 실행하거나 드라이버를 확인", flush=True)
+    raise SystemExit(5)
 
 
 def tcp_ok():
