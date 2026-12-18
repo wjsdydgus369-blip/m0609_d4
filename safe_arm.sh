@@ -121,6 +121,7 @@ PY
     if [ "$MODE" = "real" ]; then H="$ROBOT_IP"; else H="127.0.0.1"; fi
     exec ros2 launch m0609_rg2_bringup bringup.launch.py mode:="$MODE" host:="$H" port:="$ROBOT_PORT" model:="$ROBOT_MODEL" ;;
   cut)  cd "$LOGS"; exec python3 -u "$LOGIC/line_cut.py" "$@" ;;
+  turn-teach) cd "$LOGS"; exec python3 -u "$TESTS/turn_teach.py" "$@" ;;   # 12-18 180도 돌린 칼끝 어긋남: go(움직임) → 직접 교시 → read(읽기만)
   home) cd "$LOGS"; exec python3 -u "$LOGIC/home.py" "$@" ;;
   force) cd "$LOGS"; exec python3 -u "$TESTS/cut_force_dsr.py" "$@" ;;
   pad)  cd "$LOGS"; exec python3 -u "$TESTS/place_pad.py" "$@" ;;
