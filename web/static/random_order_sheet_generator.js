@@ -98,24 +98,31 @@ function renderPick() {
 
 // 12-18 지난 주문 다시 열기: 주문은 서버 DB에 있지만 화면은 이 탭(sessionStorage)만 기억해서, 탭을 닫거나 다른 PC에서 열면
 //   ②·③으로 갈 길이 없었다 → 최근 주문 30개를 골라 다시 연다.
+// ①의 "지난 주문"과 ③의 "다른 주문 열기"(12-18)가 같은 목록을 쓴다
+const PAST_PICKERS = [["order-past", "order-open", "지난 주문"], ["run-past", "run-open", "다른 주문"]];
 async function loadPastOrders() {
-  const select = byId("order-past");
-  try {
-    const { orders } = await api("/api/orders");
-    select.replaceChildren(el("option", { value: "" }, null, orders.length ? `지난 주문 ${orders.length}개 중 고르기` : "지난 주문 없음"));
-    for (const o of orders) {
-      el("option", { value: String(o.order_id) }, select,
-        `#${o.order_id} · ${timeText(o.created_at)} · ${o.material_key || "소재 없음"} · ${o.done}/${o.total_tiles}장 · ${ORDER_STATES[o.status] || o.status}`);
+  let orders = null;
+  try { ({ orders } = await api("/api/orders")); } catch { /* 아래에서 못 읽음으로 표시 */ }
+  for (const [selectId, buttonId, word] of PAST_PICKERS) {
+    const select = byId(selectId);
+    if (!orders) {
+      select.replaceChildren(el("option", { value: "" }, null, `${word}을 못 읽었어요`));
+      select.disabled = true;
+    } else {
+      select.replaceChildren(el("option", { value: "" }, null, orders.length ? `${word} ${orders.length}개 중 고르기` : `${word} 없음`));
+      for (const o of orders) {
+        const failed = o.status !== "completed" && o.last_failed ? " · 실패 → 다시 시도" : "";
+        el("option", { value: String(o.order_id) }, select,
+          `#${o.order_id}${order && order.no === o.order_id ? " (지금)" : ""} · ${timeText(o.created_at)} · ${(o.tile_types || []).join(", ") || o.material_key || ""} · ${o.done}/${o.total_tiles}장 · ${ORDER_STATES[o.status] || o.status}${failed}`);
+      }
+      select.disabled = !orders.length;
     }
-    select.disabled = !orders.length;
-  } catch {
-    select.replaceChildren(el("option", { value: "" }, null, "지난 주문을 못 읽었어요"));
-    select.disabled = true;
+    byId(buttonId).disabled = true;
   }
-  byId("order-open").disabled = true;
 }
-async function openPastOrder() {
-  const no = Number(byId("order-past").value);
+async function openPastOrder(event) {
+  const pick = PAST_PICKERS.find(([, buttonId]) => event && event.currentTarget && event.currentTarget.id === buttonId) || PAST_PICKERS[0];
+  const no = Number(byId(pick[0]).value);
   if (!no || working) return;
   let detail;
   try {
@@ -326,7 +333,7 @@ function renderRun() {
     return;
   }
   const tile = now || tilesState[0];
-  byId("run-title").textContent = `주문 #${order.no} · ${tile.tile_no}번 타일`;
+  byId("run-title").textContent = `주문 #${order.no} · ${tile.tile_no}번 타일` + (tile.status === "failed" || tile.status === "aborted" ? " · 지난번 실패 → 다시 시도" : "");
   drawTile(byId("run-tile"), tile.tile_type);
   el("b", {}, info, `${tile.tile_no}번 타일 · ${shapeLabel(tile.tile_type)}`);
   el("p", {}, info, `자를 선 ${lineCount(tile.tile_type)}개`);
@@ -348,6 +355,7 @@ function showTab(tab) {
   }
   for (const name of ["pick", "sheet", "run"]) byId(`pane-${name}`).hidden = name !== tab;
   sessionStorage.setItem(KEY_TAB, tab);
+  if (!working) void loadPastOrders();   // 12-18: 탭을 바꿀 때 주문 목록(상태·실패)을 새로 읽는다
 }
 
 async function confirmDraft() {
@@ -550,7 +558,8 @@ async function startRun() {
     const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
     await refreshRun();
     for (const [index, line] of batch.lines.entries()) {
-      await post("/api/robot/follow-line", { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2, line_id: line.line_id });
+      const started = await post("/api/robot/follow-line", { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2, line_id: line.line_id });
+      if (started && started.skipped) { showMessage(`선 ${index + 1}: ⚠ ${started.why}`, "warn"); continue; }   // 12-18 지그 옆 아주 짧은 선
       let result = { state: "running", lines: [] };
       let stage = null;
       while (result.state === "running") {
@@ -611,7 +620,9 @@ async function startAuto() {
   try {
     const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
     await refreshRun();
-    await post("/api/robot/task", { lines: batch.lines.map(({ x1, y1, x2, y2, line_id }) => ({ x1, y1, x2, y2, line_id })), confirm: true });
+    const started = await post("/api/robot/task", { lines: batch.lines.map(({ x1, y1, x2, y2, line_id }) => ({ x1, y1, x2, y2, line_id })), confirm: true });
+    // 12-18: 지그 바로 옆의 아주 짧은 선은 서버가 건너뛴다(완료·건너뜀으로 기록) → 남은 부분은 손으로 떼라고 알려 준다
+    const skippedNote = (started && started.skipped && started.skipped.length) ? ` · ⚠ ${started.skipped.join(" / ")}` : "";
     let result = { state: "running", lines: [] };
     let stage = null;
     while (result.state === "running") {
@@ -627,7 +638,7 @@ async function startAuto() {
     await wait(500);   // 서버가 선 결과를 남길 시간
     await refreshRun();
     if (!currentTile()) showMessage(`주문 #${order.no}의 타일을 모두 끝냈어요.`);
-    else { setStep(3); showMessage(`${tile.tile_no}번 타일 자동 공정 끝. 다음 타일은 "자동 공정"을 누르면 공급소에서 집어 와요.`); }
+    else { setStep(3); showMessage(`${tile.tile_no}번 타일 자동 공정 끝${skippedNote}. 다음 타일은 "자동 공정"을 누르면 공급소에서 집어 와요.`, skippedNote ? "warn" : undefined); }
   } catch (error) {
     showRunStage(null);
     working = false;
@@ -654,8 +665,10 @@ async function start() {
   const tab = sessionStorage.getItem(KEY_TAB);
   showTab(order && (tab === "sheet" || tab === "run") ? tab : "pick");
   byId("order-ok").addEventListener("click", confirmDraft);
-  byId("order-past").addEventListener("change", () => { byId("order-open").disabled = !byId("order-past").value; });
-  byId("order-open").addEventListener("click", openPastOrder);
+  for (const [selectId, buttonId] of PAST_PICKERS) {
+    byId(selectId).addEventListener("change", () => { byId(buttonId).disabled = !byId(selectId).value; });
+    byId(buttonId).addEventListener("click", openPastOrder);
+  }
   void loadPastOrders();
   byId("to-run").addEventListener("click", () => showTab("run"));
   byId("order-delete").addEventListener("click", deleteOrder);

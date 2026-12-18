@@ -241,6 +241,7 @@ async function addJob() {
       const { decisions } = await api("/api/robot/jig-check", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: [line] }) });
       if (decisions[0].decision === "blocked") { showMessage(`지그 때문에 못 잘라요: ${decisions[0].why}`, "bad"); return; }
       plunge = decisions[0].decision === "plunge";
+      if (decisions[0].decision === "skip") showMessage(`⚠ ${decisions[0].why} (넣기는 해요)`, "warn");
     } catch (error) {
       showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
       return;
@@ -415,8 +416,9 @@ async function runJobs() {
         await api("/api/robot/task", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ material: matSel || undefined, confirm: true, lines: [] }) });
       } else {
-        await api("/api/robot/follow-line", { method: "POST", headers: { "Content-Type": "application/json" },
+        const started = await api("/api/robot/follow-line", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ x1: job.x1, y1: job.y1, x2: job.x2, y2: job.y2, line_id: job.lineId, material: matSel || undefined, air: air || undefined }) });
+        if (started && started.skipped) { job.status = "done"; render(); showMessage(`⚠ ${started.why}`, "warn"); continue; }   // 12-18 지그 옆 아주 짧은 선
       }
       let result = { state: "running", lines: [] };
       while (result.state === "running") {

@@ -44,6 +44,7 @@ check 9c_데코타일_조각별    0 "STAGE 홈으로"                      pyth
 check 9d_지그쪽끝_자동공정    0 "양쪽 수직 내리기.*STAGE 홈으로|STAGE 홈으로"   python3 auto_process.py --no-supply --lines="60,0,60,150;0,40,150,40"
 check 9e_전부지그_최근매트높이 0 "최근 정상 재단의 매트 높이"  env MS="$CUT/logs/mat_state.json" sh -c 'echo "{\"batch\": \"x\", \"status\": \"ok\", \"material\": \"폼보드\", \"mat_z\": 4.0}" > "$MS" && python3 auto_process.py --no-supply --lines="0,76.88,73.88,76.88;73.88,76.88,147,150"'
 check 9f_전부지그_높이없음   1 "8시간 안에 잰 매트 높이도 없음"     env MS="$CUT/logs/mat_state.json" sh -c 'rm -f "$MS"; python3 auto_process.py --no-supply --lines="0,76.88,73.88,76.88;73.88,76.88,147,150"'
+check 9g_지그옆짧은선_건너뜀  0 "건너뜀 → 남은 부분은 손으로"  python3 auto_process.py --no-supply --lines="0,76.5,150,76.5;61.75,150,61.75,148.47;61.75,148.47,83.72,126.5;83.72,126.5,114.78,126.5;114.78,126.5,136.75,148.47;136.75,148.47,136.75,150"
 check 10_자동공정_1%잃음   0 "STAGE 홈으로"                      env SIM_SPEED=8 SIM_DROP=0.01 python3 auto_process.py --no-supply --lines="0,80,150,80,1;60,0,60,150,2;100,80,100,150,3"
 check 11_이동답잃음        0 "답이 사라짐 → 로봇 상태로 판단: 이동 끝" env SIM_DROP_KIND=reply SIM_DROP_FIRST=move_line:3,move_joint:1 python3 auto_process.py --no-supply --lines=60,0,60,150,2
 check 12_실패뒤_공구정리   2 "ABORT .*공구\(knife\) 정리 후 홈"   env SIM_NO_MATERIAL=1 RLS_ANOMALY=stop FAIL_POLICY=abort python3 auto_process.py --no-supply --lines="60,0,60,150,2;100,80,100,150,3"

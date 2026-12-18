@@ -204,6 +204,14 @@ if LINES and len(LINES) > 1 and CUT_ORDER and "no-order" not in OPT:
 # 첫 선은 지그에 안 걸리는 선으로 (12-18): 양쪽 수직 내리기는 같은 묶음의 앞 선 매트 높이가 있어야 한다
 #   (팀 9cd9c4d: 폼보드는 칼로 윗면을 찾지 않음 → --mat-z·같은 --batch 없는 --plunge 거부). 모든 선이 걸리면 움직이기 전 중단
 _dec = [jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN) for l in LINES]
+if "skip" in _dec and not CHANGE_ONLY:   # 12-18: 지그 바로 옆의 아주 짧은 선은 건너뛴다(웹이 그 선을 완료+건너뜀으로 남김)
+    for l, d in zip(LINES, _dec):
+        if d == "skip":
+            print(f"  경고: ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}) {jig_check.skip_note(*l[:4])}")
+    LINES = [l for l, d in zip(LINES, _dec) if d != "skip"]
+    _dec = [d for d in _dec if d != "skip"]
+    if not LINES:
+        print("중단: 자를 선이 모두 건너뛸 짧은 선이에요"); sys.exit(1)
 if AUTO_PLUNGE and LINES and not CHANGE_ONLY and _dec[0] == "plunge" and not materials.MATERIALS[MAT_NAME].get("top_contact") and "mat-z" not in OPT:
     if "normal" not in _dec:
         # 12-18 사용자 "지그 쪽에서도 폼보드가 잘리게": 모든 선이 지그에 걸린 타일(예: KT-06)은 먼저 높이를 찾을 선이 없어 멈췄다

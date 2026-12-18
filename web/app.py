@@ -475,9 +475,14 @@ def create_app():
         connection = database()
         rows = connection.execute(
             """SELECT o.order_id, o.created_at, o.status, o.material_key, o.total_tiles, o.note,
-                      (SELECT count(DISTINCT b.sheet_no) FROM cut_batches b WHERE b.order_id = o.order_id AND b.status = 'completed') AS done
+                      (SELECT count(DISTINCT b.sheet_no) FROM cut_batches b WHERE b.order_id = o.order_id AND b.status = 'completed') AS done,
+                      (SELECT b.status IN ('failed', 'aborted') FROM cut_batches b WHERE b.order_id = o.order_id
+                        ORDER BY b.batch_id DESC LIMIT 1) AS last_failed,
+                      (SELECT group_concat(i.name, ',') FROM order_items i WHERE i.order_id = o.order_id) AS tile_names
                FROM orders o ORDER BY o.order_id DESC LIMIT 30""").fetchall()
-        return {"orders": [dict(row) for row in rows]}
+        # 12-18: ③ "다른 주문 열기"에 조각 이름·마지막 실패를 보여 준다(실패한 주문을 찾아 다시 시도)
+        return {"orders": [{**dict(row), "last_failed": bool(row["last_failed"]),
+                            "tile_types": (row["tile_names"] or "").split(",")[:4] if row["tile_names"] else []} for row in rows]}
 
     @app.get("/api/orders/<int:order_id>")
     def order_detail(order_id):

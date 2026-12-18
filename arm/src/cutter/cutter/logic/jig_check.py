@@ -3,7 +3,7 @@
 line_cut.py의 '지그(젠가) 간섭 검사'와 같은 식을 함수로 뺀 것. line_cut·auto_process·웹(safe_arm_link.jig_hit)이 같은 판단을 쓰게 한다.
 좌표는 자재 좌표(x 0~w 오른쪽 +, y -h~0, 위가 0). 화면 좌표(y 아래 +)면 y 부호를 바꿔 넘긴다.
   hit(x1, y1, x2, y2, lead, over)  → 걸리면 (이름, px, py, 블록), 아니면 None
-  decide(x1, y1, x2, y2, lead, over) → "normal"(앞당김·연장 그대로) | "plunge"(양쪽 수직 내리기) | "blocked"(자를 수 없음)
+  decide(x1, y1, x2, y2, lead, over) → "normal"(앞당김·연장 그대로) | "plunge"(양쪽 수직 내리기) | "skip"(5mm 이하, 건너뜀) | "blocked"(자를 수 없음)
 """
 import math
 import os
@@ -104,13 +104,25 @@ def hit(x1, y1, x2, y2, lead, over, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None
     return None
 
 
+SKIP_MAX = 5.0   # 12-18: 이만큼(mm) 이하 짧은 선은 못 자르니(지그 옆 수직 내리기·안쪽 끝 처리 모두 안 됨) 타일 전체를 막지 말고 그 선만 건너뛴다(남은 부분은 손으로 뗌)
+
+
+def skip_note(x1, y1, x2, y2):
+    """건너뛸 짧은 선 설명"""
+    return f"{math.hypot(x2 - x1, y2 - y1):.1f}mm 아주 짧은 선이라 건너뜀 → 남은 부분은 손으로 떼세요"
+
+
 def decide(x1, y1, x2, y2, lead, over, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None, margin=None):
     """normal: 앞당김·연장 그대로 자를 수 있음 / plunge: 걸리지만 양쪽 수직 내리기로 자를 수 있음 / blocked: 선이 너무 짧아 못 자름.
     양쪽 수직 내리기는 앞당김·연장 없이 선 위에서만 움직이므로 지그 검사를 하지 않는다(2026-12-17 사용자 결정, line_cut과 같음)"""
+    if math.hypot(x2 - x1, y2 - y1) <= SKIP_MAX:   # 아주 짧은 선은 지그와 상관없이 건너뜀(line_cut이 못 자름)
+        return "skip"
     if hit(x1, y1, x2, y2, lead, over, mat_w, mat_h, keepout, margin) is None:
         return "normal"
     # 12-18: 예전엔 길이만 봤다 → 지그 옆을 따라가는 선도 "plunge"가 되어 line_cut이 지그 검사 없이 그었다. 이제 선 자체도 본다
-    return "blocked" if why_blocked(x1, y1, x2, y2, mat_w, mat_h, keepout, margin) else "plunge"
+    if not why_blocked(x1, y1, x2, y2, mat_w, mat_h, keepout, margin):
+        return "plunge"
+    return "blocked"
 
 
 if __name__ == "__main__" and "--json" in sys.argv:   # 웹이 부름(12-18): stdin [[x1,y1,x2,y2], ...] 화면 좌표 → [{decision, why}]
@@ -119,7 +131,7 @@ if __name__ == "__main__" and "--json" in sys.argv:   # 웹이 부름(12-18): st
     out = []
     for x1, y1, x2, y2 in json.load(sys.stdin):
         d = decide(x1, -y1, x2, -y2, OVERRUN, OVERRUN)
-        out.append({"decision": d, "why": why_blocked(x1, -y1, x2, -y2) if d == "blocked" else None})
+        out.append({"decision": d, "why": why_blocked(x1, -y1, x2, -y2) if d == "blocked" else skip_note(x1, y1, x2, y2) if d == "skip" else None})
     print(json.dumps(out, ensure_ascii=False))
     sys.exit(0)
 

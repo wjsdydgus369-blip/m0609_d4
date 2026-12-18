@@ -112,7 +112,7 @@ def jig_refusal(lines):
                 return f"({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}) 선: {jig_hit(*l[:4])}"
         return None
     for l, d in zip(lines, decisions):
-        if d["decision"] == "blocked":
+        if d["decision"] == "blocked":   # "skip"(지그 옆 아주 짧은 선)은 막지 않는다 → 건너뜀으로 남긴다
             return f"({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}) 선은 지그 때문에 못 잘라요: {d['why']}"
     return None
 
@@ -183,6 +183,13 @@ def follow_line():
     if air and jig_hit(x1, y1, x2, y2):   # 공중 따라가기는 앞당김·연장 그대로 가므로 예전처럼 막는다
         abort(400, description=jig_hit(x1, y1, x2, y2))
     if not air:   # 12-18 지그 쪽까지 자르기: 걸리는 끝은 line_cut --auto-plunge가 수직으로 내려 자른다. 못 자르는 선만 막는다
+        decision = (jig_decisions([[x1, y1, x2, y2]]) or [{}])[0]
+        if decision.get("decision") == "skip":   # 12-18: 지그 옆 아주 짧은 선 → 로봇을 안 움직이고 완료(건너뜀)로 남긴다
+            if line_id is not None:
+                with records.connect(db_path) as connection:
+                    connection.execute("UPDATE strokes SET result = 'skipped' WHERE stroke_pk = ?", (line_id,))
+                    records.finish_line(connection, line_id, "completed", "건너뜀: " + decision["why"])
+            return {"skipped": True, "why": decision["why"]}
         refusal = jig_refusal([[x1, y1, x2, y2]])
         if refusal:
             if line_id is not None:
@@ -255,8 +262,13 @@ def run_task():
             refuse = "선 좌표가 타일 밖이거나 두 점이 같아요."
         if refuse:
             break
+    skipped = []
     if refuse is None and not change:   # 12-18: 지그에 걸리는 끝은 자동 공정이 수직 내리기로 자른다. 못 자르는 선만 막는다
         refuse = jig_refusal([l[:4] for l in lines])
+        decisions = jig_decisions([l[:4] for l in lines]) or []
+        skipped = [(l, d["why"]) for l, d in zip(lines, decisions) if d["decision"] == "skip"]   # 지그 옆 아주 짧은 선은 건너뜀
+        if refuse is None and skipped and len(skipped) == len(lines):
+            refuse = "자를 선이 모두 지그 옆 아주 짧은 선이라 건너뛸 것뿐이에요."
     if refuse is None and material is not None and material not in (cutcell.read_values()[0].get("MATERIALS") or {}):
         refuse = f"소재 '{material}'가 materials.py에 없어요."
     missing = [m for m in task_missing() if not (change and m in ("쓸 부분 자리", "공급소 집기"))]
@@ -297,9 +309,17 @@ def run_task():
             # 새 프로세스 묶음으로 띄운다 → 비상정지 때 자식 line_cut까지 같이 끝낸다(stop_script)
             run["process"] = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR),
                                               start_new_session=True)
+        if skipped and ids:   # 건너뛴 선은 시작할 때 완료(건너뜀)로 남긴다. auto_process도 같은 판단으로 그 선을 뺀다
+            with records.connect(db_path) as connection:
+                for l, why in skipped:
+                    if len(l) > 4:
+                        connection.execute("UPDATE strokes SET result = 'skipped' WHERE stroke_pk = ?", (l[4],))
+                        records.finish_line(connection, l[4], "completed", "건너뜀: " + why)
+            ids = [i for i in ids if i not in {l[4] for l, _ in skipped if len(l) > 4}]
+        run["skipped"] = [why for _, why in skipped]
         if ids:
             threading.Thread(target=_record_auto_when_done, args=(run["process"], run["log"], ids, db_path), daemon=True).start()
-        return {"started": True, "lines": len(lines), "batch_id": batch_id, "material": material}
+        return {"started": True, "lines": len(lines), "batch_id": batch_id, "material": material, "skipped": run["skipped"]}
     finally:
         _start_lock.release()
 
@@ -362,6 +382,7 @@ def pick_place():
         run["air"] = False
         run["pick"] = True
         run["task"] = False
+        run["skipped"] = []
         with open(run["log"], "w") as log:
             run["process"] = subprocess.Popen([sys.executable, "-u", str(PICK_SCRIPT), str(x), str(y), "--hmi"],
                                               stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
@@ -375,6 +396,7 @@ def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None, air=False)
         abort(409, description="로봇이 이미 움직이는 중이에요.")
     run["pick"] = False
     run["task"] = False
+    run["skipped"] = []
     script = AIR_SCRIPT if air else SCRIPT
     if not script.is_file():
         if line_id is not None:
@@ -500,7 +522,7 @@ def follow_line_status():
     lines = read_log(run["log"])
     state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
     return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:], "air": run.get("air", False),
-            "pick": run.get("pick", False), "task": run.get("task", False),
+            "pick": run.get("pick", False), "task": run.get("task", False), "skipped": run.get("skipped") or [],
             "stage": current_stage(lines), "exit_code": code}
 
 

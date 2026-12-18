@@ -79,6 +79,9 @@
       <div id="pane-run" class="order-pane pane-run" role="tabpanel" hidden>
         <section class="order-box run-main">
           <div class="order-box-head"><h2 id="run-title">지금 자를 타일</h2><span class="order-hint">아래 두 버튼만 로봇을 움직여요 · 실제로 재단해요</span></div>
+          <!-- 12-18 다른 주문 열기: 새 주문을 넣으면 지난 주문(실패·작업 중 포함)으로 돌아갈 길이 ③에 없었다 -->
+          <div class="order-past run-past"><select id="run-past" aria-label="다른 주문 열기" disabled><option value="">다른 주문 읽는 중…</option></select>
+            <button id="run-open" class="order-btn make" type="button" disabled title="고른 주문을 ③에서 열어요. 실패한 타일은 그 타일부터 다시 해요. 로봇은 움직이지 않아요.">이 주문 열기</button></div>
           <div class="run-steps"><span>타일 올리기</span><span>재단</span><span class="pending" title="옮기기 기능은 준비 중이에요">옮기기 (준비 중)</span><span>다음 타일</span></div>
           <div id="run-now" class="run-now">
             <svg id="run-tile" class="order-tile" viewBox="-8 -8 166 166" aria-hidden="true"></svg>
