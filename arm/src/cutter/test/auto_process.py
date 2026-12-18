@@ -6,6 +6,7 @@ DSR_ROBOT2 함수만 사용, def/class 없음. raw 서비스는 승인된 move_s
 
 사용: python3 auto_process.py --lines="x1,y1,x2,y2[,line_id];..." [--material=이름] [--batch=묶음] [--cut-vel=mm/s] [--check]
       [--cut-vel=mm/s]                     끌기 속도만 바꿔 line_cut.py에 그대로 넘김(웹 조건 튜닝 적용, 12-18). 범위는 params.CUT_VEL_RANGE
+      [--auto-plunge | --no-auto-plunge]   지그에 걸리는 선을 양쪽 수직 내리기로 자를지(기본 params.AUTO_PLUNGE). 끄면 걸리는 선이 있을 때 움직이기 전 중단
       [--no-supply]                        자재를 사람이 올려 둠(공급소 집기·지그 놓기 뺌)
       python3 auto_process.py --probe-knife  커터칼 집는 자리 확인: (흡착 그리퍼를 쥐고 있으면 내려놓고) 빈 손으로 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
       python3 auto_process.py --grab-knife 커터칼 집기만: 빈 손일 때 커터칼 TCP로 바꾸고 보관 자리에서 집는다(흡착 그리퍼 자리로는 가지 않음). 무엇을 쥐고 있으면 움직이지 않음
@@ -38,12 +39,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGIC = os.path.join(HERE, "..", "cutter", "logic")
 LOGS = os.path.join(HERE, "..", "logs")
 sys.path.insert(0, LOGIC)
-from params import (CUT_VEL_RANGE, PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_MIN_Z, PAD_CHUNK,
+from params import AUTO_PLUNGE as AUTO_PLUNGE_DEFAULT
+from params import (CUT_VEL_RANGE, PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_MIN_Z,
                     PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PAD_HOLD_S, PLACE_STACK_HOLD_S, PLACE_STACK_ABOVE,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, TOOL_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
                     PIECE_GAP, PIECE_MIN_AREA, PAD_RADIUS, END_TOOL, SUPPLY_ABOVE, APPROACH_ABOVE, PAD_SURFACE_Z,
                     PAD_PUT_SOFT_Z, PAD_PUT_VEL, PAD_PUT_ACC, PAD_PUT_STX,
-                    J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC, PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
+                    J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
 from positions import (TOOL_KNIFE_STORE, TOOL_PAD_STORE, KEEP_PLACE_XY, DISCARD_PLACE_XY, AUTO_LINES, MATERIAL,
                        PAD_STORE_SIDE, JIG_KEEPOUT, HOME_POSJ, MATERIAL_PICK_TOP)
 import materials
@@ -65,6 +67,9 @@ CHANGE_ONLY = "change" in OPT or PROBE or PUT_ONLY or GRAB_KNIFE
 if not LINES and not CHANGE_ONLY:   # 선을 안 주면 고정 선(positions.AUTO_LINES, 사용자 12-17)
     LINES = [list(map(float, l)) for l in AUTO_LINES]
 SUPPLY = not CHANGE_ONLY and "no-supply" not in OPT
+AUTO_PLUNGE = AUTO_PLUNGE_DEFAULT or "auto-plunge" in OPT   # 지그에 걸리는 선을 양쪽 수직 내리기로 자름(12-18 옮김, 기본 params.AUTO_PLUNGE). --no-auto-plunge면 끔
+if "no-auto-plunge" in OPT:
+    AUTO_PLUNGE = False
 CUT_VEL_OPT = []                        # --cut-vel: 움직이기 전에 범위를 보고 line_cut.py에 그대로 넘긴다(12-18)
 if "cut-vel" in OPT:
     try:
@@ -144,6 +149,25 @@ for k, (px, py, kind, area, clr, jig_len) in enumerate(PIECES):
           + (" → 부스러기, 안 집음" if kind == "skip" else (f" (흡착판 반지름 {PAD_RADIUS:g}mm보다 좁음 — 놓칠 수 있음)" if clr < PAD_RADIUS else "")))
 if KEEP:
     print("  집는 순서(지그 없는 쪽부터): " + " → ".join(f"조각 {PIECES.index(p) + 1}" for p in KEEP))
+# 지그 간섭 분기 (시연 묶음 12-17에서 옮김 12-18, 사용자 "지그 간섭 일어나면 분기 나누는 코드 실제 동작에 반영"):
+#   선마다 jig_check.decide → normal(그대로) | plunge(양쪽 수직 내리기, line_cut에 --auto-plunge를 넘김) | blocked(너무 짧아 못 자름 → 움직이기 전 중단).
+#   양쪽 수직 내리기 선은 같은 묶음 앞 선의 매트 높이를 다시 써야 하므로(폼보드는 칼로 윗면을 안 찾음) 첫 선은 지그에 안 걸리는 선으로 바꾼다
+import jig_check
+from positions import OVERRUN
+_dec = [jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN) for l in LINES]
+if AUTO_PLUNGE and LINES and not CHANGE_ONLY and _dec[0] == "plunge" and not materials.MATERIALS[MAT_NAME].get("top_contact") and "mat-z" not in OPT:
+    if "normal" not in _dec:
+        print(f"중단: 모든 선이 지그에 걸려 매트 높이를 먼저 찾을 선이 없음 ({MAT_NAME}은 칼로 윗면을 찾지 않음) → 지그에 안 걸리는 선을 하나 넣거나 --mat-z"); sys.exit(1)
+    _i = _dec.index("normal")
+    LINES.insert(0, LINES.pop(_i)); _dec.insert(0, _dec.pop(_i))
+    print(f"  첫 선을 {_i + 1}번째 선으로 바꿈: 양쪽 수직 내리기 선은 앞 선의 매트 높이를 다시 써야 해서")
+for l, _jd in zip(LINES, _dec):
+    if _jd != "normal":
+        print(f"  선 ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}): 지그 간섭 → " + ("양쪽 수직 내리기(--plunge)로 자름" if _jd == "plunge" else "너무 짧아 자를 수 없음"))
+if not CHANGE_ONLY and not AUTO_PLUNGE and "plunge" in _dec:
+    print("중단: 지그에 걸리는 선이 있음 (움직이지 않음). 양쪽 수직 내리기로 자르려면 --auto-plunge 또는 params.AUTO_PLUNGE = True"); sys.exit(1)
+if not CHANGE_ONLY and "blocked" in _dec:
+    print("중단: 지그에 걸리고 양쪽 수직 내리기에도 짧은 선이 있음 (움직이지 않음)"); sys.exit(1)
 MISSING = [n for n, v in (("TOOL_KNIFE_STORE(커터칼 보관)", TOOL_KNIFE_STORE), ("TOOL_PAD_STORE(흡착 그리퍼 보관)", TOOL_PAD_STORE),
                           ("KEEP_PLACE_XY(쓸 부분 자리)", KEEP_PLACE_XY), ("MATERIAL_PICK_TOP(자재 집기)", MATERIAL_PICK_TOP))
            if v is None and not (CHANGE_ONLY and ("KEEP" in n or "MATERIAL_PICK" in n)) and not (not SUPPLY and "MATERIAL_PICK" in n)]
@@ -300,7 +324,7 @@ while i < len(STEPS):
             print(f"STAGE {NAME}: ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g})", flush=True)
             os.makedirs(LOGS, exist_ok=True)
             lpath = os.path.join(LOGS, f"auto_line_{os.getpid()}_{lid if lid is not None else NAME.split()[1].replace('/', 'of')}.log")
-            cmd = [sys.executable, "-u", os.path.join(LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={MAT_NAME}"] + CUT_VEL_OPT \
+            cmd = [sys.executable, "-u", os.path.join(LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={MAT_NAME}"] + CUT_VEL_OPT + (["--auto-plunge"] if AUTO_PLUNGE else []) \
                 + [f"--batch={OPT.get('batch') or 'auto_' + str(os.getpid())}"]   # 묶음 이름이 없으면 실행마다 스스로 만든다 → 둘째 선부터 앞 선 매트 높이를 다시 씀(접촉 다시 안 찾음)
             print(f"LINE_START {lid}", flush=True)
             with open(lpath, "w") as lf:
@@ -432,7 +456,7 @@ while i < len(STEPS):
                 result = f"{NAME}_move_{r}"; break
             if STK:   # 순응 제어를 켠 뒤 공중 힘을 잰다 (켤 때 힘 값이 바뀔 수 있음)
                 rc = task_compliance_ctrl(stx=PAD_PUT_STX, time=0)
-                print(f"  순응 제어 켬 {rc} (강성 {PAD_PUT_STX}), 닿을 때까지 {PAD_DOWN_VEL}mm/s로 {PAD_CHUNK:g}mm씩", flush=True)
+                print(f"  순응 제어 켬 {rc} (강성 {PAD_PUT_STX}), 닿을 때까지 {PAD_DOWN_VEL}mm/s로 한 번에", flush=True)
                 if rc != 0:
                     release_compliance_ctrl(); result = f"{NAME}_compliance_{rc}"; break
             wait(0.3)
@@ -448,9 +472,11 @@ while i < len(STEPS):
                 if r != 0:
                     result = f"{NAME}_move_{r}"; break
                 z = FLOOR
-            while touched == "none" and z > z_low + 0.01:
-                z = max(z - PAD_CHUNK, z_low)
-                amovel(posx([bx, by, z] + ORI), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
+            # 12-18 사용자 "집기·쌓기 모두 한 번에": 멈출 높이(z_low)까지 amovel 한 번으로 내리며 힘을 계속 본다 (material_grip 자재 집기와 같은 방식)
+            #   전: PAD_CHUNK 3mm씩 끊어 내림(12-17, 정지가 안 통해도 3mm 이상 안 내려가게) → 3mm마다 섰다 가며 힘이 튐(31N), 요청이 많음
+            #   주의: 이제 정지(move_stop)가 끝내 안 통하면 z_low까지 내려간다. 정지는 별도 콜백 그룹이라 동기 이동에도 막히지 않음(12-18 가상 시험)
+            if touched == "none" and z > z_low + 0.01:
+                amovel(posx([bx, by, z_low] + ORI), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
                 wait(0.05)
                 while check_motion() != 0:
                     f = get_tool_force(DR_BASE)
@@ -461,24 +487,12 @@ while i < len(STEPS):
                         touched = "force_limit"
                     if touched != "none":
                         if not safety.quick_stop():
-                            # move_stop 응답 없음(12-17 여러 번). 한 번에 PAD_CHUNK mm까지만 명령했으므로 곧 스스로 멈춘다 (사용자 12-17 18:1x)
-                            #   → 동작이 끝나기를 기다린 뒤 힘을 다시 본다. 끝났고 힘이 한계 안이면 그대로 이어가고, 아니면 지금처럼 중단
-                            tw = time.monotonic()
-                            while check_motion() != 0 and time.monotonic() - tw < PAD_STOP_SETTLE_S:
-                                wait(0.02)
-                            moving = check_motion() != 0
-                            f = get_tool_force(DR_BASE)
-                            dz, side = f[2] - base[2], math.hypot(f[0] - base[0], f[1] - base[1])
-                            print(f"  move_stop 응답 없음 → 남은 동작 {'안 끝남' if moving else '끝남'} ({time.monotonic() - tw:.1f}초), 힘 변화 수직 {dz:.1f}N 수평 {side:.1f}N")
-                            if moving:
-                                touched = "stop_failed"
-                            elif abs(dz) >= PAD_STOP_FZ_MAX or side >= PAD_SIDE_MAX:   # 남은 거리를 더 누른 만큼 수직 힘은 PAD_STOP_FZ_MAX까지 본다
-                                touched = "force_limit"
+                            print(f"  move_stop 응답 없음: 힘 변화 수직 {dz:.1f}N 수평 {side:.1f}N → 정지 실패로 끝냄(더 움직이지 않음)", flush=True)
+                            touched = "stop_failed"
                         break
-                if touched == "stop_failed":
-                    break
-                while check_motion() != 0:
-                    wait(0.01)
+                if touched != "stop_failed":
+                    while check_motion() != 0:
+                        wait(0.01)
             if touched == "stop_failed":
                 result = "stop_failed"; break   # 정지 실패면 순응 제어도 건드리지 않고 그대로 (아래에서 움직이지 않음)
             q, _ = get_current_posx(DR_BASE)
