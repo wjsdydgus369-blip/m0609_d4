@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로봇 자동 공정 흐름 (코드 기준)</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --line: #d9dee5; --text: #1d2430; --muted: #66707e;
+    --web: #2f6fdb; --web-bg: #eaf1fd;
+    --robot: #1f8f50; --robot-bg: #e7f6ed;
+    --human: #d9790b; --human-bg: #fff2e0;
+    --check: #5d6878; --check-bg: #eef0f3;
+    --fail: #d63b3b; --fail-bg: #fdecec;
+    --skip: #a46a00; --skip-bg: #fff6d6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Pretendard", "Noto Sans KR", system-ui, sans-serif; }
+  header { padding: 24px 32px 8px; max-width: 1180px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  .sub { color: var(--muted); margin: 0; }
+  .src { font: 12px/1.4 ui-monospace, "D2Coding", monospace; color: var(--muted); }
+  main { max-width: 1180px; margin: 0 auto; padding: 8px 32px 48px; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0 4px; font-size: 13px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 14px; border-radius: 4px; border: 2px solid; }
+
+  .tabs { display: flex; gap: 6px; margin: 18px 0 14px; border-bottom: 1px solid var(--line); }
+  .tabs button { border: 0; background: none; padding: 10px 16px; font: inherit; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--text); border-color: var(--web); }
+  .panel[hidden] { display: none; }
+
+  .callout { background: var(--human-bg); border: 1px solid #f1c27d; border-radius: 10px; padding: 12px 16px; margin: 0 0 18px; }
+  .callout b { color: #8a4a00; }
+  .callout.info { background: var(--web-bg); border-color: #b5cdf5; }
+  .callout.info b { color: #1d4fa8; }
+
+  /* 흐름: 왼쪽 = 정상 진행, 오른쪽 = 실패·분기 */
+  .flow { display: flex; flex-direction: column; align-items: stretch; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+  .row + .row { margin-top: 0; }
+  .node { position: relative; background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 10px 14px 10px 14px; }
+  .node h3 { margin: 0 0 2px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .node p { margin: 2px 0 0; color: #3a4350; font-size: 13.5px; }
+  .node ul { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; color: #3a4350; }
+  .node .src { display: block; margin-top: 4px; }
+  .num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; font-size: 12px; font-weight: 800; color: #fff; }
+  .web    { border-color: var(--web);   background: var(--web-bg); }   .web .num   { background: var(--web); }
+  .robot  { border-color: var(--robot); background: var(--robot-bg); } .robot .num { background: var(--robot); }
+  .human  { border-color: var(--human); background: var(--human-bg); } .human .num { background: var(--human); }
+  .check  { border-color: var(--check); background: var(--check-bg); border-style: dashed; } .check .num { background: var(--check); }
+  .tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 8px; background: rgba(0,0,0,.07); color: #333; }
+
+  /* 아래 화살표 */
+  .arrow { height: 26px; position: relative; }
+  .arrow::before { content: ""; position: absolute; left: 34px; top: 2px; bottom: 8px; width: 2px; background: #9aa4b2; }
+  .arrow::after { content: ""; position: absolute; left: 29px; bottom: 2px; border: 6px solid transparent; border-top: 8px solid #9aa4b2; border-bottom: 0; }
+  .arrow.loop::before { background: repeating-linear-gradient(#9aa4b2 0 5px, transparent 5px 9px); }
+  .arrow-label { position: absolute; left: 48px; top: 3px; font-size: 12px; color: var(--muted); }
+
+  /* 오른쪽 분기 */
+  .side { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+  .br { position: relative; border-radius: 10px; padding: 7px 11px; font-size: 13px; border: 1.5px solid; }
+  .br::before { content: "←"; position: absolute; left: -16px; top: 6px; color: #9aa4b2; font-weight: 700; }
+  .br b { display: block; font-size: 13px; }
+  .br.fail { background: var(--fail-bg); border-color: var(--fail); }
+  .br.fail b { color: var(--fail); }
+  .br.skip { background: var(--skip-bg); border-color: #d9a400; }
+  .br.skip b { color: var(--skip); }
+  .br.note { background: #fff; border-color: var(--line); }
+  .br.note::before { content: "·"; }
+
+  /* 반복 묶음 */
+  .group { border: 2px dashed #b6bfcc; border-radius: 14px; padding: 12px 12px 4px; margin: 0; background: rgba(255,255,255,.5); }
+  .group > .glabel { font-size: 12px; font-weight: 800; color: var(--muted); margin: -2px 0 8px; display: flex; gap: 8px; align-items: center; }
+  .group > .glabel .tag { background: #e3e7ee; }
+
+  /* 타일 1장 한눈에 */
+  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 4px 0 22px; }
+  .chip { border: 2px solid; border-radius: 10px; padding: 8px 10px; font-size: 13px; position: relative; min-height: 74px; }
+  .chip b { display: block; padding-right: 12px; font-size: 13.5px; margin-bottom: 2px; }
+  .chip small { color: #4a5360; }
+  .chip.robot { border-color: var(--robot); background: var(--robot-bg); }
+  .chip.human { border-color: var(--human); background: var(--human-bg); }
+  .chip.web { border-color: var(--web); background: var(--web-bg); }
+  .chip .k { position: absolute; top: 6px; right: 8px; font-size: 11px; color: var(--muted); font-weight: 700; }
+
+  table { border-collapse: collapse; width: 100%; background: #fff; border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: #eef1f5; font-size: 12.5px; color: #4a5360; }
+  td code, p code, li code { font: 12.5px ui-monospace, "D2Coding", monospace; background: #eef1f5; padding: 0 4px; border-radius: 4px; }
+  h2 { font-size: 18px; margin: 26px 0 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>로봇 자동 공정 흐름 — 코드 기준</h1>
+  <p class="sub">설명 문서가 아니라 <b>코드</b>를 읽고 그 순서대로 그렸습니다. 기준: 팀원 dev/arm <code>86da278</code>(12-18 실기 반영 좌표 · 자동 공정 + 요청 감시)을 단계 · 예외별로 나눈 <b>dev/arm-modular <code>a3a1cbb</code></b>(동작 · 출력은 그대로), 2026-12-18.</p>
+  <p class="src">cutter/logic/auto_process.py · auto_plan.py · auto_pieces.py · auto_steps.py · auto_faults.py · safety.py · line_cut.py · test/material_grip.py  (경로: safe_arm/arm/src/cutter/)</p>
+  <div class="legend">
+    <span><i style="border-color:var(--web);background:var(--web-bg)"></i>웹 · 서버</span>
+    <span><i style="border-color:var(--robot);background:var(--robot-bg)"></i>로봇이 움직임</span>
+    <span><i style="border-color:var(--human);background:var(--human-bg)"></i>사람이 할 일</span>
+    <span><i style="border-color:var(--check);background:var(--check-bg);border-style:dashed"></i>검사 · 계산 (움직이지 않음)</span>
+    <span><i style="border-color:var(--fail);background:var(--fail-bg)"></i>멈춤 · 끝</span>
+    <span><i style="border-color:#d9a400;background:var(--skip-bg)"></i>건너뛰고 이어감</span>
+  </div>
+</header>
+
+<main>
+  <div class="callout">
+    <b>로봇 노트북에 설치된 코드는 아직 옛 것(61f7bef)입니다.</b> 이 그림은 새 코드(86da278 + 모듈화) 기준이라, 설치하기 전에는 주문서 "작업 시작"이 <b>옛 순서</b>(옛 공구 자리 · 흡착 그리퍼로 공급소 판 집기)로 돕니다.
+    팀원 커밋 메시지: 새 순서 전체를 12-18 11:55 실제 로봇에서 402초에 끝까지 돌림. 단 <code>PAD_GRAB_EXTRA_LIFT</code>(흡착 그리퍼 집고 50 mm 더 올림)와 요청 감시(<code>safety.watch</code>)는 가상 로봇에서만 확인.
+  </div>
+
+  <div class="tabs" role="tablist">
+    <button role="tab" aria-selected="true" data-tab="t1">① 타일 1장 (자동 공정)</button>
+    <button role="tab" aria-selected="false" data-tab="t2">② 선 하나 자르기 (line_cut)</button>
+    <button role="tab" aria-selected="false" data-tab="t4">③ 코드 지도 (어느 파일이 무엇)</button>
+    <button role="tab" aria-selected="false" data-tab="t3">④ 실패하면? · 웹이 읽는 줄</button>
+  </div>
+
+  <!-- ① 자동 공정 -->
+  <section class="panel" id="t1">
+    <h2>한눈에 — 타일 1장 (빈 손에서 시작)</h2>
+    <div class="strip">
+      <div class="chip web"><span class="k">0</span><b>작업 시작</b><small>주문서 ③ 타일 1장</small></div>
+      <div class="chip robot"><span class="k">1</span><b>세워진 판 쥐기</b><small>빈 그리퍼, 한 번에 내림</small></div>
+      <div class="chip robot"><span class="k">2</span><b>Ry +45° 기울여 지그에 놓기</b><small>지그 높이까지, 열고 3초 → 홈</small></div>
+      <div class="chip robot"><span class="k">3</span><b>커터칼 집기</b><small>칼 보관 자리</small></div>
+      <div class="chip robot"><span class="k">4</span><b>선마다 재단</b><small>line_cut.py</small></div>
+      <div class="chip robot"><span class="k">5</span><b>칼 보관 → 흡착 그리퍼 집기</b><small>집고 50 mm 더 올림</small></div>
+      <div class="chip robot"><span class="k">6</span><b>조각마다 옮기기</b><small>쌓이는 높이 기억</small></div>
+      <div class="chip robot"><span class="k">7</span><b>흡착 그리퍼 보관</b><small>순응 제어로 천천히</small></div>
+      <div class="chip robot"><span class="k">8</span><b>홈</b><small>관절 [0,0,90,0,90,0]</small></div>
+    </div>
+    <div class="callout info"><b>사람이 판을 끼우는 단계는 코드에 없습니다.</b> 2번에서 로봇이 판을 지그 높이까지 내려 직접 놓고(닿으면 그 자리에서 멈추고 놓음) 홈으로 간 뒤, 곧바로 3번(칼 집기)으로 넘어갑니다. 기다리는 신호도 없어요.</div>
+
+    <h2>자세히</h2>
+    <div class="flow">
+
+      <div class="row">
+        <div class="node web"><h3><span class="num">W</span>웹: 주문서 ③ "작업 시작"</h3>
+          <p>서버가 묶음 저장 → <code>cutter/logic/auto_process.py --lines="x1,y1,x2,y2,선번호;…" --batch= --material= [--cut-vel=]</code> 실행 (로봇 폴더에 아직 없으면 <code>test/auto_process.py</code>). 페이지를 옮겨도 서버가 끝까지 지켜봄.</p>
+          <span class="src">web/safe_arm_link.py AUTO_SCRIPT · _auto()</span></div>
+        <div class="side">
+          <div class="br fail"><b>시작 안 함 (로봇 안 움직임)</b>선이 지그에 걸림 · 다른 작업 중 · 로봇 미연결 · 소재 재단 값 없음</div>
+        </div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">1</span>인자 검사 <span class="tag">로봇 연결 전</span></h3>
+          <ul><li>소재가 <code>materials.py</code>에 있는지</li><li>선 좌표가 판(150×150) 안인지, 선마다 4~5개 값인지</li><li><code>--cut-vel</code>이 2.5~15 mm/s 안인지</li></ul>
+          <span class="src">auto_plan.options()</span></div>
+        <div class="side"><div class="br fail"><b>종료 코드 1</b>움직이기 전에 끝</div></div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">2</span>조각 나누기 · 집는 순서 계산</h3>
+          <ul><li>판을 1 mm 칸으로 나눔. 선에서 1 mm 안(<code>PIECE_GAP</code>)은 칼 자국</li>
+            <li>이어진 칸끼리 조각 1개. 300 mm² 미만(<code>PIECE_MIN_AREA</code>)은 부스러기 → 안 집음</li>
+            <li>집는 점 = 조각 안에서 가장자리 · 칼 자국에서 가장 먼 칸</li>
+            <li>순서 = <b>지그 블록에 닿는 변이 짧은 조각부터</b></li></ul>
+          <span class="src">auto_pieces.split() · report()</span></div>
+        <div class="side">
+          <div class="br note">흡착판 반지름 10 mm보다 좁은 조각은 "놓칠 수 있음"만 출력</div>
+          <div class="br fail"><b>종료 코드 1</b>필요한 좌표가 positions.py에 없음 (칼 · 흡착 보관 자리, 쓸 부분 자리, 자재 집기 자리)</div>
+        </div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">3</span>로봇 연결 · 요청 감시 켜기 · 쥔 공구 판단</h3>
+          <ul><li><code>safety.connect</code> → <b>요청 감시</b>(<code>safety.watch</code>): 이후 로봇에 보내는 모든 요청에 시간 제한 · 다시 보내기 (④ 탭)</li>
+            <li>로봇이 대기 상태(<code>robot_state 1</code>)인지</li>
+            <li>그리퍼 출력 "닫기만 켜짐" = 공구를 쥠 → TCP 이름으로 구분: <code>knife_tmp</code> = 칼, <code>GripperDA_v2</code> = 흡착 그리퍼. 그 밖 = 빈 손</li>
+            <li>지그 좌표계 등록 → <b>단계 목록을 먼저 다 만든 뒤</b> 차례로 실행</li></ul>
+          <span class="src">auto_process.py 3) · auto_faults.held_tool() · auto_plan.steps()</span></div>
+        <div class="side">
+          <div class="br fail"><b>종료 코드 1</b>대기 상태 아님 · 닫혔는데 TCP로 어느 공구인지 모름 · 지그 좌표계 실패</div>
+          <div class="br fail"><b>종료 코드 5</b>첫 요청부터 드라이버가 답하지 않음</div>
+        </div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="group">
+        <div class="glabel">단계 실행 <span class="tag">tool · touch · cut 단계 앞마다: 공중(베이스 z 140)으로 올림 + 6축 범위 검사 (auto_steps.j6_guard)</span></div>
+
+        <div class="row">
+          <div class="node robot"><h3><span class="num">4</span>(공구를 쥐고 있으면) 먼저 제자리에 내려놓기</h3>
+            <p>자재는 빈 그리퍼로 집으므로, 칼이나 흡착 그리퍼를 쥐고 있으면 그 공구 TCP로 바꾸고 보관 자리에 놓음(열기).</p>
+            <span class="src">auto_plan.steps() SUPPLY · auto_steps.tcp() · tool()</span></div>
+          <div class="side"><div class="br fail"><b>그대로 끝 (종료 코드 2)</b>TCP · 툴 체인지 실패</div></div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="group" style="background:#fff">
+          <div class="glabel">자재 집어 지그에 놓기 <span class="tag">"grip" 단계 = test/material_grip.py를 따로 실행 · 로그 logs/auto_grip_PID.log</span></div>
+          <div class="row">
+            <div class="node robot"><h3><span class="num">5</span>세워진 판 쥐기</h3>
+              <ul><li>빈 손 확인 → 수동 모드에서 TCP <code>GripperDA_v2</code> → 자동 모드</li>
+                <li>집을 자리(<code>MATERIAL_PICK_TOP</code>) 위 <b>50 mm</b>로 (거치는 점 없음, <code>MATERIAL_PICK_SIDE</code> = [0, 0]) → <b>그리퍼 열기</b></li>
+                <li>집을 높이까지 <b>한 번에</b>(amovel) 내리며 힘 감시 — <b>8 N</b>(<code>MATERIAL_CONTACT_DN</code>) 넘게 닿으면 얹힌 것</li>
+                <li><b>그리퍼 닫기</b> → 곧게 <b>80 mm</b> 들어 올림 (고정판에서 빠져 거치대 기둥 위로)</li></ul>
+              <span class="src">material_grip.py 3) · params MATERIAL_APPROACH_ABOVE 50 · MATERIAL_LIFT_ABOVE 80</span></div>
+            <div class="side">
+              <div class="br fail"><b>종료 코드 2</b>내리다 닿음(손가락이 판 윗변 · 고정판에 얹힘) → 집을 자리 위로 올리고 끝</div>
+              <div class="br fail"><b>종료 코드 4</b>정지 명령이 안 먹음</div>
+            </div>
+          </div>
+          <div class="arrow"></div>
+          <div class="row">
+            <div class="node robot"><h3><span class="num">6</span>Ry +45° 기울여 지그에 놓기 → 홈</h3>
+              <ul><li>판 아랫변이 공중 높이(z 140)에 오도록 곧게 올림 (쥔 점에서 아랫변 116 mm, <code>MATERIAL_GRIP_FROM_BOTTOM</code> — 코드 주석: 추정)</li>
+                <li>공중에서 툴 좌표 <b>Ry +45°</b> (<code>MATERIAL_TILT_RY</code>, 12-18 실기 확인)</li>
+                <li>판이 누웠을 때 가운데가 지그 정중앙에 오는 점 위로 → 가장 낮은 변이 <b>지그 윗면 + 3 mm</b>까지 <b>한 번에</b> 내림. 도중에 닿으면 그 자리에서 멈춤(실패 아님)</li>
+                <li><b>그리퍼 열기</b> → <b>3초</b> → 곧게 50 mm 올림 → 홈(<code>HOME_POSJ</code>)</li></ul>
+              <span class="src">material_grip.py 5) · params MATERIAL_RELEASE_GAP 3 · RELEASE_WAIT_S 3 · AFTER_LIFT 50</span></div>
+            <div class="side">
+              <div class="br fail"><b>종료 코드 2 · 판을 쥔 채 멈춤</b>쥔 뒤에 실패하면 움직이지 않고 그대로 둠</div>
+              <div class="br fail"><b>자동 공정도 그대로 끝</b>grip 단계 실패는 건너뛰지 않음</div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="row">
+          <div class="node robot"><h3><span class="num">7</span>커터칼 집기</h3>
+            <p>TCP를 칼(<code>knife_tmp</code>)로 → 칼 보관 자리 <code>[369.55, 118.29, 63.50]</code> 위 50 mm → <b>그리퍼 열기</b> → 곧게 내림 → <b>닫기</b> → 출력 확인 → 50 mm 올림.</p>
+            <span class="src">auto_steps.tcp() · tool() · positions.TOOL_KNIFE_STORE</span></div>
+          <div class="side"><div class="br fail"><b>그대로 끝 (종료 코드 2)</b>TCP · 툴 체인지 실패는 건너뛰지 않음 — 쥔 공구가 틀어지면 다음 자리에서 부딪히므로</div></div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="group" style="background:#fff">
+          <div class="glabel">선마다 반복 <span class="tag">선 1 → 선 N</span></div>
+          <div class="row">
+            <div class="node robot"><h3><span class="num">8</span>절단 k/N — <code>line_cut.py</code> 실행</h3>
+              <p><code>line_cut.py x1 y1 x2 y2 --hmi --material= [--cut-vel=] --batch=</code>. 같은 묶음이라 <b>둘째 선부터는 첫 선의 매트 높이를 다시 씀</b>. 자세한 건 ② 탭.</p>
+              <p>앞뒤로 <code>LINE_START 선번호</code> / <code>LINE_RESULT 선번호 종료코드 PID 로그</code> 출력 → 웹이 선마다 기록.</p>
+              <span class="src">auto_steps.cut()</span></div>
+            <div class="side">
+              <div class="br skip"><b>건너뛰고 다음 선</b>line_cut 실패(종료 코드 1 · 2 · 3) → 올리고 이어감</div>
+              <div class="br fail"><b>그대로 끝</b>line_cut 종료 코드 4 = 정지 실패 · 5 = 드라이버 답 없음(12-18 사용자 결정)</div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="row">
+          <div class="node robot"><h3><span class="num">9</span>커터칼 보관 → 흡착 그리퍼 집기</h3>
+            <ul><li>칼 보관: 자리 위 50 mm → 곧게 내림 → 열기 → 올림</li>
+              <li>TCP <code>GripperDA_v2</code> → 흡착 그리퍼 자리 <code>[548.72, 183.85, 87.28]</code> 위 50 mm → 열기 → 내림 → 닫기 → 50 mm 올림 → <b>50 mm 더</b>(<code>PAD_GRAB_EXTRA_LIFT</code>, 실기 미확인)</li>
+              <li>옮길 조각이 하나도 없으면 칼만 내려놓고 홈으로</li></ul>
+            <span class="src">auto_steps.tool() · positions.TOOL_PAD_STORE</span></div>
+          <div class="side"><div class="br fail"><b>그대로 끝 (종료 코드 2)</b>툴 체인지 실패</div></div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="group" style="background:#fff">
+          <div class="glabel">조각마다 반복 <span class="tag">지그 없는 쪽 조각부터</span></div>
+          <div class="row">
+            <div class="node robot"><h3><span class="num">10</span>옮기기 k — 집기 → 놓기</h3>
+              <ul><li><b>집기</b>: 집는 점 위(지금 높이가 더 높으면 그 높이로) → z 84까지 빠르게 → 3 mm씩 힘 보며 내림 → 닿으면 <b>1초</b> → 올림</li>
+                <li><b>놓기</b>: 쓸 부분 자리 <code>KEEP_PLACE_XY [562, −128]</code> 위 → <b>순응 제어</b> 켜고 힘 보며 내림 → 닿은 z <b>기억</b> → <b>3초</b> → 순응 해제 → 올림</li>
+                <li>다음 조각 놓기는 <b>지난번 닿은 z + 판 두께 + 5 mm</b>부터 시작 (쌓인 높이)</li></ul>
+              <span class="src">auto_steps.touch() · _descend() · params PAD_HOLD_S 1 · PLACE_STACK_HOLD_S 3 · PLACE_STACK_ABOVE 5</span></div>
+            <div class="side">
+              <div class="br skip"><b>건너뛰고 다음 단계</b>안 닿음 · 힘 한계 · 순응 제어 실패 · 공구가 아래를 안 봄</div>
+              <div class="br fail"><b>그대로 끝 (종료 코드 4)</b>정지 명령이 안 먹고 로봇이 아직 움직임</div>
+              <div class="br note">버릴 조각 자리 <code>DISCARD_PLACE_XY</code>는 아직 없음 → 모든 조각 = 쓸 부분</div>
+            </div>
+          </div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="row">
+          <div class="node robot"><h3><span class="num">11</span>흡착 그리퍼 보관 (빈 손)</h3>
+            <p><code>END_TOOL = "none"</code> → 자리 위 50 mm → 자리 위 10 mm까지 위치 제어 → <b>순응 제어</b>로 천천히 내려놓기 → 열기 → 순응 해제 → 올림.</p>
+            <span class="src">auto_steps.tool() · params END_TOOL · PAD_PUT_SOFT_Z 10</span></div>
+          <div class="side"><div class="br fail"><b>그대로 끝 (종료 코드 2)</b>툴 체인지 실패</div></div>
+        </div>
+        <div class="arrow"></div>
+
+        <div class="row">
+          <div class="node robot"><h3><span class="num">12</span>홈</h3>
+            <p>공중으로 올린 뒤 관절 이동(10 도/s)으로 <code>HOME_POSJ</code> [0, 0, 90, 0, 90, 0]. 관절마다 1도 넘게 어긋나면 실패.</p>
+            <span class="src">auto_steps.home()</span></div>
+          <div class="side"><div class="br fail"><b>그대로 끝 (종료 코드 2)</b>홈 이동 실패</div></div>
+        </div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">끝</span>상승 · 종료 코드</h3>
+          <table>
+            <tr><th>코드</th><th>뜻</th></tr>
+            <tr><td>0</td><td>모든 단계 끝, 건너뛴 것 없음</td></tr>
+            <tr><td>1</td><td>움직이기 전에 끝</td></tr>
+            <tr><td>2</td><td>끝까지 갔지만 건너뛴 단계가 있음 · 또는 중간에 멈춤(올린 뒤)</td></tr>
+            <tr><td>4</td><td>정지 실패 (움직이지 않고 끝)</td></tr>
+            <tr><td>5</td><td>드라이버가 요청에 끝내 답하지 않음 (정지 후 바로 끝)</td></tr>
+            <tr><td>그 밖</td><td>line_cut의 종료 코드</td></tr>
+          </table>
+          <span class="src">auto_faults.exit_code()</span></div>
+        <div class="side"><div class="br note">마지막 줄에 "건너뛴 단계 n개: …" → 웹이 알림으로 보여 줌</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ② line_cut -->
+  <section class="panel" id="t2" hidden>
+    <div class="callout info"><b>선 하나 = line_cut.py 한 번.</b> (12-18 dev/arm 86da278에서 line_cut 재단 순서는 바뀌지 않음, 요청 감시만 더해짐)  작업 페이지 "작업 시작"은 이것만 선마다 돌리고(판은 사람이 지그에 올림), 주문서는 자동 공정 안에서 이것을 부릅니다.</div>
+    <div class="flow">
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">1</span>인자 · 값 검사 <span class="tag">로봇 연결 전</span></h3>
+          <ul><li>소재 → 두께 · 패스 수 · 끌기 속도 읽기 (<code>materials.py</code>). 폼보드 5 mm · 2패스 · 15 mm/s</li>
+            <li><code>--cut-vel</code>이면 속도만 바꿈(2.5~15)</li>
+            <li>점이 판 안인지, 두께 0.5~20, 패스 1~5, 띄움 0~두께</li>
+            <li><b>킥백 잠금 파일</b>이 있으면 사람이 확인(<code>--kick-ack</code>)하기 전에는 시작 안 함</li></ul>
+          <span class="src">line_cut.py 57–141</span></div>
+        <div class="side"><div class="br fail"><b>종료 코드 1</b>움직이기 전에 끝</div></div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">2</span>지그(젠가) 간섭 검사</h3>
+          <p>시작점 앞당김 10 mm(<code>OVERRUN</code>) ~ 끝점 연장 10 mm까지 <b>0.5 mm 간격</b>으로 지그 블록 자리(<code>JIG_KEEPOUT</code> + 여유)에 닿는지 봄. 선을 줄이거나 돌리지 않음.</p>
+          <span class="src">line_cut.py 164–185</span></div>
+        <div class="side"><div class="br fail"><b>종료 코드 1</b>"지그 간섭 구간 → 자를 수 없음"</div></div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">3</span>로봇 연결 · 준비</h3>
+          <ul><li>대기 상태인지</li><li>수동 모드 → 공구 무게 불러오기(<code>set_tool</code>) → 자동 모드</li>
+            <li>TCP가 칼(<code>knife_tmp</code>)인지</li><li>지그 좌표계 · 좌표 보정 한도 확인</li></ul>
+          <span class="src">line_cut.py 190–230</span></div>
+        <div class="side"><div class="br fail"><b>종료 코드 1</b>대기 상태 아님 · 공구 무게 실패 · TCP 다름</div></div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node robot"><h3><span class="num">4</span>시작점 위로 · 칼날 돌리기</h3>
+          <p>공중으로 올림 → 자세 그대로 <b>앞당긴 시작점</b> 위로 → 칼날을 선 방향으로 회전. 오차는 <code>DIR_ERR</code>로 출력.</p>
+          <p><b>이어 자르기</b>(<code>--resume-pass=k</code>)면: 칼이 판 안에 꽂혀 있고 높이 · 선에서 벗어난 거리 · 방향이 맞으면 <b>그 자리에서</b> 마저 끌고, 공중이면 보통 순서로 k패스부터.</p>
+          <span class="src">line_cut.py 239–283</span></div>
+        <div class="side"><div class="br fail"><b>종료 코드 1</b>이어 자르기 조건이 안 맞음 → "홈 후퇴 뒤 처음부터"</div></div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node robot"><h3><span class="num">5</span>매트 높이 찾기</h3>
+          <ul><li><b>첫 선</b>: 지그 z 12까지 빠르게 → 최대 20 mm 내리며 접촉(8 N) → 살짝 올렸다가 <b>천천히 다시</b> → 힘이 처음 오른 높이 = 매트 높이 → <code>MAT_Z</code> 출력</li>
+            <li><b>같은 묶음 둘째 선부터</b>: 앞 선 매트 높이를 다시 씀(접촉 생략) → <code>MAT_Z … reused</code></li></ul>
+          <span class="src">line_cut.py 285–306 · contact.py 47–117</span></div>
+        <div class="side"><div class="br fail"><b>종료 코드 2</b>접촉 없음(no_contact) · 천천히 다시 찾기 실패</div></div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="group" style="background:#fff">
+        <div class="glabel">패스마다 반복 <span class="tag">k = 1 → 패스 수 (폼보드 2)</span></div>
+        <div class="row">
+          <div class="node robot"><h3><span class="num">6</span>패스 k: 내리고 → 끌기</h3>
+            <ul><li>깊이 = 매트 높이 + 띄움 + (두께 − 띄움) × (패스수 − k) ÷ 패스수 → 폼보드 2패스면 <b>윗면에서 2.5 mm → 5 mm(매트)</b></li>
+              <li>판 <b>밖</b>(앞당긴 시작점)에서 그 깊이로 내림 → 연장 끝점까지 <b>끌기 속도</b>로 끔</li>
+              <li>끄는 동안 매 순간 힘 감시:
+                <b>킥백</b>(수평 힘 변화 ≥ 300 N/s 또는 1 mm 뒤로 밀림) · <b>수평 힘 ≥ 40 N</b> · <b>Z 힘 ≥ 40 N</b> → 바로 정지</li>
+              <li>패스가 끝나면 끝점에서 윗면 + 5 mm로 올라가 시작점 위로 돌아옴</li></ul>
+            <span class="src">line_cut.py 308–317 · cut_pass.py 21–91</span></div>
+          <div class="side">
+            <div class="br fail"><b>종료 코드 2</b>힘 한계 · 킥백(→ 다음 실행 잠금 파일 남김)</div>
+            <div class="br fail"><b>종료 코드 3</b>끝점 전에 멈춤 = 밖에서 멈춤(웹 비상정지 등)</div>
+            <div class="br fail"><b>종료 코드 4</b>정지 명령이 안 먹음 → 움직이지 않고 끝</div>
+          </div>
+        </div>
+      </div>
+      <div class="arrow"></div>
+
+      <div class="row">
+        <div class="node check"><h3><span class="num">7</span>관통 판정 · 기록</h3>
+          <ul><li><code>THROUGH 1</code> = 모든 패스가 끝점까지 갔고 마지막 패스 끝 높이가 목표와 0.3 mm 안 (칼끝 위치로만 판단 — 실제로 잘렸는지는 모름)</li>
+            <li>공중으로 올림 → 힘 CSV · 팀원 DB(<code>cut_log.db</code>)에 저장, 패스마다 <code>RLS 패스 n: … 추정 k …</code> 출력</li></ul>
+          <span class="src">line_cut.py 339–364 · db_log.py 144</span></div>
+        <div class="side"><div class="br note">끝 · 종료 코드 0. 재단은 끝났는데 마지막 상승만 실패하면 lift_failed(코드 2)</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ③ 코드 지도 -->
+  <section class="panel" id="t4" hidden>
+    <div class="callout info"><b>12-18 모듈화:</b> 팀원 <code>test/auto_process.py</code> 한 파일(530줄)을 아래처럼 나눴어요. 동작과 출력 줄은 그대로예요. 가짜 로봇으로 23가지 상황(정상 · 공구 쥔 채 시작 · 선 실패 · 자재 집기 실패 · 정지 실패 · 안 닿음 · 이동 실패 · 공구만 바꾸기 등)을 돌려 <b>옛 코드와 출력 · 종료 코드가 한 줄도 다르지 않음</b>을 확인했어요. 실제 로봇에서는 아직 안 돌렸어요.</div>
+    <table>
+      <tr><th>파일</th><th>하는 일</th><th>로봇에 요청?</th></tr>
+      <tr><td><code>cutter/logic/auto_process.py</code></td><td>본체. 순서만: 인자 → 조각 → 연결 → 단계 목록 → 단계마다 실행 → 실패하면 이어갈지 → 상승 · 종료 코드</td><td>연결 · 상태 읽기</td></tr>
+      <tr><td><code>auto_plan.py</code></td><td>인자 검사(<code>options</code>), 빠진 좌표(<code>missing</code>), 공중 시험(<code>tool_stores</code>), <b>단계 목록</b>(<code>steps</code>)</td><td>없음</td></tr>
+      <tr><td><code>auto_pieces.py</code></td><td>조각 나누기 · 집는 점 · 집는 순서(<code>split</code>), 조각 출력(<code>report</code>)</td><td>없음</td></tr>
+      <tr><td><code>auto_steps.py</code></td><td>단계 종류마다 함수: <code>tcp</code> · <code>tool</code> · <code>grip</code> · <code>cut</code> · <code>touch</code> · <code>home</code> + 6축 범위(<code>j6_guard</code>) · 힘 보며 내리기(<code>_descend</code>) · 정지 실패 뒤 처리(<code>_after_stop_failed</code>). 결과는 "ok" 또는 실패 이유</td><td>움직임</td></tr>
+      <tr><td><code>auto_faults.py</code></td><td><b>예외 규칙 한 곳</b>: 쥔 공구 판단(<code>held_tool</code>), 건너뛰기 규칙(<code>can_continue</code>), 종료 코드(<code>exit_code</code>), 움직이기 전 중단(<code>Stop</code>)</td><td>없음</td></tr>
+      <tr><td><code>safety.py</code> (팀원)</td><td>연결(<code>connect</code>) · <b>요청 감시</b>(<code>watch</code>: 시간 제한 · 다시 보내기 · 종료 5) · 정지(<code>quick_stop</code>) · 상승(<code>lift_to_air</code>)</td><td>예</td></tr>
+      <tr><td><code>test/material_grip.py</code> (팀원)</td><td>세워진 판 쥐기 → 기울여 지그에 놓기 → 홈. 자동 공정의 grip 단계가 <b>따로 실행</b></td><td>움직임</td></tr>
+      <tr><td><code>cutter/logic/line_cut.py</code> (팀원)</td><td>선 하나 재단. 자동 공정의 cut 단계가 <b>따로 실행</b></td><td>움직임</td></tr>
+      <tr><td><code>test/auto_process.py</code></td><td>옛 명령이 그대로 돌도록 <b>본체를 부르는 입구만</b> 남김</td><td>—</td></tr>
+    </table>
+  </section>
+
+  <!-- ④ 실패 · 웹이 읽는 줄 -->
+  <section class="panel" id="t3" hidden>
+    <div class="callout info"><b>자세한 예외 처리는 <code>로봇_예외처리.html</code></b>에 따로 정리했어요. 여기는 요약.</div>
+    <h2>자동 공정에서 단계가 실패하면 (auto_faults.can_continue)</h2>
+    <table>
+      <tr><th>실패한 단계</th><th>로봇이 하는 일</th></tr>
+      <tr><td>조각 집기 · 놓기 (touch)</td><td><b style="color:var(--skip)">공중으로 올리고 다음 단계로 이어감</b> (<code>SKIP 단계: 이유 → …</code> 출력). 놓기 중이었으면 순응 제어를 먼저 풂</td></tr>
+      <tr><td>절단 (cut, line_cut 실패)</td><td><b style="color:var(--skip)">올리고 다음 선으로</b>. 단 line_cut 종료 코드 4(정지 실패) · 5(드라이버 답 없음)는 그대로 끝</td></tr>
+      <tr><td>자재 집어 놓기 (grip) · 툴 체인지 · TCP · 홈</td><td><b style="color:var(--fail)">그대로 끝</b> (쥔 공구 · 판이 틀어지면 다음 자리에서 부딪히므로)</td></tr>
+      <tr><td>로봇이 대기 상태가 아님 (보호 정지 등)</td><td><b style="color:var(--fail)">그대로 끝</b></td></tr>
+      <tr><td>정지 명령(move_stop)이 안 먹음</td><td><b style="color:var(--fail)">움직이지 않고 끝</b> (종료 코드 4)</td></tr>
+      <tr><td>드라이버가 요청에 끝내 답하지 않음</td><td><b style="color:var(--fail)">정지 명령 뒤 바로 끝</b> (종료 코드 5)</td></tr>
+      <tr><td>웹 비상정지</td><td>서버가 자동 공정과 그 안의 line_cut · material_grip을 <b>함께</b> 종료 (프로세스 묶음)</td></tr>
+    </table>
+
+    <h2>웹이 로그에서 읽는 줄 (바뀌면 웹도 고쳐야 함)</h2>
+    <table>
+      <tr><th>줄</th><th>어디서</th><th>웹이 쓰는 곳</th></tr>
+      <tr><td><code>STAGE 이름: …</code></td><td>자동 공정 · material_grip · line_cut</td><td>화면 단계 표시, 패스 결과 기록</td></tr>
+      <tr><td><code>LINE_START n</code> / <code>LINE_RESULT n 코드 PID 로그</code></td><td>auto_steps.cut()</td><td>선마다 시작 · 결과 DB 기록</td></tr>
+      <tr><td><code>SKIP 이름: 이유 → …</code></td><td>auto_process.py 5)</td><td>"건너뛴 단계" 알림</td></tr>
+      <tr><td><code>STOP_FAILED</code></td><td>safety.quick_stop()</td><td>정지 실패 알림</td></tr>
+      <tr><td><code>[요청감시] …</code></td><td>safety._spin()</td><td>(읽지 않음, 로그에만)</td></tr>
+      <tr><td><code>MAT_Z 1.50 [reused]</code></td><td>contact.py</td><td>매트 높이 기록 · 이어 자르기</td></tr>
+      <tr><td><code>소재 …: 두께 …, n패스, 끌기 v mm/s, …</code></td><td>line_cut.py</td><td>실제 패스 수 · 속도 기록</td></tr>
+      <tr><td><code>DIR_ERR</code> · <code>THROUGH</code></td><td>line_cut.py</td><td>칼날 방향 오차 · 관통 판정</td></tr>
+      <tr><td><code>RLS 패스 n: … 추정 k …</code></td><td>db_log.py</td><td>개발자 페이지 소재 확인(RLS)</td></tr>
+    </table>
+
+    <h2>코드에서 읽은 주요 값 (86da278)</h2>
+    <table>
+      <tr><th>값</th><th>지금</th><th>파일</th></tr>
+      <tr><td>공중 이동 높이</td><td>베이스 z 140 mm</td><td>params.AIR_Z</td></tr>
+      <tr><td>칼 보관 자리 / 흡착 그리퍼 보관 자리</td><td>[369.55, 118.29, 63.50, …] / [548.72, 183.85, 87.28, …], 둘 다 위 50 mm에서 곧게</td><td>positions.TOOL_KNIFE_STORE · TOOL_PAD_STORE · params.TOOL_ABOVE</td></tr>
+      <tr><td>자재 집기 자리</td><td>[301.22, 248.05, 154.91, 17.83, −178.73, −75.00], 위 50 mm에서 한 번에 내림, 8 N</td><td>positions.MATERIAL_PICK_TOP · params.MATERIAL_*</td></tr>
+      <tr><td>기울여 놓기</td><td>Ry +45°, 가장 낮은 변이 지그 윗면 + 3 mm, 연 뒤 3초</td><td>params.MATERIAL_TILT_RY · RELEASE_GAP · RELEASE_WAIT_S</td></tr>
+      <tr><td>조각 집기 / 놓기 대기</td><td>1초 / 3초, 다음 놓기는 쌓인 높이 + 5 mm부터</td><td>params.PAD_HOLD_S · PLACE_STACK_HOLD_S · PLACE_STACK_ABOVE</td></tr>
+      <tr><td>요청 감시</td><td>읽기 · 쓰기 5초 × 3번, 이동은 5초마다 움직임 확인(멈춤 2번이면 도착)</td><td>params.REQ_TIMEOUT_S · REQ_TRIES · MOVE_CHECK_S · MOVE_IDLE_CHECKS</td></tr>
+      <tr><td>매트 접촉 판정 / 끌기 중 힘 한계</td><td>8 N / 수평 40 N · Z 40 N, 킥백 300 N/s · 1 mm</td><td>params.CONTACT_N · SIDE_LIMIT · Z_LIMIT · KICK_*</td></tr>
+      <tr><td>끝날 때 공구</td><td>없음 (흡착까지 보관 후 홈)</td><td>params.END_TOOL = "none"</td></tr>
+      <tr><td>부스러기 기준</td><td>300 mm² 미만</td><td>params.PIECE_MIN_AREA</td></tr>
+    </table>
+  </section>
+</main>
+
+<script>
+  for (const tab of document.querySelectorAll(".tabs button")) {
+    tab.addEventListener("click", () => {
+      for (const t of document.querySelectorAll(".tabs button")) t.setAttribute("aria-selected", String(t === tab));
+      for (const p of document.querySelectorAll(".panel")) p.hidden = p.id !== tab.dataset.tab;
+    });
+  }
+</script>
+</body>
+</html>

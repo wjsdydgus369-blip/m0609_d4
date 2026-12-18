@@ -14,7 +14,7 @@ const resetAt = { blade: 0, tape: 0 };   // "교체 완료" 누른 때의 누적
 async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(3000) });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status, body });
   return body;
 }
 
@@ -38,7 +38,7 @@ function showView(view) {
   if (view === "cutting") { void loadCutConfig(); void pollLastRun(); void loadDbMaterials(); }
   if (view === "records") void loadRecords();
   if (view === "transfer") void loadTransfers();
-  if (view === "tuning") void loadTuning();
+  if (view === "jobs" && window.loadJobs) void loadJobs();
   if (view === "rls") void loadRls();
   if (view === "system" && window.loadEvents) void loadEvents();   // 처음 열 때는 dev_records.js가 아직 안 읽혀서 거기서 부른다
 }
@@ -541,8 +541,16 @@ for (const button of document.querySelectorAll(".grip-btn")) {
     const buttons = document.querySelectorAll(".grip-btn");
     buttons.forEach((b) => { b.disabled = true; });
     try {
-      await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: button.dataset.grip }) });   // 성공 알림 없음(12-16), 실패만 알림
+      const action = button.dataset.grip;
+      const send = (force) => api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, force }) });   // 성공 알림 없음(12-16), 실패만 알림
+      try {
+        await send(false);
+      } catch (error) {   // 12-18: 로봇 작업 중이면 한 번 더 확인
+        if (!error.body?.busy_confirm) throw error;
+        if (!confirm(`${error.message}\n그래도 그리퍼를 ${action === "open" ? "열" : "닫을"}까요?`)) return;
+        await send(true);
+      }
     } catch (error) {
       toast(error.status ? error.message : "서버에 연결하지 못했어요.", true);
     } finally {

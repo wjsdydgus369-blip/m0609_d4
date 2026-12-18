@@ -71,6 +71,7 @@
         <header class="queue-head">
           <h2 id="queue-title">작업 대기열</h2>
           <span id="queue-count" class="queue-count">0개</span>
+          <button id="queue-clear-done" class="screen-reset-btn" type="button" title="대기열에서 끝난 선만 빼요. 기록(DB·로그)은 안 지워요." disabled>끝난 것 지우기</button>
           <button id="queue-reset" class="screen-reset-btn" type="button" title="대기열과 점 입력을 비워요. 기록(DB·로그)은 안 지워요.">화면 초기화</button>
         </header>
         <ol id="queue-list" class="queue-list"></ol>
@@ -78,6 +79,7 @@
       </section>
 
       {% if air_only %}<p class="air-note">임시: 공중 경로만 확인해요 (자르지 않음 · 지그 윗면 위 {{ air_height }} mm). 지그 위에 판을 올리지 마세요.</p>{% endif %}
+      <p id="start-why" class="start-why"></p>
       <button id="start" class="start" type="button" disabled>작업 시작</button>
     </aside>
 

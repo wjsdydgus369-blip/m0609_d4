@@ -166,6 +166,8 @@ CREATE TABLE IF NOT EXISTS calibrations (
 CREATE TABLE IF NOT EXISTS transfers (
     transfer_id INTEGER PRIMARY KEY AUTOINCREMENT,
     stroke_pk INTEGER REFERENCES strokes(stroke_pk) ON DELETE CASCADE,
+    batch_id INTEGER REFERENCES cut_batches(batch_id) ON DELETE CASCADE,   -- 12-18: 조각은 선이 아니라 타일(묶음)에 딸림
+    piece_no INTEGER, piece_total INTEGER,                                 -- 12-18: 옮기기 k/N
     pick_pose TEXT, place_pose TEXT, contact_force_n REAL,
     pick_contact_z_mm REAL, pick_descent_mm REAL, pick_fx REAL, pick_fy REAL, pick_fz REAL,
     place_contact_z_mm REAL, place_descent_mm REAL, place_fx REAL, place_fy REAL, place_fz REAL,
@@ -187,3 +189,67 @@ CREATE TABLE IF NOT EXISTS events (
     transfer_id INTEGER REFERENCES transfers(transfer_id) ON DELETE SET NULL,
     detail TEXT
 );
+
+-- 로봇 스크립트 기록 (12-18): 로봇 컴퓨터의 logs/cut_log.db(db_log.py runs · passes · samples)를 그대로 받는다.
+-- line_cut이 끝날 때마다 로봇이 POST /api/robot/runs로 보냄(웹으로 돌렸든 팀원이 직접 돌렸든). 같은 기록 = host + local_run_id + started_at
+CREATE TABLE IF NOT EXISTS robot_runs (
+    robot_run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host TEXT NOT NULL, local_run_id INTEGER NOT NULL,
+    received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    started_at TEXT, ended_at TEXT, pid INTEGER,
+    x1 REAL, y1 REAL, x2 REAL, y2 REAL, hmi INTEGER, material TEXT, thick REAL, passes INTEGER, cut_vel REAL, mat_clear REAL,
+    lead_in REAL, overrun REAL, line_len REAL, batch TEXT, jig_id INTEGER, tcp_name TEXT,
+    mat_z REAL, mat_z_reused INTEGER, rot_target REAL, rot_err REAL,
+    result TEXT, lift INTEGER, exit_code INTEGER,
+    total_s REAL, prep_s REAL, approach_s REAL, cut_s REAL,
+    loop_ms_mean REAL, loop_ms_max REAL, samples INTEGER, csv_path TEXT,
+    extra TEXT,   -- 위에 없는 열(로봇 코드가 나중에 열을 더하면 여기 JSON으로)
+    UNIQUE (host, local_run_id, started_at)
+);
+CREATE TABLE IF NOT EXISTS robot_passes (
+    robot_run_id INTEGER NOT NULL REFERENCES robot_runs(robot_run_id) ON DELETE CASCADE,
+    pass_no INTEGER, depth_z REAL, result TEXT,
+    start_t REAL, secs REAL, gap_s REAL, dragged_mm REAL, target_mm REAL, len_err_pct REAL, end_err_mm REAL,
+    side_dev_max REAL, depth_err_mean REAL, depth_err_max REAL,
+    fa_mean REAL, fa_max REAL, fs_max REAL, fz_mean REAL, fz_max REAL, loop_ms_mean REAL, loop_ms_max REAL,
+    rls_f REAL, rls_depth REAL, rls_k_pass REAL, rls_k REAL, rls_p REAL,
+    extra TEXT
+);
+-- 샘플 좌표: x · y = 자재 좌표 mm, z = 지그 z (db_log.py가 베이스에서 바꿔 저장. force_samples는 베이스 좌표)
+CREATE TABLE IF NOT EXISTS robot_samples (
+    robot_run_id INTEGER NOT NULL REFERENCES robot_runs(robot_run_id) ON DELETE CASCADE,
+    phase TEXT, t REAL, x REAL, y REAL, z REAL, a REAL, b REAL, c REAL,
+    fx REAL, fy REAL, fz REAL, mx REAL, my REAL, mz REAL, f_along REAL, f_side REAL, event TEXT, pass_no INTEGER
+);
+CREATE INDEX IF NOT EXISTS robot_samples_run ON robot_samples (robot_run_id, t);
+CREATE INDEX IF NOT EXISTS robot_passes_run ON robot_passes (robot_run_id, pass_no);
+
+-- 로봇 실행 로그 (12-18): 로봇 컴퓨터 run_log.py가 스크립트마다 화면 출력을 logs/run_*.log로 남기고 보냄(+ 예전 auto_line_*·auto_grip_*).
+-- 웹으로 실행했든 직접 실행했든 다 받는다. 같은 파일(host + file)은 덮어씀(커질 때마다 다시 옴)
+CREATE TABLE IF NOT EXISTS robot_logs (
+    log_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    host TEXT NOT NULL, file TEXT NOT NULL,
+    size INTEGER, mtime TEXT, live INTEGER NOT NULL DEFAULT 0,   -- live: 보낼 때 아직 쓰는 중
+    received_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    text TEXT,
+    UNIQUE (host, file)
+);
+-- 로그 하나 = 작업 하나 (받을 때마다 다시 읽어 채움)
+CREATE TABLE IF NOT EXISTS robot_jobs (
+    log_id INTEGER PRIMARY KEY REFERENCES robot_logs(log_id) ON DELETE CASCADE,
+    host TEXT, kind TEXT,          -- auto_process · line_cut · home · material_grip · line_follow · auto_line(자동 공정 자식, 예전) · auto_grip
+    source TEXT,                   -- direct(직접 실행) · web:묶음 · unknown(예전 로그)
+    web_batch_id INTEGER,          -- source가 web이면 그 묶음 (웹 기록과 같은 작업)
+    pid INTEGER, parent_pid INTEGER, covered INTEGER NOT NULL DEFAULT 0,   -- covered: 부모(auto_process) 로그가 있어 그 안에 들어 있음
+    argv TEXT, started_at TEXT, ended_at TEXT, duration_s REAL,
+    material TEXT, lines INTEGER, pieces INTEGER,
+    exit_code TEXT, result TEXT,   -- ok · partial(건너뛴 단계 있음) · failed · stopped(기록이 끝 줄 없이 끊김 = 비상정지·강제 종료) · running · unknown
+    message TEXT, stages INTEGER, skips INTEGER
+);
+CREATE INDEX IF NOT EXISTS robot_jobs_time ON robot_jobs (started_at);
+CREATE TABLE IF NOT EXISTS robot_job_steps (
+    log_id INTEGER NOT NULL REFERENCES robot_logs(log_id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL, t TEXT, kind TEXT, text TEXT,   -- kind: stage · skip · stop · line · end
+    PRIMARY KEY (log_id, seq)
+);
+-- (12-18) 직접 실행 기록을 웹 표에도 옮겨 둔다(robot_logs.mirror_*): cut_batches · strokes에 origin = 'direct' (NULL = HMI)

@@ -88,7 +88,9 @@ async function loadRls() {
 
   byId("rls-rows").replaceChildren(...(estimates.length ? estimates.map((e) => {
     const tr = el("tr");
-    const where = e.stroke_pk === null ? "팀원 측정(웹 밖)" : e.order_id ? `#${e.order_id} · ${e.sheet_no}번 · 선 ${e.stroke_pk}` : `선 ${e.stroke_pk}`;
+    const where = e.stroke_pk === null ? "팀원 측정(웹 밖)"
+      : e.origin === "direct" ? `직접 실행(${e.robot_host || "?"}) · ${e.robot_batch || "묶음 없음"} · 선 ${e.stroke_pk}`
+      : e.order_id ? `#${e.order_id} · ${e.sheet_no}번 · 선 ${e.stroke_pk}` : `작업 페이지 · 선 ${e.stroke_pk}`;
     const num = (v) => (v === null ? "—" : Number(v).toPrecision(3));
     tr.append(cell(kst(e.created_at)), cell(where), cell(e.pass_no ?? "—", "num"),
       cell(e.material_key || "—"), cell(num(e.k_est), "num"), cell(num(e.a_fixed), "num"), cell(num(e.k_var), "num"),

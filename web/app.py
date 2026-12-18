@@ -10,6 +10,7 @@ from datetime import datetime
 import time
 
 import cutcell
+import records
 import safe_arm_link
 from flask import Flask, Response, abort, g, render_template, request, send_from_directory
 from werkzeug.exceptions import HTTPException
@@ -286,6 +287,8 @@ def create_app():
     from cutcell_api import bp as cutcell_bp     # 개발자 페이지 재단셀 화면 (읽기 전용)
     app.register_blueprint(safe_arm_bp)
     app.register_blueprint(cutcell_bp)
+    from robot_logs import bp as robot_logs_bp   # 로봇 실행 로그 받기 · 작업 기록 (12-18, 웹 실행 · 직접 실행 모두)
+    app.register_blueprint(robot_logs_bp)
     db_path = Path(os.environ.get("CUTTING_DB_PATH") or Path(app.instance_path) / "cutting.db")
     app.config["MAX_CONTENT_LENGTH"] = 5 * 1024 * 1024
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -316,6 +319,12 @@ def create_app():
         else:
             database().executescript(schema.read_text(encoding="utf-8"))
         cutcell.add_new_columns(database())
+        try:   # 12-18: 아직 웹 표로 옮기지 않은 로봇 직접 실행 기록(서버가 꺼져 있을 때 받은 것 · 이 기능 전 기록)
+            import robot_logs
+            with database() as connection:
+                robot_logs.mirror_all(connection)
+        except Exception as error:
+            print(f"[robot_logs] 직접 실행 기록 옮기기 실패: {error!r}", file=sys.stderr)
         cutcell.sync_materials(database())
         import records
         records.fail_unfinished(str(db_path))   # 전에 "작업 중"이던 선은 결과를 모름 → 실패
@@ -328,6 +337,7 @@ def create_app():
 
     from robot_monitor import monitor as robot
     robot.on_event = log_robot_event
+    robot.local_busy = safe_arm_link.is_running   # 12-18: 이 웹이 띄운 작업이 돌면 모니터 읽기를 줄인다
 
     @app.errorhandler(HTTPException)
     def json_error(error):
@@ -383,11 +393,23 @@ def create_app():
                 abort(400, description=f"{number}번 선: 두 점이 같아요.")
             if safe_arm_link.blocked_diagonal(x1, y1, x2, y2):
                 abort(400, description=f"{number}번 선: {safe_arm_link.DIAGONAL_MESSAGE}")
-            if why := safe_arm_link.jig_hit(x1, y1, x2, y2, script_values):
-                abort(400, description=f"{number}번 선: {why}")
             points.append((x1, y1, x2, y2))
+        try:   # 12-18 지그 판단(팀원 방식, 로봇 jig_check): 못 자르는 선만 거부, 아주 짧은 선은 건너뜀. 화면이 대기열 순서로 맞춰 보므로 순서는 안 바꿈
+            _, jig_notes, skips = safe_arm_link.jig_plan(points, material or script_values[0].get("CURRENT"), script_values, reorder=False)
+        except ValueError as error:
+            abort(400, description=str(error))
         with database() as connection:
-            return save_batch(connection, points, material_key=material), 201
+            saved = save_batch(connection, points, material_key=material)
+            mark_skipped(connection, saved, skips)
+            return {**saved, "jig_notes": jig_notes, "skipped": [why for _, why in skips]}, 201
+
+    def mark_skipped(connection, saved, skips):
+        """건너뛸 선(지그 판단 skip)은 만들 때 바로 완료(건너뜀)로 남긴다. 실행할 때 로봇에 보내지 않음(safe_arm_link._work · _auto)"""
+        for index, why in skips:
+            line = saved["lines"][index]
+            connection.execute("UPDATE strokes SET result = 'skipped' WHERE stroke_pk = ?", (line["line_id"],))
+            records.finish_line(connection, line["line_id"], "completed", "건너뜀: " + why)
+            line["skipped"] = why
 
     def save_batch(connection, points, order_id=None, sheet_no=None, material_key=None):
         """묶음 1개 + 절단선 N개 저장. 좌표는 지그 좌표 (x, −y)로, 계획 값(길이·패스·속도·예상 시간)을 같이 남긴다.
@@ -396,10 +418,9 @@ def create_app():
             "INSERT INTO cut_batches (status, order_id, sheet_no, material_key) VALUES ('queued', ?, ?, ?)",
             (order_id, sheet_no, material_key)).lastrowid
         values = cutcell.read_values()
-        cut_vel = cutcell.applied_cut_vel(connection, material_key, values)   # 조건 튜닝에서 적용한 속도(12-18)
         saved = []
         for seq, (x1, y1, x2, y2) in enumerate(points, 1):
-            plan = cutcell.plan_stroke(material_key, x1, y1, x2, y2, values=values, cut_vel=cut_vel)
+            plan = cutcell.plan_stroke(material_key, x1, y1, x2, y2, values=values)
             columns = ["batch_id", "order_id", "sheet_no", "seq", "part_id", "material_key", *plan]
             row = [batch_id, order_id, sheet_no, seq, f"T{sheet_no}" if sheet_no else None, material_key, *plan.values()]
             stroke_pk = connection.execute(
@@ -518,6 +539,78 @@ def create_app():
                           "auto": auto.get(sheet_no), "cuts": cuts})   # cuts: 주문 당시 선 (시공 계획 조각 그림용, 12-17)
         return tiles
 
+    @app.get("/api/orders")
+    def order_recent():
+        """주문서 ①의 "지난 주문 열기" 목록 (12-18): 최근 30개, 타일 수 · 끝난 타일 수 · 마지막이 실패한 타일 수 · 조각 이름."""
+        connection = database()
+        rows = connection.execute("SELECT order_id, created_at, status, material_key, note, total_tiles FROM orders "
+                                  "ORDER BY order_id DESC LIMIT 30").fetchall()
+        out = []
+        for row in rows:
+            last = {r["sheet_no"]: r["status"] for r in connection.execute(
+                "SELECT sheet_no, status FROM cut_batches WHERE order_id = ? ORDER BY batch_id", (row["order_id"],))}
+            names = [r["name"] for r in connection.execute(
+                "SELECT name FROM order_items WHERE order_id = ? ORDER BY item_no", (row["order_id"],))]
+            out.append({**dict(row), "done": sum(1 for v in last.values() if v == "completed"),
+                        "last_failed": sum(1 for v in last.values() if v in ("failed", "aborted")), "tile_types": names})
+        return {"orders": out}
+
+    def order_running(connection, order_id):
+        batch = safe_arm_link.running_batch()
+        return batch is not None and connection.execute(
+            "SELECT 1 FROM cut_batches WHERE batch_id = ? AND order_id = ?", (batch, order_id)).fetchone() is not None
+
+    @app.delete("/api/orders/<int:order_id>")
+    def order_delete(order_id):
+        """주문 지우기 (12-18): 주문 · 품목 · 판 · 사람 결과를 지운다. 이미 자른 기록(묶음 · 선 · 힘)은 남기고 주문 번호만 뗀다.
+        로봇이 이 주문 타일을 자르는 중이면 409."""
+        connection = database()
+        if connection.execute("SELECT 1 FROM orders WHERE order_id = ?", (order_id,)).fetchone() is None:
+            abort(404, description=f"#{order_id} 주문이 없어요.")
+        if order_running(connection, order_id):
+            abort(409, description=f"#{order_id} 주문 타일을 자르는 중이라 지울 수 없어요. 끝난 뒤에 지우세요.")
+        with connection:
+            connection.execute("UPDATE strokes SET order_id = NULL WHERE order_id = ?", (order_id,))
+            connection.execute("UPDATE cut_batches SET order_id = NULL WHERE order_id = ?", (order_id,))
+            connection.execute("DELETE FROM orders WHERE order_id = ?", (order_id,))   # 품목 · 판 · 결과는 CASCADE
+        return {"deleted": order_id}
+
+    @app.delete("/api/orders/<int:order_id>/tiles/<int:tile_no>")
+    def order_tile_delete(order_id, tile_no):
+        """주문에서 타일 1장 빼기 (12-18): 그 타일과 뒤 타일이 아직 한 번도 시작 안 했을 때만(뒤 번호가 당겨지므로).
+        마지막 남은 1장은 못 뺌(주문 지우기를 쓰세요)."""
+        connection = database()
+        row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        if row is None:
+            abort(404, description=f"#{order_id} 주문이 없어요.")
+        sequence = cutcell.order_sequence(connection, order_id)
+        if not 1 <= tile_no <= len(sequence):
+            abort(400, description=f"타일 번호는 1~{len(sequence)}이어야 해요.")
+        if len(sequence) == 1:
+            abort(409, description="마지막 1장은 뺄 수 없어요. 주문을 지우세요.")
+        started = connection.execute("SELECT min(sheet_no) FROM cut_batches WHERE order_id = ? AND sheet_no >= ?",
+                                     (order_id, tile_no)).fetchone()[0]
+        if started is not None:
+            abort(409, description=f"{started}번 타일을 이미 시작해서 {tile_no}번 타일은 뺄 수 없어요(뒤 번호가 바뀌어요).")
+        if order_running(connection, order_id):
+            abort(409, description="이 주문을 자르는 중이에요. 끝난 뒤에 빼세요.")
+        item_no = sequence[tile_no - 1][0]
+        with connection:
+            connection.execute("DELETE FROM sheets WHERE order_id = ? AND sheet_no >= ?", (order_id, tile_no))   # 결과(parts)는 CASCADE
+            qty = connection.execute("SELECT qty FROM order_items WHERE order_id = ? AND item_no = ?", (order_id, item_no)).fetchone()[0]
+            if qty > 1:
+                connection.execute("UPDATE order_items SET qty = qty - 1 WHERE order_id = ? AND item_no = ?", (order_id, item_no))
+            else:
+                connection.execute("DELETE FROM order_items WHERE order_id = ? AND item_no = ?", (order_id, item_no))
+                for later in [r[0] for r in connection.execute(
+                        "SELECT item_no FROM order_items WHERE order_id = ? AND item_no > ? ORDER BY item_no", (order_id, item_no))]:
+                    connection.execute("UPDATE order_items SET item_no = ? WHERE order_id = ? AND item_no = ?", (later - 1, order_id, later))
+            connection.execute("UPDATE orders SET total_tiles = total_tiles - 1, path_json = NULL WHERE order_id = ?", (order_id,))
+            cutcell.make_sheets(connection, order_id, from_sheet=tile_no)
+        import threading
+        threading.Thread(target=fill_paths_safely, args=(order_id,), daemon=True).start()
+        return order_detail(order_id)
+
     @app.post("/api/orders/<int:order_id>/tiles/<int:tile_no>/start")
     def start_order_tile(order_id, tile_no):
         """주문서 ③ "작업 시작": 그 판(타일) 조각의 선(주문 당시 저장한 선)을 묶음 1개로 저장하고 선 번호를 돌려준다.
@@ -540,14 +633,16 @@ def create_app():
             _item, tile_type, cuts, _copy = sequence[tile_no - 1]
             points = [(*cut["from"], *cut["to"]) for cut in cuts]
             script_values = cutcell.read_values()
-            for number, point in enumerate(points, 1):
-                if why := safe_arm_link.jig_hit(*point, script_values):
-                    abort(409, description=f"{tile_no}번 타일 {number}번 선: {why}")
+            try:   # 12-18 지그 판단(팀원 방식): 못 자르는 선은 거부, 아주 짧은 선은 건너뜀, 첫 선 바꾸기(로봇 자동 공정과 같은 순서)
+                points, jig_notes, skips = safe_arm_link.jig_plan(points, row["material_key"], script_values)
+            except ValueError as error:
+                abort(409, description=f"{tile_no}번 타일: {error}")
             if any(safe_arm_link.blocked_diagonal(*p) for p in points):
                 abort(409, description=f"{tile_no}번 타일({tile_type} 모양): {safe_arm_link.DIAGONAL_MESSAGE}")
             saved = save_batch(connection, points, order_id, tile_no, row["material_key"])
+            mark_skipped(connection, saved, skips)
             connection.execute("UPDATE orders SET status = 'running' WHERE order_id = ? AND status = 'planned'", (order_id,))
-        return {**saved, "tile_no": tile_no, "tile_type": tile_type}, 201
+        return {**saved, "tile_no": tile_no, "tile_type": tile_type, "jig_notes": jig_notes, "skipped": [why for _, why in skips]}, 201
 
     @app.put("/api/orders/<int:order_id>/tiles/<int:tile_no>/result")
     def save_tile_result(order_id, tile_no):
@@ -595,27 +690,33 @@ def create_app():
     @app.get("/api/status")
     def robot_status():
         return {"robot_connected": safe_arm_link.robot_connected(), "stage": current_stage(),
-                "kickback_lock": safe_arm_link.kickback_lock(), "home_available": safe_arm_link.HOME_SCRIPT.is_file()}
+                "kickback_lock": safe_arm_link.kickback_lock(), "home_available": safe_arm_link.HOME_SCRIPT.is_file(),
+                # 12-18: 로봇 작업 중인지, 이 웹이 띄우지 않은 작업(다른 PC · 터미널)이 도는지 → 화면이 시작 버튼을 끄고 이유를 보여 줌
+                "busy": robot.busy(), "task_nodes": list(robot.task_nodes), "other_task": safe_arm_link.other_task()}
 
     # 작업 페이지 아래 진행 막대(준비·재단·옮기기·완료·중단): 가장 최근 묶음 상태로 정한다.
-    # 옮기기는 주문서 자동 공정(auto_process.py)이 조각을 옮기는 동안만 켜진다(12-17).
+    # 옮기기는 주문서 자동 공정(cutter/logic/auto_process.py)이 조각을 옮기는 동안만 켜진다(12-17).
     STAGE_OF_BATCH = {"queued": "cutting", "running": "cutting", "completed": "done", "failed": "aborted", "aborted": "aborted"}
 
     def current_stage():
         phase = safe_arm_link.job_phase()   # 홈 후퇴 중에는 앞 묶음 상태(중단)를 그대로 보여 준다
         if phase in ("supply", "cut", "move"):
             return {"supply": "ready", "cut": "cutting", "move": "moving"}[phase]
-        row = database().execute("SELECT status FROM cut_batches ORDER BY batch_id DESC LIMIT 1").fetchone()
+        row = database().execute(   # 웹이 실행한 묶음만 (로봇 직접 실행을 옮긴 묶음 origin direct는 빼고, 12-18)
+            "SELECT status FROM cut_batches WHERE origin IS NULL ORDER BY batch_id DESC LIMIT 1").fetchone()
         return STAGE_OF_BATCH.get(row["status"], "ready") if row else "ready"
 
     @app.post("/api/gripper")
     def gripper():
-        """그리퍼 열기·닫기 {action: "open" | "close"} — 반대쪽 출력을 끄고 2/1을 켜 둔다(robot_monitor.gripper). 재단 중에도 허용(사용자 결정)."""
+        """그리퍼 열기·닫기 {action: "open" | "close", force} — 반대쪽 출력을 끄고 2/1을 켜 둔다(robot_monitor.gripper). 재단 중에도 허용(사용자 결정).
+        12-18: 로봇 작업 중이면 쥔 칼 · 흡착판을 놓칠 수 있어 막지는 않고 한 번 더 확인 → force: true 없이 오면 409 busy_confirm"""
         body = request.get_json(silent=True)
         action = body.get("action") if isinstance(body, dict) else None
         if action not in ("open", "close"):
             abort(400, description="action은 open 또는 close여야 해요.")
         from robot_monitor import monitor
+        if monitor.busy() and body.get("force") is not True:
+            return {"error": "로봇 작업 중이에요. 지금 그리퍼를 바꾸면 쥔 공구를 놓칠 수 있어요.", "busy_confirm": True}, 409
         ok, why, busy = monitor.gripper(action)
         if busy:
             abort(409, description=why)
@@ -793,14 +894,15 @@ def create_app():
         row = connection.execute(
             f"""SELECT COALESCE(sum({DRAGGED_MM_SQL}), 0) AS mm, count(*) AS lines,
                        sum(NOT EXISTS (SELECT 1 FROM force_samples f WHERE f.stroke_pk = s.stroke_pk)) AS no_record
-                FROM strokes s WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted')""").fetchone()
+                FROM strokes s WHERE s.mode = 'cut' AND s.status IN ('completed', 'failed', 'aborted') AND s.origin IS NULL""").fetchone()
+        # (12-18) 로봇 직접 실행 기록(origin direct)은 아직 안 셈 — 넣을지 사용자에게 물어봄
         # 양면테이프 1회 = 칼이 판에 닿아 끈 선이 하나라도 있는 타일 1장. 주문서 ③은 같은 주문 · 타일을 다시 해도 1회,
         # 작업 페이지는 "작업 시작"(묶음)마다 1회. 움직이기 전에 멈춘 묶음은 안 셈 (사용자 결정 12-17)
         tape = connection.execute(
             """SELECT count(DISTINCT CASE WHEN b.order_id IS NOT NULL THEN 'o' || b.order_id || '-' || b.sheet_no
                                           ELSE 'b' || b.batch_id END)
                FROM cut_batches b
-               WHERE EXISTS (SELECT 1 FROM strokes s JOIN force_samples f ON f.stroke_pk = s.stroke_pk
+               WHERE b.origin IS NULL AND EXISTS (SELECT 1 FROM strokes s JOIN force_samples f ON f.stroke_pk = s.stroke_pk
                              WHERE s.batch_id = b.batch_id AND s.mode = 'cut' AND f.phase = 'cut' AND f.dist_mm > 0)""").fetchone()[0]
         return {"blade_dragged_mm": row["mm"], "cut_lines": row["lines"], "lines_without_force_record": row["no_record"] or 0,
                 "tape_tiles": tape}
@@ -820,7 +922,7 @@ def create_app():
         status = request.args.get("status") or None
         if status is not None and status not in LINE_STATUSES:
             abort(400, description="status가 올바르지 않아요.")
-        where, params = [], []
+        where, params = ["origin IS NULL"], []   # HMI 로그 페이지: 웹이 실행한 선만 (로봇 직접 실행은 개발자 페이지에서, 12-18)
         if status:
             where.append("status = ?")
             params.append(status)

@@ -48,6 +48,15 @@ DO_POLL_S = 0.5          # 그리퍼 출력 읽기 주기(초)
 REQUEST_TIMEOUT_S = 2.0   # 읽기 서비스 답을 이만큼 못 받으면 버리고 다시 보냄
 SIGNAL_LOST_S = 1.0       # 관절값이 이만큼 안 오면 신호 끊김(events signal_lost). 웹의 "로봇 미연결" 기준과 같음
 RATE_WINDOW_S = 2.0      # 수신 주기(Hz) 계산 구간
+# 12-18 작업 중 간섭 줄이기 (팀원 5055 웹 4625b35와 같은 방식을 우리 코드로, 사용자 "그 순서로 만들고"):
+#   로봇 작업 노드(safe_arm 스크립트의 create_node 이름, 네임스페이스 /dsr01)가 ROS 그래프에 보이면 = 이 PC든 다른 PC든 로봇 작업 중.
+#   그동안 웹의 읽기 요청(위치 · 힘 · 그리퍼 출력)을 BUSY_POLL_S마다로 줄여 드라이버를 작업에 양보한다.
+#   (12-18 16:03 사고: 재단 중 감시 루프가 2.3초 답을 못 받음. 그때 웹은 0.2초마다 위치 · 힘을 따로 묻고 있었음)
+TASK_NODES = {"line_cut", "auto_process", "pick_place", "material_grip", "home", "line_follow", "place_pad", "jig_tour",
+              "mat_frame", "rz_turn_test", "frame_x3_probe", "height_probe", "cut_force_dsr", "cut_force_log", "cut150_page"}
+TASK_NS = "/dsr01"
+GRAPH_POLL_S = 1.0       # ROS 그래프(노드 목록) 보는 주기. 드라이버에 묻는 게 아니라 디스커버리 정보
+BUSY_POLL_S = 5.0        # 작업 중 읽기 주기(초)
 
 
 class RobotMonitor:
@@ -75,6 +84,9 @@ class RobotMonitor:
         self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
         self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
         self._lost_at = None          # 관절 신호가 끊긴 것으로 기록한 때(마지막으로 받은 시각, monotonic). None = 정상
+        self.task_nodes = []          # 지금 ROS 그래프에 보이는 로봇 작업 노드 이름 (12-18)
+        self.local_busy = lambda: False   # app.py가 넣는 함수: 이 웹이 띄운 스크립트가 도는 중인지
+        self._last_read = {}          # 읽기 종류별 마지막 요청 시각 (작업 중 줄이기)
 
     def ensure_started(self):
         with self._lock:
@@ -112,9 +124,28 @@ class RobotMonitor:
                 cli.remove_pending_request(future)
                 return False
 
+            def quiet(kind):
+                """작업 중이면 BUSY_POLL_S마다 한 번만 읽는다 (True = 이번엔 건너뜀)."""
+                now = time.monotonic()
+                if self.busy() and now - self._last_read.get(kind, 0.0) < BUSY_POLL_S:
+                    return True
+                self._last_read[kind] = now
+                return False
+
+            def poll_graph():
+                try:
+                    names = node.get_node_names_and_namespaces()
+                except Exception:
+                    return
+                found = sorted({n for n, ns in names if ns == TASK_NS and n in TASK_NODES})
+                with self._lock:
+                    self.task_nodes = found
+
+            node.create_timer(GRAPH_POLL_S, poll_graph)
+
             def poll_posx():
                 self.service_ready = client.service_is_ready()
-                if not self.service_ready or stuck(client, pending["future"], pending["at"]):
+                if not self.service_ready or stuck(client, pending["future"], pending["at"]) or quiet("posx"):
                     return
                 future = client.call_async(GetCurrentPosx.Request(ref=0))
                 future.add_done_callback(self._on_posx)
@@ -129,14 +160,14 @@ class RobotMonitor:
 
             def poll_force():
                 self.force_ready = force_client.service_is_ready()
-                if not self.force_ready or stuck(force_client, busy["force"], busy["force_at"]):
+                if not self.force_ready or stuck(force_client, busy["force"], busy["force_at"]) or quiet("force"):
                     return
                 busy["force"], busy["force_at"] = force_client.call_async(GetToolForce.Request(ref=0)), time.monotonic()
                 busy["force"].add_done_callback(self._on_force)
 
             def poll_outputs():
                 self.outputs_ready = do_client.service_is_ready()
-                if not self.outputs_ready or any([stuck(do_client, f, busy["do_at"]) for f in busy["do"]]):
+                if not self.outputs_ready or any([stuck(do_client, f, busy["do_at"]) for f in busy["do"]]) or quiet("do"):
                     return
                 busy["do"], busy["do_at"] = [], time.monotonic()
                 for index in GRIPPER_OUTPUTS:
@@ -156,6 +187,14 @@ class RobotMonitor:
             executor.spin()
         except Exception as error:  # ROS 쪽 오류가 웹 서버를 멈추지 않게 한다
             self.error = f"ROS 노드 오류: {error}"
+
+    def busy(self):
+        """로봇 작업 중인지: 이 웹이 띄운 스크립트가 돌거나, ROS 그래프에 작업 노드가 보이면(다른 PC · 터미널 포함)."""
+        try:
+            local = bool(self.local_busy())
+        except Exception:
+            local = False
+        return local or bool(self.task_nodes)
 
     def move_stop(self, timeout_s=2.0):
         """로봇에 정지(move_stop, Quick stop)를 보낸다. (성공 여부, 실패 이유)를 돌려준다. 다른 스레드(Flask)에서 부른다."""
@@ -340,6 +379,8 @@ class RobotMonitor:
                 "gripper_outputs_age_s": None if self.outputs_at is None else now - self.outputs_at,
                 "alarm_topics": [ERROR_TOPIC, DISCONNECT_TOPIC],
                 "alarms": list(self.alarms),
+                "task_nodes": list(self.task_nodes),   # 12-18: 지금 보이는 로봇 작업 노드(다른 PC 포함)
+                "busy_poll_s": BUSY_POLL_S if self.busy() else None,
             }
 
 

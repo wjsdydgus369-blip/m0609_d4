@@ -5,11 +5,14 @@
 - D 힘 그래프:        GET /api/cutcell/strokes/<stroke_pk>/forces
 - E 이상 감지 이력:   GET /api/cutcell/anomalies
 - 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
-- 조건 튜닝(Optuna):  GET /api/cutcell/tuning   (tuning_trials 표 그대로. 실험 결과가 들어오면 바로 보임)
-                     POST /api/cutcell/tuning/apply · /revert  (12-18: 시도의 끌기 속도를 로봇에 적용 · materials.py로 되돌림)
-- 옮기기 기록:        GET /api/cutcell/transfers   (조각별 기록 저장을 아직 안 만들어서 비어 있음, 12-17)
+- 옮기기 기록:        GET /api/cutcell/transfers   (12-18: 주문서 자동 공정 로그에서 조각마다 저장)
 - RLS 소재 확인:      GET /api/cutcell/rls         (rls_estimates 표 + 설정값 + 입력이 몇 개 모였는지)
+- 로봇 기록 받기:     POST /api/robot/runs         (12-18: 로봇 db_log.py가 line_cut 실행마다 보냄 → robot_runs · passes · samples)
+                     GET /api/robot/runs          (받은 기록 목록, 최근 것부터)
 """
+
+import json
+import zlib
 
 from flask import Blueprint, abort, current_app, request
 
@@ -39,21 +42,25 @@ def order_list():
                       (SELECT count(*) FROM anomalies a JOIN strokes t USING (stroke_pk)
                         WHERE t.order_id = o.order_id AND a.level = 'stop') AS stops
                FROM orders o ORDER BY o.order_id DESC""").fetchall()
-        free = c.execute(
-            """SELECT count(*) AS strokes, max(created_at) AS last_at,
-                      (SELECT count(*) FROM anomalies a JOIN strokes t USING (stroke_pk)
-                        WHERE t.order_id IS NULL AND a.level = 'stop') AS stops
-               FROM strokes WHERE order_id IS NULL""").fetchone()
-    return {"orders": [dict(r) for r in rows], "free": dict(free)}
+        # 주문 없는 선: 작업 페이지(HMI, origin NULL)와 로봇에서 직접 실행한 것(origin direct, 12-18 robot_logs가 옮김)을 따로
+        free, direct = (c.execute(
+            f"""SELECT count(*) AS strokes, max(created_at) AS last_at,
+                       (SELECT count(*) FROM anomalies a JOIN strokes t USING (stroke_pk)
+                         WHERE t.order_id IS NULL AND {where.replace('origin', 't.origin')} AND a.level = 'stop') AS stops,
+                       (SELECT count(DISTINCT batch_id) FROM strokes t WHERE t.order_id IS NULL AND {where.replace('origin', 't.origin')}) AS batches,
+                       (SELECT group_concat(DISTINCT robot_host) FROM cut_batches b WHERE {where.replace('origin', 'b.origin')}) AS hosts
+                FROM strokes WHERE order_id IS NULL AND {where}""").fetchone() for where in ("origin IS NULL", "origin = 'direct'"))
+    return {"orders": [dict(r) for r in rows], "free": dict(free), "direct": dict(direct)}
 
 
 @bp.get("/api/cutcell/orders/<int:order_id>")
 def order_detail(order_id):
-    """주문 상세: 판, 품목, 절단선(모든 시도, 패스 요약·이상 포함). order_id 0 = 작업 페이지 선."""
+    """주문 상세: 판, 품목, 절단선(모든 시도, 패스 요약·이상 포함). order_id 0 = 작업 페이지 선, 0?origin=direct = 로봇 직접 실행 선."""
+    direct = order_id == 0 and request.args.get("origin") == "direct"
     with db() as c:
         if order_id == 0:
             order, items, sheets = None, [], []
-            where, args = "s.order_id IS NULL", ()
+            where, args = ("s.order_id IS NULL AND s.origin = 'direct'" if direct else "s.order_id IS NULL AND s.origin IS NULL"), ()
         else:
             order = c.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
             if order is None:
@@ -69,7 +76,7 @@ def order_detail(order_id):
                    WHERE s.order_id = ? ORDER BY s.sheet_no""", (order_id,))]
             where, args = "s.order_id = ?", (order_id,)
         strokes = [dict(r) for r in c.execute(
-            f"""SELECT s.*, b.status AS batch_status FROM strokes s JOIN cut_batches b USING (batch_id)
+            f"""SELECT s.*, b.status AS batch_status, b.robot_host, b.robot_batch FROM strokes s JOIN cut_batches b USING (batch_id)
                 WHERE {where} ORDER BY s.sheet_no, s.batch_id, s.seq""", args)]
         if order_id == 0:
             strokes = strokes[-200:]
@@ -124,8 +131,9 @@ def anomaly_list():
     """정지 이력(최근 100건): 시각, 위치, 그때 힘, 주문·판·선 번호."""
     with db() as c:
         rows = c.execute(
-            """SELECT a.*, s.order_id, s.sheet_no, s.seq, s.batch_id, s.started_at, s.ended_at
-               FROM anomalies a JOIN strokes s USING (stroke_pk) ORDER BY a.id DESC LIMIT 100""").fetchall()
+            """SELECT a.*, s.order_id, s.sheet_no, s.seq, s.batch_id, s.started_at, s.ended_at, s.origin, b.robot_host, b.robot_batch
+               FROM anomalies a JOIN strokes s USING (stroke_pk) LEFT JOIN cut_batches b ON b.batch_id = s.batch_id
+               ORDER BY a.id DESC LIMIT 100""").fetchall()
     return {"anomalies": [dict(r) for r in rows]}
 
 
@@ -138,104 +146,22 @@ def event_list():
     with db() as c:
         rows = c.execute(
             """SELECT e.event_id, e.occurred_at, e.source, e.kind, e.reason, e.success, e.detail,
-                      e.batch_id, e.stroke_pk, s.order_id, s.sheet_no, s.seq
-               FROM events e LEFT JOIN strokes s USING (stroke_pk) ORDER BY e.event_id DESC LIMIT ?""", (EVENTS_MAX,)).fetchall()
+                      e.batch_id, e.stroke_pk, s.order_id, s.sheet_no, s.seq, s.origin, b.robot_host, b.robot_batch
+               FROM events e LEFT JOIN strokes s USING (stroke_pk) LEFT JOIN cut_batches b ON b.batch_id = s.batch_id ORDER BY e.event_id DESC LIMIT ?""", (EVENTS_MAX,)).fetchall()
     return {"events": [dict(r) for r in rows]}
 
 
 @bp.get("/api/cutcell/transfers")
 def transfer_list():
-    """옮기기 기록(최근 100건). 실행은 auto_process.py가 하지만 조각별 저장은 아직 안 해서 늘 빈 목록(12-17)."""
+    """옮기기 기록(최근 100건). 12-18부터 서버가 자동 공정 로그(STAGE 옮기기 k/N · 접촉 줄 · SKIP 줄)를 읽어 조각마다 남긴다."""
     with db() as c:
         rows = c.execute(
-            """SELECT t.*, s.order_id, s.sheet_no, s.seq FROM transfers t LEFT JOIN strokes s USING (stroke_pk)
+            """SELECT t.*, COALESCE(b.order_id, s.order_id) AS order_id, COALESCE(b.sheet_no, s.sheet_no) AS sheet_no, s.seq
+                      , j.host AS robot_host, j.kind AS robot_kind
+               FROM transfers t LEFT JOIN strokes s USING (stroke_pk) LEFT JOIN cut_batches b ON b.batch_id = t.batch_id
+               LEFT JOIN robot_jobs j ON j.log_id = t.robot_log_id
                ORDER BY t.transfer_id DESC LIMIT 100""").fetchall()
-    return {"transfers": [dict(r) for r in rows], "script_ready": False}
-
-
-@bp.get("/api/cutcell/tuning")
-def tuning():
-    """Optuna 시도 기록(tuning_trials). 연구(study)별로 묶고, 조건을 지킨 시도 중 가장 빠른 것을 best로 표시."""
-    with db() as c:
-        rows = [dict(r) for r in c.execute("SELECT * FROM tuning_trials ORDER BY study, trial_no")]
-    studies = {}
-    for row in rows:
-        studies.setdefault(row["study"], []).append(row)
-    result = []
-    for name, trials in studies.items():
-        marked = [t for t in trials if t["is_best"] == 1]
-        ok = [t for t in trials if t["feasible"] == 1 and t["time_s"] is not None]
-        best = marked[-1] if marked else (min(ok, key=lambda t: t["time_s"]) if ok else None)
-        result.append({"study": name, "trials": trials, "best_trial": best["trial_no"] if best else None,
-                       "best_from": "is_best" if marked else ("computed" if best else None)})
-    return {"studies": result, "robot": robot_speeds()}
-
-
-def robot_speeds():
-    """소재마다 로봇이 지금 끄는 속도: materials.py cut_vel과 조건 튜닝에서 적용한 값(있으면 이것을 씀, 12-18)."""
-    mats, params, _ = cutcell.read_values()
-    out = {}
-    with db() as c:
-        for key, mat in mats.get("MATERIALS", {}).items():
-            row = c.execute("SELECT cut_vel_mm_s, study, trial_no, created_at FROM cut_speed_settings WHERE material_key = ? "
-                            "ORDER BY setting_id DESC LIMIT 1", (key,)).fetchone()
-            applied = dict(row) if row and row["cut_vel_mm_s"] is not None else None
-            out[key] = {"script": mat.get("cut_vel"), "applied": applied,
-                        "now": applied["cut_vel_mm_s"] if applied else mat.get("cut_vel")}
-    speed_range = params.get("CUT_VEL_RANGE")
-    return {"materials": out, "range": list(speed_range) if speed_range else None,
-            "op_speed": params.get("CUT_OP_SPEED")}
-
-
-def _refuse_if_busy():
-    import safe_arm_link   # 순환 import 피함
-    if safe_arm_link.is_running():
-        abort(409, description="로봇이 작업 중이라 바꾸지 않았어요. 끝난 뒤에 다시 누르세요.")
-
-
-@bp.post("/api/cutcell/tuning/apply")
-def tuning_apply():
-    """조건 튜닝 시도 하나의 끌기 속도를 그 소재의 로봇 속도로(12-18, 사용자 결정: 속도만, 패스 수는 materials.py 그대로).
-    다음 작업부터 line_cut.py · auto_process.py에 --cut-vel로 넘긴다. 받는 값: {study, trial_no}"""
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not isinstance(data.get("study"), str) or not isinstance(data.get("trial_no"), int):
-        abort(400, description="study와 trial_no를 보내야 해요.")
-    _refuse_if_busy()
-    mats, params, _ = cutcell.read_values()
-    speed_range = params.get("CUT_VEL_RANGE")
-    if not speed_range:
-        abort(503, description="설치된 로봇 코드가 속도 바꾸기(--cut-vel)를 아직 몰라요. safe_arm을 먼저 새로 까세요.")
-    if params.get("CUT_OP_SPEED", 100) != 100:
-        abort(409, description=f"params.py 끌기 속도 비율이 {params.get('CUT_OP_SPEED')}%라 실험 속도와 달라져요. 100%일 때만 적용해요.")
-    with db() as c:
-        trial = c.execute("SELECT * FROM tuning_trials WHERE study = ? AND trial_no = ?", (data["study"], data["trial_no"])).fetchone()
-        if trial is None:
-            abort(404, description="그런 시도가 없어요.")
-        if trial["feasible"] != 1:
-            abort(409, description="조건을 지킨 시도(품질 · 밀림 확인됨)만 적용할 수 있어요.")
-        if trial["material_key"] not in mats.get("MATERIALS", {}):
-            abort(409, description=f"{trial['material_key']}은(는) 로봇 소재 표(materials.py)에 없어요.")
-        speed = trial["cut_speed_mm_s"]
-        if speed is None or not speed_range[0] <= speed <= speed_range[1]:
-            abort(409, description=f"속도 {speed} mm/s가 로봇 허용 범위 {speed_range[0]:g}~{speed_range[1]:g} 밖이에요.")
-        c.execute("INSERT INTO cut_speed_settings (material_key, cut_vel_mm_s, study, trial_no) VALUES (?, ?, ?, ?)",
-                  (trial["material_key"], speed, trial["study"], trial["trial_no"]))
-    return {"material_key": trial["material_key"], "robot": robot_speeds()}
-
-
-@bp.post("/api/cutcell/tuning/revert")
-def tuning_revert():
-    """그 소재의 끌기 속도를 materials.py 값으로 되돌림(12-18). 받는 값: {material_key}"""
-    data = request.get_json(silent=True)
-    key = data.get("material_key") if isinstance(data, dict) else None
-    if not isinstance(key, str):
-        abort(400, description="material_key를 보내야 해요.")
-    _refuse_if_busy()
-    with db() as c:
-        if c.execute("SELECT 1 FROM materials WHERE material_key = ?", (key,)).fetchone() is None:
-            abort(404, description="없는 소재예요.")
-        c.execute("INSERT INTO cut_speed_settings (material_key, cut_vel_mm_s) VALUES (?, NULL)", (key,))
-    return {"material_key": key, "robot": robot_speeds()}
+    return {"transfers": [dict(r) for r in rows], "script_ready": True}
 
 
 @bp.get("/api/cutcell/rls")
@@ -245,8 +171,8 @@ def rls():
     with db() as c:
         estimates = [dict(r) for r in c.execute(
             """SELECT e.stroke_pk, e.pass_no, e.material_key, e.k_est, e.a_fixed, e.k_var, e.predicted_material, e.match,
-                      e.created_at, s.order_id, s.sheet_no
-               FROM rls_estimates e LEFT JOIN strokes s USING (stroke_pk) ORDER BY e.created_at DESC LIMIT 500""")]
+                      e.created_at, s.order_id, s.sheet_no, s.origin, b.robot_host, b.robot_batch
+               FROM rls_estimates e LEFT JOIN strokes s USING (stroke_pk) LEFT JOIN cut_batches b ON b.batch_id = s.batch_id ORDER BY e.created_at DESC LIMIT 500""")]
         row = c.execute(
             """SELECT count(*) AS cut_lines,
                       sum(EXISTS (SELECT 1 FROM force_samples f WHERE f.stroke_pk = s.stroke_pk AND f.phase = 'cut'
@@ -272,3 +198,90 @@ def rls():
                "ref": {k: v.get("rls_k") for k, v in mats.get("MATERIALS", {}).items()}}
     return {"setting": setting, "estimates": estimates, "inputs": {k: row[k] or 0 for k in row.keys()},
             "ready": [dict(r) for r in ready], "materials": materials}
+
+
+# ── 로봇 기록 받기 (12-18 사용자: "매번 로봇에서 작업 수행할 때 동시에 쌓이게") ──
+# 로봇 컴퓨터의 db_log.py가 line_cut이 끝날 때 logs/cut_log.db에 쓰고, 같은 기록을 여기로 보낸다(실패하면 로봇 쪽에 남겨 두고 다음 실행 때 다시).
+# 받는 값: {host, local_run_id, run: {runs 열}, passes: [{passes 열}], samples: [{samples 열}]}. gzip(Content-Encoding: gzip)도 받음.
+# 같은 기록(host + local_run_id + started_at)을 다시 받으면 넣지 않고 200 {duplicate: true} → 로봇은 보낸 것으로 표시.
+ROBOT_RUN_UNPACKED_MAX = 64 * 1024 * 1024   # gzip 푼 크기 한도
+
+
+def _columns(c, table):
+    return [r[1] for r in c.execute(f"PRAGMA table_info({table})")
+            if r[1] not in ("robot_run_id", "received_at", "extra")]
+
+
+def _scalar(value):
+    return value is None or isinstance(value, (int, float, str))
+
+
+def _split(row, columns, where):
+    """robot 표에 있는 열 값과 없는 열(extra, JSON). 값은 숫자 · 글자 · null만"""
+    if not isinstance(row, dict) or not all(isinstance(k, str) and _scalar(v) for k, v in row.items()):
+        abort(400, description=f"{where}: 열 이름은 글자, 값은 숫자 · 글자 · null이어야 해요.")
+    known = {k: v for k, v in row.items() if k in columns}
+    extra = {k: v for k, v in row.items() if k not in columns}
+    return known, (json.dumps(extra, ensure_ascii=False) if extra else None)
+
+
+@bp.post("/api/robot/runs")
+def robot_run_receive():
+    raw = request.get_data()
+    if request.headers.get("Content-Encoding", "").lower() == "gzip":
+        unpack = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            raw = unpack.decompress(raw, ROBOT_RUN_UNPACKED_MAX)
+        except zlib.error:
+            abort(400, description="gzip을 풀지 못했어요.")
+        if unpack.unconsumed_tail:
+            abort(413, description="기록이 너무 커요.")
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        abort(400, description="JSON이 아니에요.")
+    if not isinstance(data, dict) or set(data) - {"host", "local_run_id", "run", "passes", "samples"}:
+        abort(400, description="host, local_run_id, run, passes, samples만 보낼 수 있어요.")
+    host, local_id = data.get("host"), data.get("local_run_id")
+    run, passes, samples = data.get("run"), data.get("passes", []), data.get("samples", [])
+    if not isinstance(host, str) or not host.strip() or type(local_id) is not int:
+        abort(400, description="host(글자)와 local_run_id(정수)가 있어야 해요.")
+    if not isinstance(run, dict) or not isinstance(passes, list) or not isinstance(samples, list):
+        abort(400, description="run은 객체, passes · samples는 목록이어야 해요.")
+    with db() as c:
+        run_cols = _columns(c, "robot_runs")
+        known, extra = _split(run, run_cols, "run")
+        known.pop("host", None)
+        row = {"host": host.strip(), "local_run_id": local_id, **known, "extra": extra}
+        cur = c.execute(f"INSERT OR IGNORE INTO robot_runs ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+        if cur.rowcount == 0:
+            same = c.execute("SELECT robot_run_id FROM robot_runs WHERE host = ? AND local_run_id = ? AND started_at IS ?",
+                             (row["host"], local_id, known.get("started_at"))).fetchone()
+            return {"duplicate": True, "robot_run_id": same[0] if same else None}, 200
+        rid = cur.lastrowid
+        pass_cols = _columns(c, "robot_passes")
+        for n, p in enumerate(passes, 1):
+            known, extra = _split(p, pass_cols, f"passes {n}번")
+            known.pop("run_id", None)
+            prow = {"robot_run_id": rid, **known, "extra": extra}
+            c.execute(f"INSERT INTO robot_passes ({', '.join(prow)}) VALUES ({', '.join('?' * len(prow))})", list(prow.values()))
+        sample_cols = [k for k in _columns(c, "robot_samples") if k != "robot_run_id"]
+        rows = []
+        for n, smp in enumerate(samples, 1):
+            known, _ = _split(smp, sample_cols, f"samples {n}번")   # 샘플은 열이 정해져 있어 모르는 열은 버림
+            rows.append([rid] + [known.get(k) for k in sample_cols])
+        c.executemany(f"INSERT INTO robot_samples (robot_run_id, {', '.join(sample_cols)}) VALUES ({', '.join('?' * (len(sample_cols) + 1))})", rows)
+        import robot_logs   # 직접 실행이면 웹 표(strokes …)로도 옮김 → 기록 · 분석 화면에 같이 보임 (12-18)
+        robot_logs.mirror_run(c, rid)
+    return {"robot_run_id": rid, "passes": len(passes), "samples": len(samples)}, 201
+
+
+@bp.get("/api/robot/runs")
+def robot_run_list():
+    """받은 로봇 기록(최근 100개). 샘플은 개수만"""
+    with db() as c:
+        rows = [dict(r) for r in c.execute(
+            """SELECT r.robot_run_id, r.host, r.local_run_id, r.received_at, r.started_at, r.material, r.batch, r.result, r.exit_code,
+                      r.total_s, r.passes, (SELECT count(*) FROM robot_samples s WHERE s.robot_run_id = r.robot_run_id) AS sample_rows
+               FROM robot_runs r ORDER BY r.started_at DESC, r.robot_run_id DESC LIMIT 100""")]
+    return {"runs": rows}

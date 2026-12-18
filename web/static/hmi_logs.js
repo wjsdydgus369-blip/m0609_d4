@@ -18,7 +18,7 @@ const timeParts = new Intl.DateTimeFormat("ko-KR", {
 async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(8000) });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status, body });
   return body;
 }
 

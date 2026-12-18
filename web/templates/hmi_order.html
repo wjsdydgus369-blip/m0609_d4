@@ -20,13 +20,23 @@
           <button class="order-tab" type="button" role="tab" data-tab="sheet" aria-selected="false" disabled>② 주문서</button>
           <button class="order-tab" type="button" role="tab" data-tab="run" aria-selected="false" disabled>③ 기계 작업</button>
         </nav>
+        <div class="order-open">
+          <select id="past-orders" aria-label="지난 주문"><option value="">지난 주문 열기…</option></select>
+          <button id="past-open" class="order-mini" type="button" disabled>열기</button>
+        </div>
       </header>
       <p id="order-error" class="robot-error" hidden></p>
 
       <!-- ① 주문 넣기: 시공 계획에서 보낸 조각 → 소재 고르고 "확인"으로 ②·③에 반영 (A~G 무작위는 12-17 폐기) -->
       <div id="pane-pick" class="order-pane pane-pick" role="tabpanel">
         <section class="order-box">
-          <div class="order-box-head"><h2>시공 계획 조각</h2><span id="pick-note" class="order-hint"></span></div>
+          <div class="order-box-head"><h2>시공 계획 조각</h2><span id="pick-note" class="order-hint"></span>
+            <span class="pick-tools">
+              <button id="pick-all" class="order-mini" type="button">모두 고르기</button>
+              <button id="pick-del" class="order-mini" type="button" disabled>고른 것 지우기</button>
+              <button id="pick-clear" class="order-mini" type="button">모두 비우기</button>
+            </span>
+          </div>
           <p id="pick-empty" class="pick-empty">아직 보낸 조각이 없어요. 시공 계획에서 방을 고르고 "주문서로 보내기"를 누르세요.</p>
           <ul id="order-cards" class="order-cards plan-cards" aria-label="조각 (150 × 150 mm, 빨간 선이 자르는 곳)"></ul>
         </section>
@@ -47,8 +57,9 @@
           </dl>
           <div class="order-buttons">
             <a class="order-btn make" href="{{ url_for('plan_page') }}">시공 계획</a>
-            <button id="order-ok" class="order-btn ok" type="button" disabled>확인</button>
+            <button id="order-ok" class="order-btn ok" type="button" disabled>주문 확정</button>
           </div>
+          <p id="ok-why" class="order-why"></p>
         </aside>
       </div>
 
@@ -63,7 +74,8 @@
             <div><dt>타일 수</dt><dd id="side-tiles">–</dd></div>
             <div><dt>자를 선</dt><dd id="side-lines">–</dd></div>
           </dl>
-          <button id="to-run" class="order-btn ok" type="button">기계 작업 보기</button>
+          <button id="to-run" class="order-btn ok" type="button">재단 화면으로 →</button>
+          <button id="order-del" class="order-btn make" type="button">주문 지우기</button>
         </aside>
       </div>
 
@@ -92,8 +104,10 @@
           <div class="run-foot">
             <span id="robot-link" class="link">로봇 확인 중</span>
             <button id="run-skip" class="run-skip" type="button" hidden>이 타일 건너뛰기</button>
-            <button id="run-start" class="run-start" type="button">작업 시작</button>
+            <button id="run-cut" class="run-skip" type="button">선만 재단</button>
+            <button id="run-start" class="run-start" type="button">자동 공정 (놓기~옮기기)</button>
           </div>
+          <p id="run-why" class="order-why"></p>
         </section>
         <aside class="order-box run-side">
           <div class="order-box-head"><h2>이 주문의 타일</h2><span id="run-count" class="order-hint"></span></div>

@@ -102,3 +102,16 @@ def add_event(db_path, source, kind, reason=None, success=None, stroke_pk=None, 
             (source, kind, reason, None if success is None else int(bool(success)), batch_id, stroke_pk,
              None if detail is None else json.dumps(detail, ensure_ascii=False)),
         )
+
+
+def add_transfer(db_path, batch_id, piece):
+    """조각 하나 옮기기 기록(12-18). 자동 공정 로그에서 읽은 값: 집기·놓기 베이스 [x, y], 닿은 z, 수직 힘 변화(공중 기준 N),
+    결과 done(집기·놓기 모두 닿음) · skipped(건너뜀) · failed · aborted(비상정지)."""
+    with connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO transfers (batch_id, piece_no, piece_total, pick_pose, place_pose, pick_contact_z_mm, pick_fz, "
+            "place_contact_z_mm, place_fz, result, message, started_at, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (batch_id, piece["no"], piece["total"], json.dumps(piece.get("pick_pose")), json.dumps(piece.get("place_pose")),
+             piece.get("pick_z"), piece.get("pick_fz"), piece.get("place_z"), piece.get("place_fz"), piece["result"],
+             ("; ".join(piece.get("notes", [])) or None) and "; ".join(piece["notes"])[:MESSAGE_MAX],
+             piece.get("started_at"), piece.get("ended_at")))

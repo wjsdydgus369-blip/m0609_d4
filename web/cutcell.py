@@ -58,7 +58,15 @@ ORDER_STATUS = {"received": "planned", "running": "running", "completed": "done"
 
 
 # 표를 만든 뒤 추가한 열 (CREATE TABLE IF NOT EXISTS는 있는 표에 열을 안 붙임). (표, 열, 타입)
-NEW_COLUMNS = [("strokes", "mat_clear_mm", "REAL")]   # 12-16: 마지막 패스 띄움 (Optuna "기록 먼저"에 필요)
+NEW_COLUMNS = [("strokes", "mat_clear_mm", "REAL"),   # 12-16: 마지막 패스 띄움 (Optuna "기록 먼저"에 필요)
+               ("transfers", "batch_id", "INTEGER REFERENCES cut_batches(batch_id) ON DELETE CASCADE"),   # 12-18: 조각 옮기기 기록
+               ("transfers", "piece_no", "INTEGER"), ("transfers", "piece_total", "INTEGER"),
+               ("transfers", "robot_log_id", "INTEGER REFERENCES robot_logs(log_id) ON DELETE CASCADE"),   # 12-18: 직접 실행한 자동 공정 로그에서 읽은 조각
+               ("transfers", "source", "TEXT"),   # web(웹 묶음) · direct(로봇에서 직접) — 비어 있으면 web
+               ("robot_runs", "source", "TEXT"),
+               # 12-18: 로봇에서 직접 실행한 재단도 웹 표로 옮김(robot_logs.mirror_*) → 기존 기록 · 분석 화면이 같이 읽음. NULL = HMI
+               ("cut_batches", "origin", "TEXT"), ("cut_batches", "robot_host", "TEXT"), ("cut_batches", "robot_batch", "TEXT"),
+               ("strokes", "origin", "TEXT"), ("strokes", "robot_run_id", "INTEGER"), ("strokes", "robot_log_id", "INTEGER")]   # 12-18: 로봇 cut_log.db 출처(web:묶음 · direct)
 
 
 def add_new_columns(connection):
@@ -195,30 +203,15 @@ def prep_s(params=None):
 
 
 # ── 계획 값 ──
-def applied_cut_vel(connection, material_key, values=None):
-    """조건 튜닝에서 적용한 끌기 속도(mm/s, 12-18). 없거나 되돌렸으면 None(= materials.py cut_vel).
-    material_key가 None이면 materials.py CURRENT."""
-    name = material_key or (values or read_values())[0].get("CURRENT")
-    if not name:
-        return None
-    try:
-        row = connection.execute("SELECT cut_vel_mm_s FROM cut_speed_settings WHERE material_key = ? "
-                                 "ORDER BY setting_id DESC LIMIT 1", (name,)).fetchone()
-    except sqlite3.OperationalError:   # 표가 아직 없음(서버가 새 schema.sql로 켜지기 전)
-        return None
-    return row[0] if row else None
-
-
-def plan_stroke(material_key, x1, y1, x2, y2, values=None, cut_vel=None):
-    """화면 좌표 선 하나의 계획 열. 소재가 materials.py에 없으면 패스·속도·예상 시간은 None.
-    cut_vel = 조건 튜닝에서 적용한 끌기 속도(있으면 materials.py 값 대신)."""
+def plan_stroke(material_key, x1, y1, x2, y2, values=None):
+    """화면 좌표 선 하나의 계획 열. 소재가 materials.py에 없으면 패스·속도·예상 시간은 None."""
     materials, params, positions = values or read_values()
     name = material_key or materials.get("CURRENT")
     mat = materials.get("MATERIALS", {}).get(name)
     overrun = positions.get("OVERRUN")
     length = math.hypot(x2 - x1, y2 - y1)
     passes = mat.get("passes") if mat else None
-    speed = (cut_vel or mat.get("cut_vel")) if mat else None
+    speed = mat.get("cut_vel") if mat else None
     est = None
     if passes and speed and overrun is not None:
         est = passes * (length + 2 * overrun) / speed + prep_s(params)
@@ -234,12 +227,15 @@ def order_sequence(connection, order_id):
     return [(row["item_no"], row["name"], json.loads(row["cuts_json"]), copy) for row in rows for copy in range(1, row["qty"] + 1)]
 
 
-def make_sheets(connection, order_id):
-    """주문의 판(sheets)과 사람 입력 자리(parts, 판마다 1줄)를 만든다. 예상 시간은 주문 소재로 계산."""
+def make_sheets(connection, order_id, from_sheet=1):
+    """주문의 판(sheets)과 사람 입력 자리(parts, 판마다 1줄)를 만든다. 예상 시간은 주문 소재로 계산.
+    from_sheet: 그 번호부터만 만든다(타일 지우기 뒤 뒤쪽 판 다시 만들기, 12-18)."""
     row = connection.execute("SELECT material_key FROM orders WHERE order_id = ?", (order_id,)).fetchone()
     values = read_values()
     square = json.dumps([[0, 0], [TILE_MM, 0], [TILE_MM, -TILE_MM], [0, -TILE_MM]])
     for sheet_no, (item_no, _name, cuts, copy) in enumerate(order_sequence(connection, order_id), 1):
+        if sheet_no < from_sheet:
+            continue
         plans = [plan_stroke(row["material_key"], *cut["from"], *cut["to"], values=values) if row["material_key"] else None
                  for cut in cuts]
         est_total = sum(p["est_time_s"] for p in plans) if plans and all(p and p["est_time_s"] for p in plans) else None

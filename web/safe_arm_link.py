@@ -7,11 +7,12 @@
 - 실제 재단(사용자 결정 12-16): safe_arm cutter/logic/line_cut.py (팀원 12-16 모듈화, dev/arm 76beed0).
   `python3 -u line_cut.py x1 y1 x2 y2 --hmi [--batch=묶음번호]` — HMI 화면 좌표를 그대로 넘기고 --hmi로 스크립트가 y 부호를 바꾼다.
   같은 묶음이면 스크립트가 앞 선의 매트 높이를 다시 쓴다(logs/mat_state.json).
-- 주문서 ③ 타일(12-17): 자동 공정 test/auto_process.py 하나로 타일 1장을 끝까지 — 공급소에서 집기 → 지그 위에서 3초 멈춤(사람이 떼서 지그에
+- 주문서 ③ 타일(12-17): 자동 공정 auto_process.py(12-18부터 cutter/logic/auto_process.py, 단계·예외 규칙은 auto_plan·auto_steps·auto_faults) 하나로 타일 1장을 끝까지 — 공급소에서 집기 → 지그 위에서 3초 멈춤(사람이 떼서 지그에
   넣음, 흡착판 = 양면테이프) → 칼로 바꿔 선마다 line_cut.py → 흡착 그리퍼로 바꿔 조각 옮기기. 선 시작·끝은 이 스크립트가 찍는
   LINE_START·LINE_RESULT 줄로 알고 선마다 똑같이 기록한다. 작업 페이지는 재단만(line_cut.py).
   팀원 12-18(safe_arm 9cd9c4d): 선 재단·조각 집기·놓기가 실패해도 "SKIP 단계: 까닭" 줄을 찍고 다음 단계로 이어간다(사용자: 팀원 쪽에 맞춤).
   끝나면 흡착 그리퍼까지 내려놓고 홈으로. 건너뛴 단계가 있으면 종료 코드 2.
+  12-18 자동 공정 종료 코드: 0 끝 / 1 움직이기 전 중단 / 2 중단 또는 건너뜀 / 4 정지 실패 / 5 드라이버 답 없음 / 그 밖 = line_cut 종료 코드.
 - 이어 자르기(12-18, 팀원 main 4f75705 line_cut.py --resume-pass=k, 사용자 결정): 작업 페이지 묶음이 재단 중에 멈추면
   멈춘 선의 로그에서 매트 높이(MAT_Z)와 마지막으로 끝난 패스를 읽어 resume {line, pass, mat_z}로 기억한다.
   POST /api/robot/run {batch_id, resume_from: 멈춘 묶음}이면 새 묶음의 첫 선(= 멈춘 선)에 --resume-pass=k --mat-z=높이를 붙인다.
@@ -49,7 +50,10 @@ from cutcell import LOG_DIR, LOGIC_DIR
 
 SCRIPT = LOGIC_DIR / "line_cut.py"
 HOME_SCRIPT = LOGIC_DIR / "home.py"
-AUTO_SCRIPT = LOGIC_DIR.parent.parent / "test/auto_process.py"   # 주문서 타일 1장 자동 공정
+# 주문서 타일 1장 자동 공정. 12-18 모듈화로 본체가 cutter/logic/auto_process.py로 옮겨짐(test/auto_process.py는 본체를 부르는 입구만).
+# 로봇 폴더에 아직 옛 코드만 있으면 test/ 쪽을 그대로 쓴다 → 설치 순서와 상관없이 돈다
+AUTO_SCRIPT = LOGIC_DIR / "auto_process.py" if (LOGIC_DIR / "auto_process.py").exists() else LOGIC_DIR.parent.parent / "test/auto_process.py"
+DRIVER_NO_REPLY = 5   # 종료 코드 5 = 드라이버가 요청에 끝내 답하지 않음(팀원 12-18 safety.watch: 다시 보내도 답이 없으면 정지 후 종료)
 ROBOT_SIGNAL_MAX_AGE_S = 1.0   # 관절값이 이 시간(초) 안에 들어왔으면 "로봇 연결됨"
 # 임시(사용자 결정 12-16): 작업 페이지 선은 재단 대신 공중 따라가기만 한다. 타일 감지(접촉 찾기) 없이 경로만 확인하려고.
 # 팀원 test/line_follow.py = ./safe_arm.sh follow 와 같음. 높이 = 지그 윗면 위 5 mm(팀원 기본값, 판이 올려져 있으면 닿을 수 있음).
@@ -69,12 +73,13 @@ def blocked_diagonal(x1, y1, x2, y2):
     return BLOCK_TL_BR_DIAGONAL and (x2 - x1) * (y2 - y1) > 0
 
 
-def jig_hit(x1, y1, x2, y2, values=None):
-    """화면 좌표 선(앞당김·연장 포함)이 지그 블록 자리에 걸리면 이유, 아니면 None. line_cut.py의 '지그(젠가) 간섭 검사'와 같은 식.
-    스크립트도 움직이기 전에 거부하지만, 타일의 앞 선을 자른 뒤에 걸리면 판을 버리게 되므로 시작 전에 모든 선을 먼저 본다."""
+def jig_hit(x1, y1, x2, y2, values=None, lead=None):
+    """화면 좌표 선(앞당김·연장 포함)이 지그 블록 자리에 걸리면 이유, 아니면 None. 로봇 jig_check.hit(line_cut.py 지그 간섭 검사)과 같은 식.
+    스크립트도 움직이기 전에 거부하지만, 타일의 앞 선을 자른 뒤에 걸리면 판을 버리게 되므로 시작 전에 모든 선을 먼저 본다.
+    lead: 앞당김 mm (없으면 positions.LEAD_IN. 자동 공정은 OVERRUN을 쓴다)"""
     _, _, positions = values or cutcell.read_values()
     keepout, margin = positions.get("JIG_KEEPOUT"), positions.get("JIG_MARGIN")
-    lead, over = positions.get("LEAD_IN"), positions.get("OVERRUN")
+    lead, over = positions.get("LEAD_IN") if lead is None else lead, positions.get("OVERRUN")
     if not keepout or None in (margin, lead, over):   # 옛 스크립트: 검사 없음
         return None
     y1, y2 = -y1, -y2
@@ -101,12 +106,108 @@ def jig_hit(x1, y1, x2, y2, values=None):
     return None
 
 
+JIG_CHECK = LOGIC_DIR / "jig_check.py"   # 있으면 로봇이 지그에 걸리는 선을 양쪽 수직 내리기로 자를 수 있다 (팀원 safe_arm 7ea7fbd, 12-18)
+
+
+def plunge_ready(values=None):
+    """로봇 코드가 자동 공정에서 지그에 걸리는 선을 양쪽 수직 내리기로 자르는지 (jig_check.py가 있고 params.AUTO_PLUNGE가 True)"""
+    _, params, _ = values or cutcell.read_values()
+    return JIG_CHECK.is_file() and bool(params.get("AUTO_PLUNGE"))
+
+
+def jig_decisions(points, values=None):
+    """선마다 지그 판단 [{decision: normal | plunge | skip | blocked, why}] (화면 좌표 (x1, y1, x2, y2) 목록).
+    12-18 사용자 "지그는 팀원 방식으로": 로봇 코드와 같은 판단을 쓰려고 arm 쪽 jig_check.py --json을 그대로 부른다(팀원 4625b35 · fea236a).
+      normal = 앞당김 · 연장 그대로 / plunge = 지그 쪽 끝을 양쪽 수직 내리기(line_cut --auto-plunge) / skip = 아주 짧은 선(5mm 이하) 건너뜀 /
+      blocked = 못 자름(짧음 · 선 가운데가 지그 여유 구역을 지나감 · 지그 옆을 따라감)
+    설치된 로봇 코드에 --json이 없으면(팀원 통합본 전) 그 버전 jig_check.decide와 같은 식으로 계산: 걸리고 PLUNGE_STOP + PLUNGE_BACK + 5 이하면 blocked,
+    수직 내리기를 못 하는 옛 로봇 코드(plunge_ready 아님)면 걸리면 blocked"""
+    if not points:
+        return []
+    try:
+        done = subprocess.run([sys.executable, "-I", str(JIG_CHECK), "--json"], input=json.dumps([list(p[:4]) for p in points]),
+                              capture_output=True, text=True, timeout=10, cwd=str(LOGIC_DIR))
+        out = json.loads(done.stdout.strip().splitlines()[-1])
+        if done.returncode == 0 and isinstance(out, list) and len(out) == len(points) and \
+                all(isinstance(d, dict) and d.get("decision") in ("normal", "plunge", "skip", "blocked") for d in out):
+            return out
+    except Exception:
+        pass
+    values = values or cutcell.read_values()
+    _, _, positions = values
+    over = positions.get("OVERRUN")
+    shortest = positions.get("PLUNGE_STOP", 5.0) + positions.get("PLUNGE_BACK", 15.0) + 5.0
+    ready = plunge_ready(values)
+    out = []
+    for point in points:
+        why = jig_hit(*point[:4], values, lead=over)
+        if why is None:
+            out.append({"decision": "normal", "why": None})
+        elif not ready:
+            out.append({"decision": "blocked", "why": why})
+        elif math.hypot(point[2] - point[0], point[3] - point[1]) > shortest:
+            out.append({"decision": "plunge", "why": None})
+        else:
+            out.append({"decision": "blocked", "why": f"선 길이 {math.hypot(point[2] - point[0], point[3] - point[1]):.1f}mm가 지그 쪽 수직 내리기에 너무 짧음(최소 {shortest:g}mm 초과)"})
+    return out
+
+
+def jig_plan(points, material, values=None, reorder=True):
+    """지그 판단(jig_decisions)으로 자를 선 정리 → (로봇이 자를 순서의 points, 알림 글 목록, 건너뛸 선 [(번호(0부터), 까닭)]).
+    - blocked가 있으면 ValueError(첫 번째 까닭) = 그 타일 · 묶음은 시작하지 않음 (팀원 방식: 못 자르는 선만 막음)
+    - 모든 선이 skip이면 ValueError (건너뛸 것뿐)
+    - 첫 선이 지그 선이고 소재가 칼로 윗면을 찾지 않으면(top_contact 없음) 안 걸리는 선을 첫 번째로 옮긴다(로봇 auto_plan과 같은 순서).
+      reorder=False(작업 페이지: 화면이 대기열 번호 순서로 맞춰 보므로 순서를 바꾸면 안 됨)면 그대로"""
+    values = values or cutcell.read_values()
+    materials = values[0]
+    decisions = jig_decisions(points, values)
+    for number, (point, d) in enumerate(zip(points, decisions), 1):
+        if d["decision"] == "blocked":
+            raise ValueError(f"{number}번 선 ({point[0]:g},{point[1]:g})→({point[2]:g},{point[3]:g})은 지그 때문에 못 잘라요: {d.get('why') or '지그 간섭'}")
+    kinds = [d["decision"] for d in decisions]
+    if kinds and all(k == "skip" for k in kinds):
+        raise ValueError("자를 선이 모두 아주 짧은 선이라 건너뛸 것뿐이에요.")
+    order = list(range(len(points)))
+    top_contact = (materials.get("MATERIALS") or {}).get(material, {}).get("top_contact")
+    first_cut = next((i for i, k in enumerate(kinds) if k != "skip"), None)
+    if reorder and first_cut is not None and kinds[first_cut] == "plunge" and not top_contact and "normal" in kinds:
+        order.insert(0, order.pop(kinds.index("normal")))
+    notes = [f"{number}번 선은 지그에 걸려서 양쪽 수직 내리기로 잘라요." for number, k in enumerate(kinds, 1) if k == "plunge"]
+    if order[0] != 0:
+        notes.append(f"{order[0] + 1}번 선을 먼저 잘라요(매트 높이를 먼저 재야 해서).")
+    skips = []
+    for new_index, old_index in enumerate(order):
+        if kinds[old_index] == "skip":
+            why = decisions[old_index].get("why") or "아주 짧은 선이라 건너뜀"
+            skips.append((new_index, why))
+            notes.append(f"{old_index + 1}번 선: {why}")
+    return [points[i] for i in order], notes, skips
+
+
 TILE_MM = 150.0
 AUTO_STAGE = re.compile(r"^STAGE (?:툴 체인지: (.+?) 자리 \[|(.+?): )")   # auto_process.py 자기 단계(움직이기 시작할 때 찍힘)
 LINE_MARK = re.compile(r"^LINE_(START|RESULT) (\d+)(?: (-?\d+) (\d+) (.+))?$")   # 선 번호 [종료 코드, line_cut PID, 선 로그]
 STAGE = re.compile(r"^STAGE (준비|회전|하강|따라가기|패스 (\d+)/(\d+)):")
+# 조각 옮기기(12-18): 자동 공정의 접촉 단계 줄 → 조각마다 transfers 기록
+PIECE_STAGE = re.compile(r"^STAGE 옮기기 (\d+)/(\d+) (집기|놓기)[^:]*: 베이스 \((-?[\d.]+),(-?[\d.]+)\)")
+PIECE_TOUCH = re.compile(r"^  (접촉|중단 \S+|안 닿음|멈출 높이까지 옴\(안 닿음\)), 베이스 z (-?[\d.]+).*?힘 변화 (-?[\d.]+)N")
+PIECE_SKIP = re.compile(r"^SKIP 옮기기 (\d+)/\d+ (집기|놓기)[^:]*: (.+?) → ")
 
 bp = Blueprint("safe_arm_link", __name__)
+
+
+@bp.post("/api/robot/jig-check")
+def jig_check_api():
+    """화면이 대기열에 넣기 전에 묻는다 (12-18 팀원 방식). {lines: [{x1, y1, x2, y2}]} (화면 좌표) → {decisions: [...]}. 로봇을 부르지 않는다."""
+    data = request.get_json(silent=True) or {}
+    try:
+        lines = [[float(l[k]) for k in ("x1", "y1", "x2", "y2")] for l in (data.get("lines") or [])]
+    except (KeyError, TypeError, ValueError):
+        abort(400, description="선 좌표는 숫자여야 해요.")
+    if len(lines) > 200:
+        abort(400, description="선은 200개까지 물을 수 있어요.")
+    return {"decisions": jig_decisions(lines)}
+
 run = {"kind": None, "process": None, "log": None, "line_id": None, "stopped": False}   # 지금(마지막) 스크립트. kind: cut | home | auto
 _estop = {"at": 0.0, "ok": None}   # 마지막 화면 비상정지 시각(time.time())과 정지 신호가 통했는지(아직 모르면 None)
 _job = {"state": "idle"}           # 지금(마지막) 묶음 실행. 새 실행마다 새 dict로 바꾸고, 그 실행의 스레드(_work)만 고친다
@@ -129,14 +230,17 @@ def robot_connected():
 
 @bp.post("/api/robot/run")
 def start_run():
-    """묶음 하나를 시작한다 {batch_id, home_first?: true면 홈 후퇴부터(작업 재개)}. 바로 답하고 선은 서버 스레드가 차례로 보낸다."""
+    """묶음 하나를 시작한다 {batch_id, home_first?: true면 홈 후퇴부터(작업 재개), cut_only?: 주문서 타일을 선만 재단(12-18, 사람이 판을 지그에 놓음)}.
+    바로 답하고 선은 서버 스레드가 차례로 보낸다."""
     global _job
     data = request.get_json(silent=True)
     batch_id = data.get("batch_id") if isinstance(data, dict) else None
     home_first = data.get("home_first", False) if isinstance(data, dict) else None
     resume_from = data.get("resume_from") if isinstance(data, dict) else None
-    if type(batch_id) is not int or type(home_first) is not bool or not (resume_from is None or type(resume_from) is int):
-        abort(400, description="batch_id(정수)와 home_first(true/false), resume_from(정수)만 보내야 해요.")
+    cut_only = data.get("cut_only", False) if isinstance(data, dict) else None
+    if type(batch_id) is not int or type(home_first) is not bool or type(cut_only) is not bool \
+            or not (resume_from is None or type(resume_from) is int):
+        abort(400, description="batch_id(정수)와 home_first · cut_only(true/false), resume_from(정수)만 보내야 해요.")
     if home_first and resume_from is not None:
         abort(400, description="홈 후퇴와 이어 자르기는 같이 못 해요.")
     db_path = current_app.config["DB_PATH"]
@@ -144,21 +248,33 @@ def start_run():
     with _job_lock:
         with records.connect(db_path) as connection:
             batch = connection.execute("SELECT * FROM cut_batches WHERE batch_id = ?", (batch_id,)).fetchone()
-            rows = connection.execute("SELECT stroke_pk, seq, start_x, start_y, end_x, end_y, status FROM strokes "
+            rows = connection.execute("SELECT stroke_pk, seq, start_x, start_y, end_x, end_y, status, result FROM strokes "
                                       "WHERE batch_id = ? ORDER BY seq", (batch_id,)).fetchall()
         if batch is None or not rows:
             abort(404, description=f"#{batch_id} 묶음 기록이 없어요.")
-        if batch["status"] != "queued" or any(row["status"] != "waiting" for row in rows):
+        # 건너뛴 선(지그 판단 skip, 만들 때 완료로 남김)은 빼고 본다 (12-18)
+        if batch["status"] != "queued" or any(row["status"] != "waiting" for row in rows if row["result"] != "skipped"):
             abort(409, description=f"#{batch_id} 묶음은 이미 실행했어요.")
         air = AIR_ONLY_WORK_PAGE and batch["order_id"] is None   # 작업 페이지 선만 공중
-        auto = batch["order_id"] is not None   # 주문서 타일 = 자동 공정
+        auto = batch["order_id"] is not None and not cut_only   # 주문서 타일 = 자동 공정, "선만 재단"이면 작업 페이지처럼 선만(12-18)
+        # 12-18 사용자: 선만 재단 = 그리퍼가 닫혀 있으면(칼을 쥠) 바로 자르고, 열려 있으면 칼 집기 → 재단 → 칼 제자리
+        hand = gripper_hand() if cut_only else None
+        knife_trip = cut_only and hand == "open"
         refuse = None
         if is_running():
             refuse = 409, "로봇이 이미 작업 중이에요."
+        elif others := other_task():
+            refuse = 409, f"다른 곳(다른 PC나 터미널)에서 로봇 작업이 돌고 있어요: {others}. 끝난 뒤 다시 누르세요."
         elif datetime.fromisoformat(batch["created_at"]).timestamp() <= _estop["at"]:
             refuse = 409, "비상정지를 눌러서 시작하지 않았어요."
         elif not (AIR_SCRIPT if air else SCRIPT).is_file() or (auto and not AUTO_SCRIPT.is_file()):
             refuse = 503, "safe_arm 로봇 스크립트를 찾지 못했어요."
+        elif cut_only and batch["order_id"] is None:
+            refuse = 400, "선만 재단은 주문서 타일에만 써요."
+        elif cut_only and hand is None:
+            refuse = 503, "그리퍼가 열렸는지 닫혔는지 몰라서 시작하지 않았어요. 로봇 연결을 확인하세요."
+        elif knife_trip and not AUTO_SCRIPT.is_file():
+            refuse = 503, "칼 집기 스크립트(auto_process.py)를 찾지 못했어요."
         elif home_first and not HOME_SCRIPT.is_file():
             refuse = 503, "홈 후퇴 스크립트(home.py)가 아직 없어요."
         elif not connected:
@@ -177,17 +293,20 @@ def start_run():
         if refuse:
             records.fail_batch_of_line(db_path, rows[0]["stroke_pk"], refuse[1])
             abort(refuse[0], description=refuse[1])
-        _job = {"state": "running", "phase": "home" if home_first else "supply" if auto else "cut", "auto": auto, "batch_id": batch_id, "order_id": batch["order_id"],
+        _job = {"state": "running", "phase": "home" if home_first else "supply" if auto else "tool" if knife_trip else "cut", "auto": auto, "batch_id": batch_id, "order_id": batch["order_id"],
                 "sheet_no": batch["sheet_no"], "index": 0, "message": None, "stop_ok": None, "air": air, "stage": None, "log": None,
-                "since": time.time(), "material": batch["material_key"], "cut_vel": applied_speed(db_path, batch["material_key"]),
+                "since": time.time(), "material": batch["material_key"], "knife_trip": knife_trip,
                 "resume_first": resume, "resume": None, "resume_why": None, "lines": new_lines(rows)}
         threading.Thread(target=_work, args=(_job, db_path), daemon=True).start()
         return job_view(_job), 202
 
 
 def new_lines(rows):
+    """묶음 선 → 실행 목록. 건너뛴 선(result skipped)은 목록에 남겨(화면이 대기열 번호로 맞춰 봄) 처음부터 done, 로봇에는 안 보냄"""
     return [{"line_id": r["stroke_pk"], "seq": r["seq"], "x1": r["start_x"], "y1": -r["start_y"] + 0.0,
-             "x2": r["end_x"], "y2": -r["end_y"] + 0.0, "status": "waiting"} for r in rows]
+             "x2": r["end_x"], "y2": -r["end_y"] + 0.0,
+             "status": "done" if "result" in r.keys() and r["result"] == "skipped" else "waiting",
+             "skipped": "result" in r.keys() and r["result"] == "skipped"} for r in rows]
 
 
 def resume_point(job):
@@ -195,6 +314,9 @@ def resume_point(job):
     failed = [i for i, line in enumerate(job["lines"]) if line["status"] == "failed"]
     if job["auto"] or job["air"] or job["phase"] != "cut" or not failed or not job["log"]:
         return None, None
+    line = job["lines"][failed[0]]
+    values = cutcell.read_values()
+    # (12-18 사용자: 로봇 쪽에서 팀원이 풀 예정 → 웹은 지그 선 이어 자르기를 막지 않음. 지금 로봇 코드면 line_cut이 움직이기 전에 거부함)
     lines = read_log(job["log"])
     mat_z = cutcell.parse_output(lines)["mat_z"]
     if mat_z is None:
@@ -219,8 +341,13 @@ def job_view(job):
                                           "resume_why")}
     view["resume"] = {key: job["resume"][key] for key in ("line", "pass")} if job.get("resume") else None
     lines = read_log(job["log"]) if job["log"] else []
-    text = auto_stage(lines) if job["auto"] and job["phase"] != "home" else (current_stage(lines) or {}).get("text")
-    return {**view, "auto": job["auto"], "stage": text, "hand": bool(job["auto"] and text and "놓기" in text)}
+    text = auto_stage(lines) if job["auto"] and job["phase"] != "home" else job.get("stage_name") if job["phase"] == "tool" \
+        else (current_stage(lines) or {}).get("text")
+    # 사람이 손을 쓸 때(12-18): 조각 놓기(흡착판에서 뗌), 옛 순서의 지그 위 판 놓기("자재 놓기(지그 정중앙)").
+    # 새 순서의 "지그에 놓기"(material_grip, 로봇이 직접 놓음)는 아님
+    hand = bool(job["auto"] and text and (text.startswith("옮기기") and "놓기" in text or text.startswith("자재 놓기")))
+    pieces = [{key: piece[key] for key in ("no", "total", "result")} for piece in job.get("pieces", [])]
+    return {**view, "auto": job["auto"], "stage": text, "hand": hand, "pieces": pieces}
 
 
 def _work(job, db_path):
@@ -234,11 +361,19 @@ def _work(job, db_path):
             if not robot_connected():
                 raise RuntimeError("로봇 연결이 끊겨서 시작하지 않았어요.")
             _auto(job, db_path)
+        if job.get("knife_trip"):   # 빈 손 → 칼 집기 (선만 재단, 12-18)
+            _tool(job, db_path, "--grab-knife", "칼 집기")
+            job["phase"] = "cut"
         for index, line in enumerate(job["lines"] if not job["auto"] else []):
+            if line.get("skipped"):   # 건너뛴 선(지그 판단 skip)
+                continue
             job["index"], job["log"] = index, None
             if not robot_connected():
                 raise RuntimeError("로봇 연결이 끊겨서 남은 선은 보내지 않았어요.")
             _cut(job, line, db_path, job["resume_first"] if index == 0 else None)
+        if job.get("knife_trip"):   # 다 잘랐으면 칼을 제자리에. 재단이 실패하면 여기까지 안 와서 칼을 쥔 채로 멈춘다(사용자 12-18)
+            job["phase"] = "tool"
+            _tool(job, db_path, "--put-tool", "칼 제자리")
         state, message = "done", None
     except Stopped:
         state, message = "stopped", None
@@ -248,6 +383,8 @@ def _work(job, db_path):
         job["stop_ok"] = bool(_estop["ok"])
     except RuntimeError as error:
         message = str(error)
+        if job.get("knife_trip") and job["phase"] == "cut":   # 칼을 집은 뒤 재단 실패: 칼은 쥔 채로 둔다(사용자 12-18)
+            message += " (칼은 쥔 채로 멈췄어요. 확인한 뒤 그리퍼로 정리하세요.)"
     except Exception as error:
         print(f"[safe_arm_link] 묶음 {job['batch_id']} 오류: {error!r}", file=sys.stderr)
     finally:
@@ -264,6 +401,22 @@ def _work(job, db_path):
         job["state"] = state   # 맨 마지막: 이때부터 다음 작업을 시작할 수 있다
 
 
+def _tool(job, db_path, flag, name):
+    """공구 단계 하나(auto_process.py --grab-knife / --put-tool). 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
+    job["stage_name"] = name
+    process = _launch(job, "tool", [sys.executable, "-u", str(AUTO_SCRIPT), flag], "tool_web")
+    code = process.wait()
+    if code == 0:
+        return
+    if run["stopped"]:
+        raise Stopped
+    lines = read_log(job["log"])
+    why = lines[-1].strip() if lines else f"종료 코드 {code}"
+    records.add_event(db_path, "robot_script", "script_abort", reason=f"{name} 종료 코드 {code}: {why}"[:200],
+                      detail={"exit_code": code, "script": f"auto_process.py {flag}"})
+    raise RuntimeError(f"{name}를 못 했어요: {why}")
+
+
 def _cut(job, line, db_path, resume=None):
     """선 하나 재단(resume이면 그 패스부터 이어 자르기). 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
     x1, y1, x2, y2 = (line[key] for key in ("x1", "y1", "x2", "y2"))
@@ -272,7 +425,7 @@ def _cut(job, line, db_path, resume=None):
     else:
         command = [sys.executable, "-u", str(SCRIPT), str(x1), str(y1), str(x2), str(y2), "--hmi", f"--batch={job['batch_id']}"]
     command += [f"--material={job['material']}"] if job["material"] else []
-    command += [f"--cut-vel={job['cut_vel']:g}"] if job.get("cut_vel") and not job["air"] else []
+    command += ["--auto-plunge"] if not job["air"] and plunge_ready() else []   # 지그에 걸리는 선 = 양쪽 수직 내리기 (12-18 작업 페이지도 엶)
     command += [f"--resume-pass={resume['pass']}", f"--mat-z={resume['mat_z']}"] if resume else []
     process = _launch(job, "cut", command, "line_cut_web", line["line_id"])
     line["status"] = "running"
@@ -293,12 +446,12 @@ def _cut(job, line, db_path, resume=None):
 
 def _auto(job, db_path):
     """타일 1장 자동 공정(auto_process.py). 로그를 따라 읽으며 선마다 시작·끝을 남긴다. 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
-    spec = ";".join(",".join(str(line[key]) for key in ("x1", "y1", "x2", "y2", "line_id")) for line in job["lines"])
+    spec = ";".join(",".join(str(line[key]) for key in ("x1", "y1", "x2", "y2", "line_id")) for line in job["lines"] if not line.get("skipped"))
     command = [sys.executable, "-u", str(AUTO_SCRIPT), f"--lines={spec}", f"--batch={job['batch_id']}"]
     command += [f"--material={job['material']}"] if job["material"] else []
-    command += [f"--cut-vel={job['cut_vel']:g}"] if job.get("cut_vel") else []
     process = _launch(job, "auto", command, "auto_web")
     by_id, cut_log, seen, skipped = {line["line_id"]: line for line in job["lines"]}, None, 0, []
+    pieces = PieceLog(job, db_path)
     while True:
         ended = process.poll() is not None   # 끝난 것을 먼저 보고 읽어야 마지막 줄을 놓치지 않는다
         text = Path(job["log"]).read_bytes()
@@ -306,6 +459,7 @@ def _auto(job, db_path):
         for out in text[seen:end].decode(errors="replace").splitlines():
             mark = LINE_MARK.match(out)
             line = by_id.get(int(mark.group(2))) if mark else None
+            pieces.feed(out)
             if line is None:
                 if out.startswith("SKIP "):
                     skipped.append(out[5:].split(": ")[0].strip())   # "SKIP 단계 이름: 결과 → 올림 0, 다음 단계로 이어감"
@@ -330,6 +484,7 @@ def _auto(job, db_path):
             break
         time.sleep(0.1)
     code = process.returncode
+    pieces.close("aborted" if run["stopped"] else "failed", None if run["stopped"] else f"자동 공정이 끝남(종료 코드 {code})")
     if _group_alive(process):   # 자동 공정만 죽고 재단 스크립트가 남음: 다음 동작 명령을 못 보내게 끝낸다
         _kill_group(process)
     for line in job["lines"]:   # 자르던 중에 스크립트가 통째로 끝남(비상정지): 결과 줄이 없으니 여기서 남긴다
@@ -347,13 +502,69 @@ def _auto(job, db_path):
     others = [name for name in skipped if not name.startswith("절단")]
     parts = ([f"자르지 못한 선: {', '.join(bad_lines)}"] if bad_lines else []) + ([f"건너뛴 단계: {', '.join(others)}"] if others else [])
     why = (f"{stopped_at}" if stopped_at else "끝까지 했지만 실패한 단계가 있어요") + (" · " + " · ".join(parts) if parts else "")
+    if code == DRIVER_NO_REPLY:
+        why = "로봇 드라이버가 요청에 답하지 않아 멈췄어요(종료 코드 5). 드라이버·네트워크를 확인한 뒤 다시 시작하세요." + (" · " + " · ".join(parts) if parts else "")
     if code < 0:   # 밖에서 강제로 끝남: 마지막 줄은 까닭이 아니다
         why = f"로봇 스크립트가 갑자기 끝났어요(종료 코드 {code})."
-    if stopped_at or others or code < 0:   # 재단 실패만이면 _record가 이미 남김
+    if stopped_at or others or code < 0 or code == DRIVER_NO_REPLY:   # 재단 실패만이면 _record가 이미 남김
         records.add_event(db_path, "robot_script", "script_abort", reason=f"종료 코드 {code}: {why}"[:200],
-                          detail={"exit_code": code, "script": "auto_process.py", "batch_id": job["batch_id"], "phase": job["phase"],
+                          detail={"exit_code": code, "script": AUTO_SCRIPT.name, "script_path": str(AUTO_SCRIPT), "batch_id": job["batch_id"], "phase": job["phase"],
                                   "skipped": skipped})
     raise RuntimeError(why)
+
+
+class PieceLog:
+    """자동 공정 로그 한 줄씩 → 조각 옮기기 기록(12-18). 조각 k의 집기 STAGE에서 열고, 그 조각 놓기가 아닌 다음 STAGE에서 닫는다
+    (놓기 단계는 끝을 알리는 줄이 없음). 끝까지 열려 있으면 close로 닫는다(비상정지 = aborted)."""
+
+    def __init__(self, job, db_path):
+        self.job, self.db_path, self.piece, self.act = job, db_path, None, None
+        job["pieces"] = []
+
+    def feed(self, out):
+        if out.startswith("STAGE "):
+            stage = PIECE_STAGE.match(out)
+            same = stage and self.piece and int(stage.group(1)) == self.piece["no"] and stage.group(3) == "놓기"
+            if not same:
+                self.close()
+            if stage:
+                if not same:
+                    self.piece = {"no": int(stage.group(1)), "total": int(stage.group(2)), "notes": [], "result": "running",
+                                  "started_at": _now()}
+                    self.job["pieces"].append(self.piece)
+                self.act = "pick" if stage.group(3) == "집기" else "place"
+                self.piece[f"{self.act}_pose"] = [float(stage.group(4)), float(stage.group(5))]
+            return
+        if self.piece is None:
+            return
+        if touch := PIECE_TOUCH.match(out):
+            self.piece[f"{self.act}_fz"] = float(touch.group(3))
+            if touch.group(1) == "접촉":
+                self.piece[f"{self.act}_z"] = float(touch.group(2))
+        elif skip := PIECE_SKIP.match(out):
+            self.piece["notes"].append(f"{skip.group(2)}: {skip.group(3)}")
+
+    def close(self, unfinished=None, note=None):
+        """지금 조각을 닫아 DB에 남긴다. unfinished: 놓기까지 못 가고 끝났을 때 결과(failed·aborted)."""
+        piece, self.piece = self.piece, None
+        if piece is None:
+            return
+        done = piece.get("pick_z") is not None and piece.get("place_z") is not None
+        if unfinished and not done:
+            piece["result"] = unfinished
+            piece["notes"] += [note] if note else []
+        else:
+            piece["result"] = "done" if done and not piece["notes"] else "skipped"
+        piece["ended_at"] = _now()
+        try:
+            records.add_transfer(self.db_path, self.job["batch_id"], piece)
+        except Exception as error:   # 기록이 안 돼도 로봇 지켜보기는 계속
+            print(f"[safe_arm_link] 조각 {piece['no']} 기록 실패: {error}", file=sys.stderr)
+
+
+def _now():
+    now = time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(now)) + f".{int(now % 1 * 1000):03d}Z"   # DB 기본 시각과 같은 꼴
 
 
 def _home(job, db_path):
@@ -377,7 +588,9 @@ def _launch(job, kind, command, log_prefix, line_id=None):
     imp = [str(Path(p) / "lib/dsr_common2/imp") for p in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep)
            if p.endswith("dsr_common2")]
     env = dict(os.environ, WEB_DIR=str(Path(__file__).resolve().parent),
-               PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]))
+               PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]),
+               RUN_LOG_SOURCE=f"web:{job['batch_id']}")   # 12-18: 로봇 실행 기록(run_log · db_log)에 웹 묶음을 적음 → 직접 실행 기록과 구분
+    env.pop("RUN_LOG_PARENT", None)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     log_path = LOG_DIR / f"{log_prefix}_{os.getpid()}_{len(list(LOG_DIR.glob(f'{log_prefix}_*.log'))) + 1:03d}.log"
     with _start_lock:
@@ -486,18 +699,40 @@ def script_running():
     return run["process"] is not None and run["process"].poll() is None
 
 
-def applied_speed(db_path, material_key):
-    """조건 튜닝에서 적용한 끌기 속도(12-18). 작업을 시작할 때 한 번 읽어 그 묶음 끝까지 쓴다. 못 읽으면 None(= materials.py)."""
-    try:
-        with sqlite3.connect(db_path, timeout=5) as connection:
-            return cutcell.applied_cut_vel(connection, material_key)
-    except sqlite3.Error:
-        return None
 
 
 def is_running():
     """묶음을 실행하는 중(선과 선 사이 포함)이면 True."""
     return _job["state"] == "running" or script_running()
+
+
+GRIP_FRESH_S = 3.0   # 그리퍼 출력 값이 이보다 오래됐으면 모른다고 본다
+
+
+def gripper_hand():
+    """12-18 선만 재단: 그리퍼 출력으로 손 상태 → "closed"(닫기 1만 켜짐 = 무언가 쥠) / "open"(그 밖 = 빈 손, 로봇 auto_faults.held_tool과 같은 규칙) / None(모름).
+    닫혔을 때 칼인지 흡착 그리퍼인지는 웹이 TCP를 몰라서 line_cut.py가 움직이기 전에 TCP로 확인한다(커터칼 TCP가 아니면 중단)."""
+    try:
+        from robot_monitor import monitor
+        values, at = dict(monitor.outputs), monitor.outputs_at
+    except Exception:
+        return None
+    if at is None or time.monotonic() - at > GRIP_FRESH_S or values.get(1) is None or values.get(2) is None:
+        return None
+    return "closed" if values[1] == 1 and values[2] == 0 else "open"
+
+
+def other_task():
+    """12-18 작업 간섭: 이 웹이 띄우지 않은 로봇 작업(다른 PC의 웹 · 터미널)이 ROS 그래프에 보이면 그 노드 이름들(글), 아니면 None.
+    이 웹 작업이 도는 중이면 그 노드는 이 웹 것이므로 None. 노드가 막 끝난 직후 몇 초는 남아 보일 수 있다."""
+    if is_running():
+        return None
+    try:
+        from robot_monitor import monitor
+        others = list(monitor.task_nodes)
+    except Exception:
+        return None
+    return ", ".join(others) or None
 
 
 def job_phase():

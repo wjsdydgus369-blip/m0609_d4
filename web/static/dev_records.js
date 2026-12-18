@@ -28,6 +28,8 @@ const emptyRow = (span, text) => {
   tr.append(el("td", { colspan: span }, text));
   return tr;
 };
+const orderKey = (v) => (v === "direct" ? "direct" : Number(v));   // 주문 번호, 0 = 작업 페이지, "direct" = 로봇 직접 실행
+const placeOf = (r) => (r.origin === "direct" ? `직접 실행(${r.robot_host || "?"}) · ${r.robot_batch || "묶음 없음"}` : "작업 페이지");
 const resultLabel = (s) => (s.result ? RESULT_TEXT[s.result] || s.result : STROKE_NAMES[s.status] || s.status);
 
 async function loadRecords() {
@@ -43,7 +45,7 @@ async function loadRecords() {
 }
 
 // ── A 주문 목록 ──
-function renderOrderList({ orders, free }) {
+function renderOrderList({ orders, free, direct }) {
   const rows = orders.map((o) => {
     const tr = el("tr", { tabindex: "0", "data-order": o.order_id });
     tr.append(cell(`#${o.order_id}`), cell(o.material_key || "정해지지 않음", o.material_key ? "" : "msg"),
@@ -59,6 +61,12 @@ function renderOrderList({ orders, free }) {
       cell("—"), cell("—", "num"), cell("—", "num"), cell(String(free.stops), "num" + (free.stops ? " bad-text" : "")));
     rows.push(tr);
   }
+  if (direct && direct.strokes) {   // 12-18: 로봇에서 직접 실행한 재단(HMI 밖). 로봇이 보낸 기록을 서버가 옮김
+    const tr = el("tr", { tabindex: "0", "data-order": "direct" });
+    tr.append(cell(`직접 실행 (${direct.hosts || "로봇"})`), cell("로봇 기록", "msg"), cell(`선 ${direct.strokes}개 · 묶음 ${direct.batches}`, "num"),
+      cell("—", "num"), cell("—"), cell("—", "num"), cell("—", "num"), cell(String(direct.stops), "num" + (direct.stops ? " bad-text" : "")));
+    rows.push(tr);
+  }
   if (!rows.length) {
     const tr = el("tr", { class: "none" });
     tr.append(el("td", { colspan: 8 }, "아직 주문이 없어요."));
@@ -67,8 +75,8 @@ function renderOrderList({ orders, free }) {
   const body = byId("rec-orders");
   body.replaceChildren(...rows);
   for (const tr of body.querySelectorAll("[data-order]")) {
-    tr.classList.toggle("on", Number(tr.dataset.order) === REC.order);
-    const pick = () => selectOrder(Number(tr.dataset.order));
+    tr.classList.toggle("on", orderKey(tr.dataset.order) === REC.order);
+    const pick = () => selectOrder(orderKey(tr.dataset.order));
     tr.addEventListener("click", pick);
     tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(); } });
   }
@@ -77,10 +85,10 @@ function renderOrderList({ orders, free }) {
 async function selectOrder(orderId, keepStroke = false) {
   const changed = REC.order !== orderId;
   REC.order = orderId;
-  for (const tr of document.querySelectorAll("#rec-orders [data-order]")) tr.classList.toggle("on", Number(tr.dataset.order) === orderId);
+  for (const tr of document.querySelectorAll("#rec-orders [data-order]")) tr.classList.toggle("on", orderKey(tr.dataset.order) === orderId);
   let detail;
   try {
-    detail = await api(`/api/cutcell/orders/${orderId}`);
+    detail = await api(orderId === "direct" ? "/api/cutcell/orders/0?origin=direct" : `/api/cutcell/orders/${orderId}`);
   } catch (error) {
     toast(error.status ? error.message : "주문 기록을 받지 못했어요.", true);
     return;
@@ -89,7 +97,8 @@ async function selectOrder(orderId, keepStroke = false) {
   byId("rec-detail-empty").hidden = true;
   for (const node of document.querySelectorAll(".rec-detail")) node.hidden = false;
   byId("rec-order-title").textContent = detail.order
-    ? `B · 주문 #${detail.order.order_id} · ${detail.order.material_key || "소재 없음"}` : "B · 작업 페이지에서 넣은 선";
+    ? `B · 주문 #${detail.order.order_id} · ${detail.order.material_key || "소재 없음"}`
+    : orderId === "direct" ? "B · 로봇에서 직접 실행한 선 (마지막 묶음)" : "B · 작업 페이지에서 넣은 선";
   if (changed) { REC.sheet = detail.sheets.length ? detail.sheets[0].sheet_no : null; }
   if (changed || !keepStroke) REC.stroke = null;
   renderSheetPick();
@@ -213,7 +222,7 @@ function renderStrokeTable() {
   const rows = strokes.map((s) => {
     const tr = el("tr", { tabindex: "0", "data-stroke": s.stroke_pk, class: s.mode === "air" ? "air-row" : "" });
     const depths = s.passes.map((p) => (p.depth_target_mm === null ? "—" : p.depth_target_mm.toFixed(1))).join(" → ");
-    tr.append(cell(s.sheet_no ? String(s.sheet_no) : "—"), cell(s.attempt ? String(s.attempt) : "—", "num"), cell(String(s.seq), "num"),
+    tr.append(cell(s.sheet_no ? String(s.sheet_no) : s.origin === "direct" ? `${s.robot_batch || "묶음 없음"}` : "—", s.origin === "direct" ? "msg" : ""), cell(s.attempt ? String(s.attempt) : "—", "num"), cell(String(s.seq), "num"),
       cell(`(${s.start_x.toFixed(0)}, ${s.start_y.toFixed(0)}) → (${s.end_x.toFixed(0)}, ${s.end_y.toFixed(0)})`),
       cell(fmt1(s.length_mm, " mm"), "num"),
       cell(`${s.planned_passes ?? "—"} / ${s.passes_done ?? "—"}`, "num"), cell(depths ? `${depths} mm` : "—"),
@@ -270,7 +279,7 @@ function renderVerdicts() {
   if (!strokes.length) { list.replaceChildren(el("li", { class: "none" }, "아직 판정할 선이 없어요.")); return; }
   list.replaceChildren(...strokes.map((s) => {
     const li = el("li");
-    li.append(el("span", { class: "v-name" }, `${s.sheet_no ? `판 ${s.sheet_no}` : "작업 페이지"}${s.attempt > 1 ? ` (시도 ${s.attempt})` : ""} · 선 ${s.seq}`), verdictChip(s));
+    li.append(el("span", { class: "v-name" }, `${s.sheet_no ? `판 ${s.sheet_no}` : placeOf(s)}${s.attempt > 1 ? ` (시도 ${s.attempt})` : ""} · 선 ${s.seq}`), verdictChip(s));
     const a = s.anomalies[0];
     const why = a ? a.message : s.result === "ok" ? "끝까지 정상" : s.message || resultLabel(s);
     li.append(el("span", { class: "v-why" }, why || ""));
@@ -431,7 +440,7 @@ function renderStops(list) {
   body.replaceChildren(...list.map((a) => {
     const tr = el("tr");
     tr.append(cell(kst(a.created_at)),
-      cell(`${a.order_id ? `#${a.order_id} · 판 ${a.sheet_no}` : "작업 페이지"} · 선 ${a.seq}`),
+      cell(`${a.order_id ? `#${a.order_id} · 판 ${a.sheet_no}` : placeOf(a)} · 선 ${a.seq}`),
       cell(`${a.level === "stop" ? "정지" : "주의"} · ${a.code}`), cell(a.pass_no ? String(a.pass_no) : "—", "num"),
       cell(a.x === null ? "—" : `(${a.x.toFixed(1)}, ${a.y.toFixed(1)})`, "num"),
       cell(a.fx_at === null ? "—" : `${fmt1(a.fx_at)} / ${fmt1(a.fy_at)} / ${fmt1(a.fz_at)}`, "num"),
@@ -476,7 +485,7 @@ async function loadEvents() {
     if (!events.length) { body.replaceChildren(emptyRow(5, "이벤트가 없어요.")); return; }
     body.replaceChildren(...events.map((e) => {
       const tr = el("tr");
-      const where = e.stroke_pk ? `${e.order_id ? `#${e.order_id} · 판 ${e.sheet_no}` : "작업 페이지"} · 선 ${e.seq}` : "—";
+      const where = e.stroke_pk ? `${e.order_id ? `#${e.order_id} · 판 ${e.sheet_no}` : placeOf(e)} · 선 ${e.seq}` : "—";
       tr.append(cell(kst(e.occurred_at)), cell(EVENT_NAMES[e.kind] || e.kind, BAD_EVENTS.has(e.kind) ? "bad-text" : ""),
         cell(e.reason || "—", "msg"), cell(where),
         cell(e.success === null ? "—" : e.success ? "보냄" : "실패", e.success === 0 ? "bad-text" : ""));
@@ -487,31 +496,36 @@ async function loadEvents() {
   }
 }
 
-// ── 옮기기 메뉴: 틀만 (옮기기 스크립트는 팀원에게서 받는 중, 12-16) ──
+// ── 옮기기 메뉴 (12-18: 서버가 자동 공정 로그에서 조각마다 저장) ──
+// [이름, DB 열, 저장하는지]. 로그에 없는 값(내린 거리 · fx · fy · 대기 시간)은 예정
 const TRANSFER_FIELDS = [
-  ["집기·놓기 위치", "pick_pose · place_pose"], ["접촉 판정 힘", "contact_force_n"],
-  ["집기 접촉 높이 · 내린 거리", "pick_contact_z_mm · pick_descent_mm"], ["집기 접촉 순간 힘", "pick_fx · fy · fz"],
-  ["놓기 접촉 높이 · 내린 거리", "place_contact_z_mm · place_descent_mm"], ["놓기 접촉 순간 힘", "place_fx · fy · fz"],
-  ["순응 대기 시간", "wait_s"], ["결과 · 메시지", "result · message"], ["시작 · 끝 시각", "started_at · ended_at"],
+  ["타일 · 조각 번호", "batch_id · piece_no / piece_total", true], ["집기 · 놓기 위치 (베이스 x, y)", "pick_pose · place_pose", true],
+  ["집기 · 놓기 닿은 높이", "pick_contact_z_mm · place_contact_z_mm", true], ["집기 · 놓기 수직 힘 변화 (공중 기준)", "pick_fz · place_fz", true],
+  ["결과 · 메시지 (done · skipped · failed · aborted)", "result · message", true], ["시작 · 끝 시각", "started_at · ended_at", true],
+  ["내린 거리", "pick_descent_mm · place_descent_mm", false], ["수평 힘 fx · fy", "pick_fx · fy · place_fx · fy", false],
+  ["대기 시간", "wait_s", false], ["접촉 판정 힘", "contact_force_n", false],
 ];
+const TRANSFER_RESULT = { done: "옮김", skipped: "건너뜀", failed: "실패", aborted: "비상정지", running: "진행 중" };
 async function loadTransfers() {
-  byId("tr-fields").replaceChildren(...TRANSFER_FIELDS.map(([name, column]) => {
-    const tr = el("tr"), state = el("td"); state.append(tag("planned"));
+  byId("tr-fields").replaceChildren(...TRANSFER_FIELDS.map(([name, column, saved]) => {
+    const tr = el("tr"), state = el("td"); state.append(saved ? tag("measured") : tag("planned"));
     tr.append(cell(name), cell(column, "msg"), state); return tr;
   }));
   const body = byId("tr-list");
   try {
     const { transfers } = await api("/api/cutcell/transfers");
-    if (!transfers.length) { body.replaceChildren(emptyRow(8, "옮기기 기록이 없어요. 조각별 기록 저장은 아직 안 만들었어요.")); return; }
-    const pair = (a, b) => (a === null ? "—" : `${fmt1(a)} / ${fmt1(b)}`);
-    const three = (x, y, z) => (x === null ? "—" : `${fmt1(x)} / ${fmt1(y)} / ${fmt1(z)}`);
+    if (!transfers.length) { body.replaceChildren(emptyRow(8, "옮기기 기록이 없어요. 자동 공정(주문서 · 로봇 직접 실행)에서 조각을 옮기면 여기에 남아요.")); return; }
+    const one = (v, unit = "") => (v === null || v === undefined ? "—" : `${fmt1(v)}${unit}`);
+    const xy = (text) => { try { const p = JSON.parse(text); return p ? `${fmt1(p[0])}, ${fmt1(p[1])}` : "—"; } catch { return "—"; } };
     body.replaceChildren(...transfers.map((t) => {
       const tr = el("tr");
-      tr.append(cell(kst(t.started_at || t.received_at)),
-        cell(t.stroke_pk ? `${t.order_id ? `#${t.order_id} · 판 ${t.sheet_no}` : "작업 페이지"} · 선 ${t.seq}` : "—"),
-        cell(pair(t.pick_contact_z_mm, t.pick_descent_mm), "num"), cell(three(t.pick_fx, t.pick_fy, t.pick_fz), "num"),
-        cell(pair(t.place_contact_z_mm, t.place_descent_mm), "num"), cell(three(t.place_fx, t.place_fy, t.place_fz), "num"),
-        cell(t.wait_s === null ? "—" : `${fmt1(t.wait_s)}초`, "num"), cell(t.result || "—"));
+      const from = t.source === "direct" ? `직접 실행(${t.robot_host || "?"}) · 작업 #${t.robot_log_id}`
+        : t.order_id ? `HMI · #${t.order_id} · 판 ${t.sheet_no}` : t.batch_id ? `HMI · 묶음 ${t.batch_id}` : "—";
+      const where = `${from}${t.piece_no ? ` · 조각 ${t.piece_no}/${t.piece_total}` : ""}`;
+      tr.append(cell(kst(t.started_at || t.received_at)), cell(where), cell(xy(t.pick_pose), "num"),
+        cell(one(t.pick_contact_z_mm), "num"), cell(one(t.pick_fz, "N"), "num"),
+        cell(one(t.place_contact_z_mm), "num"), cell(one(t.place_fz, "N"), "num"),
+        cell(`${TRANSFER_RESULT[t.result] || t.result || "—"}${t.message ? ` · ${t.message}` : ""}`, "msg"));
       return tr;
     }));
   } catch (error) {

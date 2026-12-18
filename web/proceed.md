@@ -705,6 +705,198 @@
     - 사용자 걱정 확인: Optuna 결과는 연구(study)마다 따로 — 폼보드_1217 18번은 모두 폼보드, 데코타일_1217 3번은 모두 데코타일. 웹은 한 연구 안에서만 최적을 고르고, 적용도 그 시도의 소재에만. (소재가 섞여 값이 끌려간 건 Optuna가 아니라 RLS의 k)
     - 확인: 로봇 스크립트는 ROS 없는 깨끗한 환경 + 가짜 rclpy(연결 직전 멈춤)로 옵션 검사만. 웹은 복사본 + 가짜 스크립트 + headless Firefox 21가지(거부 5, 작업 페이지 · 주문서 타일 넘김, 다른 소재 영향 없음, 작업 중 거부, 되돌리기, 화면 버튼). 실제 로봇으로는 시험 안 함.
 
+97. **(12-18) 로봇 자동 공정 흐름도 (코드 기준 HTML)**
+    - 사용자 요청: 문서 설명 말고 설치된 로봇 코드 기준으로 로봇이 어떻게 도는지 한눈에. → `docs/로봇_자동공정_흐름.html` (탭 3개: 타일 1장 / 선 하나 자르기 line_cut / 실패하면? · 웹이 읽는 줄). 칸마다 파일 · 줄 번호, 오른쪽에 실패하면 멈춤 · 건너뜀.
+    - 사용자 정정: 타일 1장은 **빈 그리퍼가 대기 구역에 세워진 폼보드를 바로 쥠** → 기울여(Ry −45°) 지그에 놓기 → 사람이 장착(신호 없이 시간만) → 칼 집기 → 재단 → 칼 보관 · 흡착 집기 → 조각 옮기기 → 흡착 보관 → 홈. 판 가져오기는 `test/material_grip.py`(아직 자동 공정에 안 합쳐짐, 실제 로봇 미시험) 코드로, 4번부터는 지금 `auto_process.py` 코드로 그림.
+    - 코드에서 확인: 지금 설치된 `auto_process.py`는 아직 흡착 그리퍼로 공급소 판을 집는 옛 순서 → 팀원 코드가 합쳐지기 전엔 주문서 "작업 시작" 누르지 말 것. 판 놓은 뒤 사람이 장착하는 대기 시간 · 홈 여부는 합친 코드가 와야 앎.
+
+98. **(12-18) 팀원 요청서: 자동 공정 모듈화 · 단계부터 이어가기**
+    - 확인: 로컬 · 깃허브 브랜치(main, dev/arm, safe_arm, 꼭짓점-측정-패키지) 어디에도 자동 공정을 모듈화한 버전 없음. 재단(`logic/`)은 함수로 나뉨, `test/auto_process.py`(499줄) · `material_grip.py`(282줄)는 함수 없음. 주문서 ③이 `test/auto_process.py`를 실행 중.
+    - `docs/요청_자동공정_모듈화_단계실행.md`: 정식 위치(`logic/`)로 옮기기 + 공통 동작 함수화, 단계 목록 출력(`STEP n`), 실행 중 `STEP_START`/`STEP_END`, `--from=n`으로 그 단계부터. 기존 로그 줄 형식 유지 요청. 장착 대기 시간 · 판 쥔 채 실패 · 이어가면 안 되는 단계 등은 팀원이 정하도록 질문으로 남김.
+
+99. **(12-18) 예외 처리 확인 → 팀원 요청서 + 내가 볼 설명 문서**
+    - 확인: 정지(`safety.quick_stop`) · 들어 올리기(`lift_to_air`) · 매트 접촉(`contact`) · 끌기 힘 감시(`cut_pass`)는 공통 모듈. 흡착 · 판 쥐기 힘 감시는 `auto_process` · `material_grip` · `pick_place`에 3벌(정지 응답 없을 때 처리도 서로 다름), 대기 상태 검사 5곳, 공구 · TCP 설정 4곳, 종료 코드 계산 4곳(auto_process의 2 = 중단 또는 건너뜀 섞임). SIGTERM 처리 없음(비상정지 뒤 그 자리에 멈춤, 의도된 방침).
+    - `docs/요청_예외처리_모듈화.md`(팀원용): 힘 보며 내리기 · 시작 검사/공구 설정 · 그리퍼 출력 함수화, 종료 코드 표 한 곳(제안: 5 = 끝까지 갔지만 건너뜀), 건너뛰기 규칙 표, 실패 이유 목록. 로그 줄 형식 · 정지 실패 규칙 · 킥백 잠금 유지.
+    - `docs/설명_로봇코드_모듈화_예외처리.md`(사용자용): 용어, 폴더 구조, 잘 된 것 · 문제인 것, 요청 요약, 받은 뒤 웹 할 일.
+
+100. **(12-18) 로봇 서비스 답이 안 와서 멈추는 문제 — 시간 제한 + 다시 보내기 (로컬 시험본)**
+    - 원인 확인: DSR_ROBOT2의 모든 함수가 `rclpy.spin_until_future_complete(g_node, future)`로 답을 기다리는데 시간 제한이 없음(241곳). 답 하나가 사라지면 그 줄에서 영원히 멈춤(이번엔 툴 체인지, 전에도 여러 과정). check_motion도 같은 서비스라 넣기만 해서는 해결 안 됨.
+    - 사용자 결정: 추천대로 로컬에서 고쳐 보기(각자 고쳐서 비교). 팀 규칙(raw 서비스는 move_stop만) 예외는 팀원과 아직 합의 전.
+    - 로컬 브랜치 `dev/arm-timeout`(origin/dev/arm 기준, 푸시 안 함), 작업 폴더 `~/.cache/hyopdong-arm-timeout`. 설치된 로봇 폴더는 그대로.
+      - 새 `logic/dsr_bounded.py`: DSR_ROBOT2 안의 rclpy를 대리로 바꿔 **이 모듈 함수를 부를 때만** 답 기다리기에 시간 제한. 읽기 · 같은 값 쓰기(위치 · 힘 · 상태 · 출력 · 모드/공구/TCP)는 답 없으면 다시 보냄(3번). 이동은 다시 보내지 않음: movel · movej를 amovel · amovej로 출발 → check_motion으로 끝 확인 → 목표에 닿았는지 위치로 확인(DSR 실패처럼 -1). 출발 답이 없으면 움직이는지 · 도착했는지로 판단. 끝내 답 없으면 `REPLY_LOST` → move_stop → 종료 코드 4.
+      - 다른 좌표계 · 회전 있는 상대 이동(material_grip 툴 Ry 기울이기), set_user_cart_coord는 원래대로.
+      - 각 파일(safety, contact, cut_pass, line_cut, blade, frame, home, auto_process, material_grip)에 `from dsr_bounded import ...` 한 줄씩만 추가. params에 시간 값 8줄(처음 정한 값, 실제 로봇에서 맞춰야 함).
+    - 확인: 가짜 DSR(답 잃기 흉내)로 15가지 통과(읽기 다시 보내기, 끝내 없음 → 종료 4, 출발 답만 잃음 → 이어감 · 다시 안 보냄, 명령 사라짐 → 종료 4, 도중 멈춤 → -1, 상대 이동 변환, 모듈 밖 직접 호출은 예전 그대로 등). 고친 파일 컴파일, auto_process · material_grip · line_cut · home이 로봇 연결 직전까지 정상. 실제 로봇 시험 안 함.
+
+101. **(12-18) 고친 코드(dev/arm-timeout)로 실제 로봇 시험 — 사용자 지시("직접 조작해", 물리 비상정지 준비 확인)**
+    - 읽기 전용 점검: 읽기 6종 × 20번 모두 답 옴(가운데 23~29ms, 가장 느림 0.49s → 시간 제한 1s 안), 다시 보낸 적 없음.
+    - `home.py`: 이미 홈 자세라 이동 0, movej 0, 홈과 차이 0.00도, 종료 0 (4.3초).
+    - `material_grip.py --hover`: 공구 무게 · TCP(knife_tmp → GripperDA_v2) 설정, 6축 확인, 거치는 점 → 집을 자리 위 z 194.91까지 실제 이동, 그리퍼 열림 확인, 도착 (301.28, 221.05, 194.96) = 목표와 0.1mm 안, 종료 0 (14.6초). 답이 사라지는 일은 없었음 → 다시 보내기 동작은 실제로는 아직 안 봄.
+    - 끝난 상태: 로봇이 대기 구역 판 위 30mm에 멈춰 있음, TCP GripperDA_v2, 그리퍼 열림.
+
+102. **(12-18) 팀원 최신 자동 공정(dev/arm 86da278)을 단계 · 예외별로 모듈화 — 사용자 지시("auto_process.py 뜯어보고 예외사항, 진행공정 별로 모듈화")**
+    - 로컬 브랜치 `dev/arm-modular`(origin/dev/arm 86da278 기준) 커밋 `931aaec`, 작업 폴더 `~/.cache/hyopdong-arm-modular`. **푸시 · 로봇 폴더 설치 안 함.**
+    - 팀원 `test/auto_process.py`(530줄 한 파일)를 `cutter/logic/`으로 나눔:
+      - `auto_process.py` 본체(순서만) · `auto_plan.py`(인자 검사 · 빠진 좌표 · 단계 목록) · `auto_pieces.py`(조각 나누기 · 집는 순서)
+      - `auto_steps.py`(단계 종류별 함수 tcp · tool · grip · cut · touch · home, 6축 맞추기, 힘 보며 내리기, 정지 실패 뒤 처리)
+      - `auto_faults.py`(예외 규칙 한 곳: 쥔 공구 판단, 건너뛰기 규칙 `can_continue`, 종료 코드 0/1/2/4/5)
+      - `test/auto_process.py`는 같은 인자로 본체를 부르는 입구만(옛 명령 그대로 돎). 팀원 `safety.watch`(요청 감시) · `material_grip.py` · `line_cut.py`는 그대로.
+    - 확인(실제 로봇 안 씀): `--check` 9가지 + 가짜 로봇(ROS 없이 rclpy · DSR_ROBOT2 흉내) 23가지 상황에서 옛 코드와 **출력 줄 · 종료 코드가 같음**(정상, 공구 쥔 채 시작, 모르는 TCP, 선 실패 3 · 4, 자재 집기 실패, 대기 상태 아님, 안 닿음, 이동 실패 3곳, 공구만 바꾸기 · 놓기 · 칼 집기 · 칼 자리 확인, 공중 시험, 정지 실패 2가지).
+103. **(12-18) 웹(HMI) 경로 최신화 + 종료 코드 5 — 복사본 `~/.cache/hyopdong-work/web`에서 (아직 실제 서버에 안 올림)**
+    - `safe_arm_link.py`: `AUTO_SCRIPT` = `cutter/logic/auto_process.py`가 있으면 그것, 없으면 `test/auto_process.py`(지금 설치된 로봇 폴더는 옛 것 → 웹을 먼저 올려도 그대로 돎). 종료 코드 5(드라이버가 끝내 답하지 않음)면 "드라이버 · 네트워크를 확인" 문구 + 이벤트 기록. 이벤트 detail에 실행한 파일 경로.
+    - 문구 · 주석: `dev.html` 로봇 스크립트 칸, `app.py` 주석, `README.md`, `docs/safe_arm_연동.md` 변경 기록.
+    - 확인: 가짜 로봇 폴더 + DB 복사본으로 `_auto()`를 직접 불러 정상 · 선 실패 · 자재 집기 실패 · 종료 5 네 가지 → 선 상태 · 알림 문구 · 이벤트가 맞게 남음.
+104. **(12-18) 문서 다시 만듦 — 최신 코드 기준**
+    - `docs/로봇_자동공정_흐름.html` 새로: 빈 그리퍼로 세워진 판 쥐기(한 번에 내림, 8 N) → Ry +45 지그 높이까지 내려 놓기 → 홈 → 칼 → 재단 → 흡착 그리퍼(50 mm 더 올림) → 조각 옮기기(쌓인 높이 기억, 순응 제어) → 흡착 보관 → 홈. 사람이 판을 끼우는 단계는 코드에 없음. 탭: ① 타일 1장 ② line_cut ③ 코드 지도 ④ 실패 · 웹이 읽는 줄.
+    - `docs/로봇_예외처리.html` 새로: 네 겹(요청 감시 · 단계 안 힘 · 단계 사이 건너뛰기 · 웹), 스크립트별 종료 코드 표, 팀원과 확인할 점.
+
+105. **(12-18) 사용자 결정 반영 · 정리**
+    - line_cut이 종료 5(드라이버 답 없음)로 끝나면 자동 공정도 **건너뛰지 않고 멈춤**(팀원 원래 규칙은 이어감). `auto_faults.NO_CONTINUE_RESULTS`에 `cut_5` 추가, 커밋 `a3a1cbb`(dev/arm-modular, 푸시 안 함). 규칙 함수 시험 13개 통과. 흐름도 · 예외 문서도 고침.
+    - `dev/arm-timeout`(우리 시간 제한 시험 코드) 작업 폴더 · 브랜치 삭제 — 팀원 `safety.watch`로 대체. 실기 로그 3개는 `~/.cache/hyopdong-logs-20261218/`로 옮겨 둠.
+
+106. **(12-18) 조각 옮기기(흡착 그리퍼) 표시 · 기록 — 사용자 승인, 복사본 `~/.cache/hyopdong-work/web`에서 (실제 서버 아직)**
+    - 로봇 코드는 그대로. 서버(`safe_arm_link.PieceLog`)가 자동 공정 로그를 읽어 조각마다 `transfers`에 저장: 집기 · 놓기 베이스 x, y, 닿은 z, 수직 힘 변화, 결과(done · skipped · failed · aborted), 건너뛴 이유, 시각.
+    - DB: `transfers`에 `batch_id` · `piece_no` · `piece_total` 열 추가(`schema.sql` + 있는 DB는 `cutcell.NEW_COLUMNS`로 서버 켤 때 자동 추가).
+    - HMI 주문서: 끝날 때 옮기지 못한 조각 번호를 알림(노란 안내). 사람 손 안내는 조각 놓기에서만("흡착판에서 조각을 떼세요", 초 숫자 뺌) — 새 순서의 "지그에 놓기"는 로봇이 직접 놓으므로 안내 안 함. 옛 순서(설치 전)의 "자재 놓기(지그 정중앙)" 안내는 남김.
+    - 개발자 페이지 옮기기 메뉴: 저장하는 값은 "실측", 로그에 없는 값(내린 거리 · fx · fy · 대기 시간)은 "예정". 기록 표 = 주문 · 판 · 조각 k/N, 집기 위치, 닿은 z, 힘 변화, 결과 · 이유.
+    - 확인: 가짜 로봇 + DB 복사본으로 4가지(모두 옮김 / 2번 조각 놓기 안 닿음 / 1번 조각 집기 안 닿음 / 3번 조각 중 드라이버 답 없음 종료 5) → 결과 done · skipped · failed가 맞게 저장. 열 추가 두 번 불러도 문제없음, 사람 손 안내 규칙 5가지 맞음.
+
+107. **(12-18) 팀원 safe_arm 7ea7fbd(지그 간섭 분기·한 번에 내리기) 반영 → 모듈화 코드·웹 맞춤 → 로봇 폴더 설치 · 실서버 반영 (사용자 "1,2,3 실행해줘")**
+   - 팀원 새 커밋: safe_arm `25faa70`(dev/arm 86da278과 같음), `7ea7fbd`(jig_check.py 새로, line_cut `--auto-plunge`, params.AUTO_PLUNGE=True, 조각 집기·쌓기를 3mm 끊기 대신 한 번에 내리기, 팀원 쪽 web/ 폴더). dev/arm `6b5186d`는 시험 파일만
+   - 팀원 web/ 폴더는 우리 12-17 버전 바탕(proceed 85번까지)이라 가져오지 않음
+   - 1) 모듈화 브랜치 `dev/arm-modular` 커밋 `5d7f599`: line_cut·jig_check·params·test 파일은 팀원 것 그대로, 지그 분기는 `auto_plan.jig_plan`, 한 번에 내리기는 `auto_steps._descend`. 가짜 로봇 24가지 중 23가지 팀원 원본과 출력·종료 코드 같음(다른 1가지 = line_cut 종료 5 → 멈춤, 사용자 결정)
+   - 2) 웹 `safe_arm_link.jig_plan`: 로봇과 같은 판단(안 걸림 그대로 / 걸림 → 양쪽 수직 내리기 / 25mm 이하 → 거부 / 첫 선이 걸리고 소재가 윗면을 칼로 안 찾으면 안 걸리는 선을 첫 번째로, 그런 선이 없으면 거부). 주문서 "작업 시작"이 이 순서로 묶음을 저장하고 알림(`jig_notes`)을 띄움. 무작위 선 3999가지에서 로봇 판단과 모두 같음. 작업 페이지는 line_cut을 --auto-plunge 없이 돌려서 계속 거부(안내 문구 추가). 옛 로봇 코드(jig_check.py 없음)면 예전처럼 거부
+   - 3) 설치: 설치본은 9cd9c4d + 끌기 속도·이어 자르기 수정본이었고(좌표는 12-18 오전 TP 값 이전), 그 수정은 저장소에 다 들어 있어 덮어써도 잃는 것 없음 → 백업 `~/.cache/hyopdong-backup-safe_arm-1218_1457` 뒤 rsync(지우기 없이, logs 제외). `--check` 확인
+   - 실서버: idle 확인, DB 백업 `~/.cache/hyopdong-db-backup-1218_1457.db`, 복사본 rsync(proceed.md·instance·로봇_자동공정_흐름.html 제외 — 실서버 쪽이 최신), 서비스 재시작 → active, transfers 열 3개 추가 확인, AUTO_SCRIPT = cutter/logic/auto_process.py
+   - 실기 미실행. 양쪽 수직 내리기 실기 결과, MATERIAL_GRIP_FROM_BOTTOM 116(팀원 메모 "추정, 실측 아님")은 확인 필요
+
+108. **(12-18) 작업 페이지에도 지그 선 자르기 엶 — 복사본 `~/.cache/hyopdong-work/web` (실서버 아직)**
+   - 사용자 "작업 페이지에도 지그 선 자르기 열어줘"
+   - `_cut`: line_cut에 `--auto-plunge`를 넘김(공중 모드 제외, 로봇 코드에 jig_check.py·AUTO_PLUNGE가 있을 때만)
+   - `/api/batches`: 선마다 지그 거부 대신 `jig_plan(..., reorder=False)`. 화면(hmi.js)이 대기열을 번호 순서(offset + i)로 맞춰 보므로 서버가 순서를 안 바꿈 → 첫 선이 지그에 걸리고 소재가 윗면을 칼로 안 찾으면 "N번 선을 맨 앞으로" 거부. 25mm 이하 거부. 답에 `jig_notes` → 화면에 알림
+   - `resume_point`: 멈춘 선이 지그 선이면 이어 자르기 없음(line_cut 174줄이 거부함) + 까닭 "작업 재개(홈 후퇴)로 처음부터"
+   - 매트 높이 이어 쓰기 근거(코드): mat_state.py — 같은 --batch·같은 소재·앞 선 ok면 그 높이, 앞 선이 실패면 다음 선은 접촉을 다시 찾고 폼보드 양쪽 수직 내리기는 움직이기 전 중단
+   - 시험(복사 DB, 로봇 안 씀): 보통만 201 / 보통→지그 201 + 알림 / 지그→보통(폼보드) 400 "2번 선을 맨 앞으로" / 지그만 400 / 짧은 지그 선 400 / 지그 선 이어 자르기 없음
+
+109. **(12-18) 조건 튜닝 "밀림 없음" 글자 · 팀원 질문 모음 시작**
+   - 개발자 페이지 조건 튜닝 밀림 칸 "없음" → "밀림 없음" (복사본 dev_tuning.js 3곳, 실서버 아직)
+   - 확인: 조건 튜닝 best(#10)는 웹 판단이 아니라 팀원 CSV `is_best=1`(#6·#10 두 개, 웹은 마지막 것). 더 빠르고 조건 지킨 #14(25.8초)는 best 아님 → 기준 모름. 품질·밀림도 CSV 값이라 사람 판정인지 모름. 주문서 결과 입력(parts)의 품질·밀림은 사람 입력 확실
+   - 사용자 "이거 팀원 질문 1로 하자. 나중에 질문 한번에 물어보는 질문서 만들거야" → `docs/팀원_질문_모음.md` 질문 1
+
+110. **(12-18) 팀원 질문 2: 로봇 기록(cut_log.db)을 웹 DB에도 쌓기**
+   - 확인: line_cut → db_log.py가 실행한 컴퓨터의 logs/cut_log.db에 씀(웹 DB와 다른 파일). 우리 컴퓨터 로봇 폴더 cut_log.db는 12-16 1건뿐(옛 표 형식) → 팀원 기록은 팀원 컴퓨터에 있음
+   - 제안(사용자 동의): (가) db_log가 서버로도 HTTP 보내기(실패 무시) + (나) cut_log.db 파일 가져오기(없는 기록만). 12-15에 미룬 "(가) HTTP vs (나) 파일 읽기" 결정과 같은 일. 로봇 컴퓨터 → 서버 접속은 아직 미시험
+   - `docs/팀원_질문_모음.md` 질문 2로 넣음. 답 오기 전엔 안 만듦
+
+111. **(12-18) Optuna 안 쓰기로 함 → 개발자 페이지 조건 튜닝 뺌 · 팀원 질문서 정리 — 복사본 (실서버 아직)**
+   - 사용자 "OPTUNA 그냥 안쓰기로 했어 개발자 페이지에서 optuna 없애고"
+   - 뺀 것: 개발자 페이지 "조건 튜닝" 메뉴·화면(dev.html), dev_tuning.js(파일 지움), dev.js 호출, dev.css 튜닝 스타일, API `GET /api/cutcell/tuning`·`POST .../tuning/apply`·`/revert`, 주문서 소재 안내의 "추천 속도·깊이"(기준 힘은 남김)
+   - 같이 뺀 것: 조건 튜닝에서 적용한 끌기 속도(cut_speed_settings → --cut-vel) 연결(cutcell.applied_cut_vel, safe_arm_link.applied_speed, plan_stroke cut_vel). 실서버 cut_speed_settings가 비어 있어서(적용한 적 없음) 로봇 속도는 그대로 materials.py cut_vel
+   - 남긴 것: DB 표 tuning_trials·cut_speed_settings와 데이터, import_team_csv.py, 로봇 코드 --cut-vel 옵션(팀원 것)
+   - 시험(복사 DB): /analysis·/hmi/order·/hmi 200, 튜닝 글자 없음, /api/cutcell/tuning 404, /api/batches 201
+   - 팀원 질문서: 질문 1(Optuna) 지우고, 질문 2(로봇 기록 → 웹 DB)를 질문 1로 + "받아도 빠지는 것"(중단·비상정지·공중·auto_process 단계는 cut_log.db에 없음, 칸·묶음·좌표 맞추기)과 물어볼 것 5 추가
+
+112. **(12-18) 로봇 재단 기록을 웹 DB에도 동시에 쌓기 — 웹 복사본 + dev/arm-modular `db_log.py` (설치·반영 아직)**
+   - 사용자 "매번 로봇에서 작업 수행할 때 동시에 쌓이게", "접속 된다고 치고 바로 ㄱㄱ" (로봇 컴퓨터 → 서버 접속은 아직 미시험)
+   - 웹: 표 `robot_runs`·`robot_passes`·`robot_samples`(cut_log.db runs·passes·samples 열 그대로, 모르는 열은 extra JSON), `POST /api/robot/runs`(gzip 받음, 같은 기록 = host + local_run_id + started_at → 200 duplicate), `GET /api/robot/runs`(목록)
+   - 로봇: `db_log.save_run` 뒤 `push()` — runs.sent = 0인 것을 보냄, 실패면 남겨 두고 다음 실행 때 다시, 재단 결과와 무관. params `WEB_URL = "http://172.24.1.190:5000"`, `PUSH_TIMEOUT_S = 3.0`, `PUSH_LIMIT = 20`. 밀린 것 전부: `python3 db_log.py --push`. 12-18 전 cut_log.db는 sent 열을 더해 전 기록도 보냄(= 지난 기록 채우기)
+   - 시험(이 컴퓨터, 시험 서버 127.0.0.1:5099 + 복사 DB + 가짜 DSR): 정상 보냄 / 서버 꺼짐 → "다음 실행 때 다시" / 다시 켜고 --push → 보냄 / sent 지우고 다시 → 중복 안 생김 / run·passes·samples 값 같음 / 잘못된 요청 400
+   - 아직: 샘플 좌표 기준이 force_samples와 다름(robot_samples = 자재 좌표 + 지그 z), 개발자 페이지에 표시 없음, 중단·비상정지·auto_process 단계는 cut_log.db에 원래 없음(질문 1의 5번)
+   - 커밋 dev/arm-modular (push 안 함)
+
+113. **(12-18 15:39) 실서버 반영: 작업 페이지 지그 선(108) · "밀림 없음"(109) · Optuna 제거(111) · 로봇 기록 받기(112)**
+   - idle 확인, DB 백업 `~/.cache/hyopdong-db-backup-1218_153937.db`, 복사본 rsync(proceed.md·instance·로봇_자동공정_흐름.html 제외), 실서버 static/dev_tuning.js 지움, 서비스 재시작 → active
+   - 확인: /analysis·/hmi·/hmi/order·/api/robot/run·/api/robot/runs·/api/cutcell/rls 200, /api/cutcell/tuning 404, robot_runs·robot_passes·robot_samples 표 생김, 오류 로그 없음
+   - 로봇 쪽 db_log 보내기는 아직 어느 컴퓨터에도 설치 안 함
+
+114. **(12-18) 이 컴퓨터 로봇 폴더에 db_log 보내기 설치 · 팀원 요청문**
+   - 이 컴퓨터(웹이 line_cut을 돌리는 곳): idle 확인, 백업 `~/.cache/hyopdong-backup-safe_arm-1218_154111`(db_log.py·params.py), dev/arm-modular dc45185의 두 파일 설치 → 설치본 = 브랜치. 실서버로 시험 보내기는 안 함(다음 재단 때 자동으로, 이 컴퓨터 cut_log.db의 12-16 기록 1개도 같이 감)
+   - 팀원 전달: `docs/팀원_전달/db_log_push.patch`(safe_arm 7ea7fbd 기준 db_log.py·params.py, 7ea7fbd 사본에 dry-run·적용·컴파일 확인) + `docs/팀원_전달/요청_로봇기록_웹DB.md`(접속 확인 → 폴더 → 백업 → patch → --push → 확인, 되돌리기)
+
+115. **(12-18 15:46) 팀원 컴퓨터(ms-08) → 웹 DB 첫 수신 확인**
+   - 팀원이 patch 적용 · `--push` → POST /api/robot/runs 60번 모두 201 (보낸 곳 172.24.0.149 = ms-08, 로봇 컴퓨터 → 서버 접속 확인됨)
+   - robot_runs 60개(ms-08 run 1~60 빠짐없음, 12-17 19:47 ~ 12-18 15:39), 패스 111(RLS k 있는 패스 22), 샘플 267,556. 결과 ok 57 · top_mismatch 2 · approach_move_-1 1. 폼보드 50 · 데코타일 10. extra(모르는 열) 없음
+
+116. **(12-18) 모든 로봇 실행 기록을 웹 DB로 (HMI 밖에서 직접 돌린 것 포함) — 사용자 "모든 기록 다 받아서 분석할 수 있게", ①②③ 자리 비운 동안 사본에서만**
+   - ① 로봇(dev/arm-modular e737915, 아직 push · 설치 안 함): 새 `cutter/logic/run_log.py`. auto_process · line_cut · home · material_grip · line_follow 맨 앞 한 줄 `run_log.start(종류)`
+     → 화면 출력을 `logs/run_<종류>_<시각>_<pid>.log`로(줄마다 시각, 머리 `#RUN_LOG {종류·host·pid·argv·출처}`, 끝 `#RUN_LOG_END {종료 코드}`) → 끝날 때 POST /api/robot/logs.
+     시작할 때 못 보낸 로그(비상정지 · 강제 종료로 끊긴 것) 먼저 보냄. 자식(auto_process가 부르는 line_cut 등)은 RUN_LOG_PARENT로 안 남김. --check 안 남김.
+     출처: 웹이 실행하면 `RUN_LOG_SOURCE=web:<묶음>`(safe_arm_link._launch) → 로그 머리 · db_log runs.source에 적음, 아니면 direct
+   - ② 서버(사본 ~/.cache/hyopdong-work/web, 배포 안 함): 새 `robot_logs.py`(블루프린트). 표 robot_logs(원본) · robot_jobs(로그 1개 = 작업 1개: 종류 · 출처 · 시각(UTC) · 결과 ok/partial/failed/stopped/running · 소재 · 단계 수 · 건너뜀 수) · robot_job_steps(STAGE · SKIP · LINE_START/RESULT · 중단 줄).
+     직접 실행 자동 공정은 PIECE_* 줄로 transfers(source direct)도. 웹 실행 것은 웹이 이미 남겨서 안 넣음(겹침 없음)
+   - 직접 실행 재단을 웹 표로 "옮기기"(mirror): robot_runs(출처 web 아닌 것) → cut_batches · strokes(origin direct, robot_host · robot_batch) · stroke_passes · force_samples · rls_estimates · anomalies.
+     계산은 웹 재단과 같은 식(dist_mm, z_min = to_material). 끝 줄 없이 끊긴 line_cut · auto_process 선은 strokes aborted로. 받을 때마다 + 서버 켤 때 안 옮긴 것 전부(mirror_all)
+     → 기존 재단 기록 · 분석 · RLS 화면이 그대로 직접 실행 기록까지 읽음. 12-17 팀원 CSV RLS(선 없던 34행)는 같은 시각 재단 선에 붙임(cut_log.db엔 그때 RLS 없음 → 중복 아님)
+   - HMI 쪽은 그대로: /api/status(지금 단계) · /api/lines(HMI 로그) · 소모품(칼날 거리 · 테이프)은 origin NULL만. 소모품에 직접 실행을 넣을지는 사용자에게 물어봄
+   - ③ 개발자 페이지: 새 메뉴 "로봇 작업 기록"(dev_jobs.js: 종류 · 출처 거르기, 상세 = 정보 · 단계 · 그동안의 재단(누르면 힘 그래프) · 옮기기 · 원본 로그).
+     재단 기록 목록에 "직접 실행 (컴퓨터)" 줄, 정지 이력 · 이벤트 · RLS · 옮기기에 출처 표시(HMI / 직접 실행(host) · 묶음 이름)
+   - 시험(스크래치 DB = 실서버 DB 읽기 백업, 시험 서버 127.0.0.1:5099, 가짜 로봇): 실제 받은 60개 → 선 60 · 패스 111 · 샘플 267,556 · RLS 22 옮김, 다시 켜도 안 늘어남 /
+     직접 · 웹(web:7) · KILL · home 예외 실행 → 작업 4개(결과 partial · partial · stopped · failed), 직접 실행 옮기기 4행 / 웹 실행은 옮기기 0 /
+     끊긴 line_cut(--hmi y 뒤집기) → aborted 선, 끝 줄 붙어 다시 오면 지워짐 / 잘못된 파일 이름 400 / 화면 JS는 가짜 DOM + 실제 데이터로 오류 없음 / HMI stage = 실서버와 같음(aborted)
+   - 팀원 전달: `docs/팀원_전달/run_log.patch`(7ea7fbd + db_log_push.patch 기준, -p1, cutter 폴더에서) + `요청2_실행로그_웹.md`. 팀원 버전 전체 트리에 적용 · 컴파일 · 가짜 로봇 실행 → 서버 수신 확인
+
+117. **(12-18 16:03) HMI 주문서 자동 공정(주문 11 · 판 2, 폼보드) 중 칼이 깊이 들어가 로봇 안전 정지 → 원인 분석(읽기만)**
+   - 선 1: 첫 접촉(공중 fz 2.52 → +3.2N, 베이스 z 44.79) 뒤 1.5mm 올렸다 천천히 1.8mm 다시 내림 → 3N 안 오름 → no_contact_slow. 선 2: 폼보드 수직 내리기는 앞 선 매트 높이가 필요한데 선 1 실패로 없음 → 시작 전 거부
+   - 선 3(사고): 빠른 접촉 찾기(contact.descend_until_force: amovel 3.5mm/s, 목표 = 지그 z 12에서 최대 20mm 아래 = 지그 z −8) 중 감시 루프가 2.3초 답 못 받음(t 22.72 → 25.02)
+     → 그동안 로봇은 계속 내려 7.8mm(베이스 z 46.99 → 39.16) → 다음 표본 fz 53N → quick_stop은 됐지만 컨트롤러 보호 정지 → PROBE_LIFT movel −1(probe_lift_-1), 로봇 상태 5
+   - 구조: 빠른 단계는 깊이 상한이 "지그 z −8"이라 소프트웨어 폴링만 믿음(느린 단계는 SLOW_DESCENT 1.8mm로 통신이 멈춰도 0.3mm 넘게 못 가게 막아 둠)
+   - 환경: 이 컴퓨터 루프 평균 101 · 288ms(ms-08은 4.5ms), 같은 실행의 자재 집기에서도 get_current_tcp · get_tool_force 5초 답 없음. ms-08의 2.29초 간격은 위로 올리는 movel(정상)이었고, 내려가는 중 멈춘 건 이번이 처음
+   - 같은 시각 이 컴퓨터에서 내 시험(가짜 로봇 스크립트 · 시험 서버 · DB 복사)이 돌고 있었음 → 부하가 거들었을 수 있음(로봇 · ROS에는 안 붙음, 증명은 못 함)
+
+118. **(12-18) 웹 지그 차단 풀기 — 사용자 "로봇쪽에서 팀원이 차단 풀거니깐 웹에서 일단 풀어놔", "원래 차단됐을때 뜨는 로그쪽도 전부 풀어" (사본, 배포 전)**
+   - safe_arm_link.jig_plan: ValueError 거부 없앰 + 거부 문구 없앰. 짧은 지그 선 · 폼보드 전부 지그 선 · 폼보드 첫 선 지그(작업 페이지) · 옛 로봇 코드(AUTO_PLUNGE 없음) → 그냥 보냄
+   - 남긴 안내: "N번 선은 지그에 걸려서 양쪽 수직 내리기로 잘라요", 주문서 첫 선 바꾸기 "N번 선을 먼저 잘라요"(로봇 auto_plan도 같은 순서로 바꿈, 막는 게 아님)
+   - resume_point: 지그 선 이어 자르기 차단 · 문구 없앰
+   - 시험(빈 시험 DB, nice 19, 로봇 쉬는 중 확인): 짧은 지그 선 · 전부 지그 · 첫 선 지그 · 보통+지그 → 모두 201(예전 400 셋)
+   - 주의: 지금 설치된 로봇 코드는 아직 line_cut.py 160 · 162 · 175 · 179줄에서 같은 선을 거부함 → 팀원이 로봇 쪽을 풀기 전에는 로봇 단계에서 멈춤
+
+119. **(12-18 16:34) 배포: 116(로봇 실행 기록 받기 · 직접 실행 기록 옮기기 · 로봇 작업 기록 화면) + 118(웹 지그 차단 풀기) — 사용자 승인 "ㅇㅇㅇ"**
+   - 확인: /api/robot/run failed(쉬는 중), 로봇 스크립트 없음 → DB 백업 `~/.cache/hyopdong-db-backup-1218_163456.db` → rsync(instance · .venv · __pycache__ · proceed.md · logs · docs 뺌, 12개 파일) → 재시작 active
+   - 실서버 GET: 페이지 · API 14개 모두 200. 켤 때 ms-08 직접 실행 60선 · 50묶음을 웹 표로 옮김(작업 페이지 선 5개는 그대로), HMI 단계 aborted(배포 전과 같음), 분석 재단선 66
+   - 아직: 이 컴퓨터 로봇 폴더에 run_log 설치 · 팀원에게 run_log.patch 전달 · dev/arm-modular push (승인 전)
+
+120. **(12-18) 팀원 dev/ui-1218 기능을 우리 방식으로 만듦 (복사본 `~/.cache/hyopdong-work/web`, 배포 전) — 사용자 "그 순서로 만들고 지그는 팀원 방식으로 해"**
+   - ① 안전
+     - robot_monitor: 로봇 작업 노드(line_cut · auto_process 등)가 보이면 자세 · 힘 · 출력 읽기를 5초에 1번으로 줄임(16:03 사고 때 이 컴퓨터 감시 루프가 2.3초 멈춤)
+     - 다른 곳(다른 PC · 터미널)에서 로봇 작업이 돌면 웹 시작을 거부(409), /api/status에 busy · task_nodes · other_task
+     - 작업 중 그리퍼 열기 · 닫기는 한 번 더 확인(409 busy_confirm → 화면 confirm → force:true)
+     - 작업 페이지 · 주문서 시작 버튼이 꺼진 까닭을 글로 보여 줌
+   - ② 주문서
+     - GET /api/orders(최근 30개) → 머리의 "지난 주문 열기"(실패 · 중단 타일이 있으면 바로 ③)
+     - DELETE /api/orders/<id>: 주문 · 판 · 결과만 지우고 자른 기록(묶음 · 선)은 남김(주문 번호만 뗌), 자르는 중이면 409
+     - DELETE /api/orders/<id>/tiles/<n>: 그 타일과 뒤 타일이 한 번도 시작 안 했을 때만, 마지막 1장은 못 뺌. 뒤 판은 make_sheets(from_sheet)로 다시 만듦
+     - ① 조각 ✕ · 고르기 체크 · 모두 고르기 · 고른 것 지우기 · 모두 비우기. 버튼 이름: 주문 확정, 재단 화면으로 →, 주문 지우기
+     - ③ "선만 재단"(cut_only: 판은 사람이 지그에 놓고 line_cut만) + "자동 공정 (놓기~옮기기)", 실패 타일은 "다시 시도"
+   - ③ 시공 계획: 조각 체크 · 모두 고르기, "이 조각만 보내기" · "고른 것 보내기", 확정 안 한 조각이 있으면 이어 붙일지 바꿀지 물음
+   - ④ 작업 페이지: "끝난 것 지우기"(대기열에서 끝난 선만, 이어 자를 자리는 뺀 만큼 당김)
+   - ⑤ 지그(팀원 방식)
+     - jig_decisions: 로봇 `jig_check.py --json`을 그대로 부름 → normal / plunge / skip / blocked
+     - 설치된 로봇 코드엔 --json이 없어서 같은 식으로 계산: 지그에 걸리고 25mm 이하면 blocked, 아니면 plunge
+     - blocked만 거부(묶음 · 타일 안 만듦), skip은 만들 때 completed + result skipped("건너뜀: 까닭"), 실행 때 로봇에 안 보냄
+     - POST /api/robot/jig-check → 작업 페이지 "대기열에 추가" 전에 물어봄. 주문서 폼보드 첫 선 바꾸기는 그대로
+   - 시험(nice, 빈 시험 DB): 설치본 판단 = 보통 normal · 긴 지그 plunge · 20mm 지그 blocked. 팀원 통합본(integ-1218) = 긴 지그 선도 "지그 옆을 78mm 따라감"으로 blocked, 3mm 선 skip(전부 skip이면 거부). 주문 목록 · 타일 빼기 · 지우기 · cut_only 형식 확인. 가짜 DOM으로 주문서 · 작업 페이지 · 시공 계획 JS 시작 확인
+   - 주의: 팀원 통합본이 설치되면 지그 옆을 따라가는 긴 선(예: x=0 세로선)은 막힘. 지금 설치본으로는 양쪽 수직 내리기로 보냄
+
+121. **(12-18 17:18) 배포: 120(팀원 기능 우리 방식 · 지그 팀원 방식) — 사용자 승인 "ㅇㅇㅇ"**
+   - 확인: /api/robot/run idle, 로봇 스크립트 없음 → DB 백업 `~/.cache/hyopdong-db-backup-1218_171803.db` → rsync(13개 파일) → 재시작 active
+   - 실서버 GET: /, /hmi, /hmi/order, /hmi/plan, /analysis, /api/status · orders · robot/run · materials · robot/jobs 모두 200, 서버 로그 오류 없음
+   - /api/status: busy False · task_nodes [] · other_task None, 지난 주문 11개 보임
+   - 아직: 화면 눈으로 확인, "선만 재단" 실제 로봇 시험 안 함
+
+122. **(12-18) 주문서 "선만 재단"을 그리퍼 상태에 맞춤 (복사본, 배포 전) — 사용자 승인 "ㅇㅇ…"(추천대로)**
+   - 전: 칼을 쥐었다고 가정하고 line_cut.py만 부름. line_cut은 TCP 이름만 보고 그리퍼가 닫혔는지는 안 봐서, 빈 손이어도 내려갈 수 있었음
+   - 지금: 웹이 그리퍼 출력(DO1 닫기 · DO2 열기, 3초 안 값)으로 판단(로봇 auto_faults.held_tool과 같은 규칙)
+     - 닫힘 → line_cut.py 선마다 (칼 쥔 채 끝). 흡착 그리퍼를 쥐었으면 line_cut이 움직이기 전에 TCP로 중단
+     - 열림(빈 손) → auto_process.py --grab-knife → line_cut.py 선마다 → --put-tool(칼 제자리)
+     - 재단 실패 → 칼 쥔 채로 멈춤 + "칼은 쥔 채로 멈췄어요" 안내. 비상정지 → 아무것도 더 안 함
+     - 그리퍼 상태를 모르면 시작 거부(503)
+   - 시험(가짜 로봇 함수, 빈 시험 DB): 닫힘 = 자르기 2번, 열림 = 칼 집기 → 자르기 2 → 칼 제자리, 열림+실패 = 칼 제자리 안 함, 모름 = 503
+   - 남음: 작업 페이지 "작업 시작"은 예전처럼 칼을 쥐었다고 가정(같은 위험, 사용자에게 알림)
+
+123. **(12-18 17:24) 배포: 122(선만 재단 그리퍼 맞춤) — 사용자 승인 "ㅇㅇㅇ"**
+   - 확인: 로봇 idle, 로봇 스크립트 없음 → DB 백업 `~/.cache/hyopdong-db-backup-1218_172359.db` → rsync(safe_arm_link.py, random_order_sheet_generator.js) → 재시작 active
+   - 실서버 GET 페이지 · API 모두 200, 서버 로그 오류 없음. 칼 집기 · 놓기 실제 로봇 시험은 아직
+
 ### 트러블슈팅
 
 | 문제 | 원인 | 해결 |
@@ -756,6 +948,21 @@
 | (12-18) 개발자 페이지 "소재 확인 (RLS)"가 통째로 빈 화면 | 새 그래프 함수 이름 `svgEl`이 `dev.js`에 이미 있어서 `dev_rls.js` 파일 전체가 안 읽힘(같은 이름 다시 선언 오류) | 이름을 `rlsSvg`로 바꿈. 화면마다 따로 파일을 쓰니 새 이름은 앞에 화면 이름을 붙임 |
 | (12-18) RLS 그래프에서 k가 지그재그로 보임 | 팀원 CSV는 패스 1 · 2가 같은 시각이라, 시각으로만 정렬하면 패스 2가 패스 1보다 앞에 옴 | 화면에서 시각 다음 패스 번호로 정렬 |
 | (12-18) 작업 페이지 아래 연결 상태 글자가 가려짐 | "이어 자르기" 버튼을 더하면서 오른쪽 칸(약 380px)보다 버튼 둘 + 비상정지가 넓어져 왼쪽 줄로 넘침 | 버튼 폭 150 → 128px |
+| (12-18) 가짜 로봇 비교에서 새 코드만 바로 죽음(`safety.watch`의 `dr.rclpy`) | 가짜 `DSR_ROBOT2`에 `rclpy` 속성이 없었음(팀원 watch가 그것을 바꿔 끼움) | 가짜 모듈에 `import rclpy` 추가 → 옛 · 새 둘 다 같은 출력 |
+| (12-18) 웹 시험 스크립트가 `No module named flask` | 서버는 `web/.venv/bin/python`으로 돎(서비스 → shortcut.py) | 시험도 같은 파이썬으로 실행 |
+| (12-18) material_grip.py 맨 위 설명과 값이 다름 | 설명은 위 30 mm · 3 mm씩 내림 · Ry −45 · 거치는 점 x − 쪽 · 실기 안 해 봄, 코드는 50 mm · 한 번에(8 N) · +45 · 거치는 점 없음 · 12-18 실기 확인 | 흐름도 · 예외 문서는 값 기준으로 그림. 팀원에게 알릴 것 |
+| (12-18) 화면 확인용 headless 브라우저(firefox snap)가 안 끝나고 남음 | chromium 옵션을 firefox에 줌, snap 격리로 kill도 거부됨 | 문서 화면 확인은 생략. 남은 프로세스는 사용자가 닫아야 함 |
+| (12-18) 팀원이 safe_arm에 web/ 폴더를 올림 | 팀원 로컬 5055 웹 = 우리 12-17 버전 + 팀원 수정 | 가져오지 않음. 우리 dev/web이 최신(이어 자르기·SKIP·끌기 속도 등) |
+| (12-18) 로봇이 지그에 걸리는 선을 자를 수 있게 됐는데 웹이 막음 | 웹 jig_hit이 걸리면 무조건 거부 | jig_plan으로 로봇과 같은 판단, 주문서 자동 공정만 허용 |
+| (12-18) 설치본 좌표가 저장소보다 옛 값 | 12-18 오전 TP 값이 저장소에만 들어감 | 설치본 고유 수정이 저장소에 다 있는지 확인 후 백업하고 설치 |
+| (12-18) 작업 페이지에서 서버가 선 순서를 바꾸면 화면 진행 표시가 어긋남 | hmi.js가 서버 선을 대기열 번호(offset + i)로 맞춰 봄 | 작업 페이지는 순서를 안 바꾸고 옮길 선을 알려 주며 거부 (주문서만 자동으로 바꿈) |
+| (12-18) 직접 실행 로그 받을 때 500 | line_cut 로그 argv 첫 칸이 스크립트 이름인데 숫자로 읽음 | line_cut과 같게 argv[1:], 숫자 아니면 건너뜀. 옮기기 실패해도 로그는 받게 SAVEPOINT |
+| (12-18) 작업 상세 500 | SQL 열 목록 쉼표 빠짐 | 고침, 가짜 DOM 화면 시험으로 찾음 |
+| (12-18) 직접 실행 묶음이 HMI "지금 단계"를 바꿀 뻔함 | current_stage가 마지막 cut_batches를 봄 | origin IS NULL만 봄 |
+| (12-18) 로봇 로그 시각과 웹 시각이 9시간 어긋남 | 로봇은 시간대 없는 한국 시간, 웹은 UTC | 받을 때 UTC(Z)로 바꿈, robot_runs 비교는 +9 |
+| (12-18) 폼보드 접촉 찾기 중 칼이 7.8mm 더 내려가 53N, 로봇 안전 정지 | 빠른 하강 amovel이 지그 z −8까지 가게 돼 있는데 감시 루프가 2.3초 멈춤(이 컴퓨터 통신 느림) | (미정) 빠른 하강 깊이 상한을 예상 윗면 근처로 · 로봇 컴퓨터에서 실행 등, 값은 팀원 · 사용자에게 받기 |
+| (12-18) 시험 중 NameError: bp | jig-check 경로를 Blueprint 만들기 전 줄에 넣음 | bp 정의 바로 뒤로 옮김 |
+| (12-18) 묶음 만들 때 건너뛴 선 때문에 "이미 실행한 묶음" 409가 날 뻔함 | start_run이 모든 선이 waiting인지 봄 | result skipped인 선은 빼고 봄 |
 
 ### 다음에 할 일 / 미정
 

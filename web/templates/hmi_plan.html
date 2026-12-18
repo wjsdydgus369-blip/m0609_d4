@@ -51,7 +51,7 @@
           <dl id="plan-kpi" class="plan-kpi"></dl>
           <div class="plan-pieces">
             <div class="order-box-head"><h2>재단 조각</h2><span id="plan-count" class="order-hint"></span></div>
-            <div class="plan-piece-scroll"><table class="plan-table"><thead><tr><th>번호</th><th>유형</th><th class="num">크기 mm</th><th class="num">선</th></tr></thead><tbody id="plan-list"></tbody></table></div>
+            <div class="plan-piece-scroll"><table class="plan-table"><thead><tr><th><input id="plan-all" type="checkbox" aria-label="모두 고르기"></th><th>번호</th><th>유형</th><th class="num">크기 mm</th><th class="num">선</th></tr></thead><tbody id="plan-list"></tbody></table></div>
           </div>
           <div class="plan-pick">
             <svg id="plan-tile" class="order-tile" viewBox="-8 -8 166 166" aria-hidden="true"></svg>
@@ -60,6 +60,10 @@
           <div class="order-buttons">
             <button id="plan-preview" class="order-btn make" type="button">미리보기</button>
             <button id="plan-send" class="order-btn ok" type="button" disabled>주문서로 보내기</button>
+          </div>
+          <div class="order-buttons">
+            <button id="plan-send-one" class="order-btn make" type="button" disabled>이 조각만 보내기</button>
+            <button id="plan-send-picked" class="order-btn make" type="button" disabled>고른 것 보내기</button>
           </div>
         </aside>
       </div>

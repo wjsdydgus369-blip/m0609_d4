@@ -248,21 +248,6 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .chart .anomaly-label { fill: var(--text); font-size: 11px; font-weight: 700; }
 .chart .crosshair { stroke: var(--muted); stroke-width: 1; }
 
-/* 조건 튜닝 (Optuna) 산점도 */
-.chart.tune { height: 320px; }
-.chart .tune-range { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
-.chart .tune-ok { fill: #338ced; stroke: var(--panel); stroke-width: 2; }
-.chart .tune-bad { fill: none; stroke: #8b98a5; stroke-width: 2; }
-.chart .tune-wait { fill: none; stroke: #8b98a5; stroke-width: 1.5; stroke-dasharray: 2 2; }
-.chart .tune-best { fill: none; stroke: var(--amber); stroke-width: 2; }
-.chart .tune-start { stroke: var(--muted); stroke-width: 1; }
-.chart .tune-hit { fill: transparent; cursor: default; }
-#view-tuning .legend .dot { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 50%; }
-#view-tuning .legend .dot.ok { background: #338ced; }
-#view-tuning .legend .dot.bad { border: 2px solid #8b98a5; }
-#view-tuning .legend .dot.wait { border: 1.5px dashed #8b98a5; }
-.legend .dot.best { border: 2px solid var(--amber); }
-#tune-trials tr.best td { background: #1d3550; }
 .grip-row { display: flex; gap: 8px; margin: 10px 0 4px; }
 .grip-row .ghost { height: 34px; padding: 0 14px; font-size: 13px; }
 #rec-travel-sheet { margin-bottom: 14px; }
@@ -316,10 +301,13 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .rls-chart circle.bad { stroke: var(--red); }
 .rls-legend { display: flex; gap: 16px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
 .rls-legend i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
-/* 조건 튜닝 "이 속도 로봇에 적용" (12-18) */
-.tune-apply { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
-.tune-robot { flex: 1; margin: 0; min-width: 260px; }
-.tune-robot b { font-variant-numeric: tabular-nums; }
-.tune-btn { height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--text); font-weight: 700; }
-.tune-btn.apply { background: var(--blue); border-color: var(--blue); color: #04111f; }
-.tune-btn:disabled { opacity: .45; }
+
+/* 로봇 작업 기록 (12-18) */
+.job-filters { display: flex; gap: 12px; align-items: center; }
+.job-filters label { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+.job-filters select { background: var(--panel-2); color: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
+.chip.partial::before { background: var(--amber); }
+.chip.stopped::before { background: var(--amber); }
+.chip.ok::before { background: var(--green); }
+.chip.unknown::before { background: var(--muted); }
+#view-jobs .log { max-height: 480px; }

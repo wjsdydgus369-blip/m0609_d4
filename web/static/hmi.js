@@ -17,7 +17,7 @@ const fmt = (n) => Number(n.toFixed(2)).toString();
 async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(5000) });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status, body });
   return body;
 }
 
@@ -190,8 +190,17 @@ function render() {
   info.textContent = pending.error ? `⚠ ${pending.error}`
     : pending.line ? `길이 ${fmt(lineLength(pending.line))} mm` : "";
   byId("add").disabled = !pending.line || queueLocked();
-  byId("start").disabled = state.queue.length === 0 || queueLocked();
+  byId("start").disabled = state.queue.length === 0 || queueLocked() || Boolean(state.otherTask);
+  // 12-18: 이 화면이 띄우지 않은 로봇 작업(다른 PC · 터미널)이 돌면 시작을 끄고 이유를 보여 줌
+  byId("start").title = state.otherTask ? `다른 곳에서 로봇 작업 중이에요 (${state.otherTask}). 끝나면 켜져요.` : "";
   byId("queue-reset").disabled = state.working || state.queue.some((job) => job.status === "running");
+  byId("queue-clear-done").disabled = state.working || !state.queue.some((job) => job.status === "done");
+  // 12-18: 추가 · 시작이 꺼진 까닭
+  const busyQueue = state.queue.some((job) => job.status !== "waiting");
+  byId("start-why").textContent = state.working ? ""
+    : state.otherTask ? `다른 곳에서 로봇 작업 중이에요 (${state.otherTask}).`
+    : busyQueue ? "끝났거나 멈춘 선이 대기열에 있어요. \"끝난 것 지우기\"나 \"화면 초기화\"를 누르세요."
+    : !state.queue.length ? "대기열에 선을 넣으면 시작할 수 있어요." : "";
   renderMaterial();
   renderResume();
   pending.points.forEach((point, i) => {
@@ -209,9 +218,20 @@ function render() {
   return pending;
 }
 
-function addJob() {
+async function addJob() {
   const { line } = readPending();
   if (!line || queueLocked()) return;
+  // 12-18 지그 판단(팀원 방식): 넣기 전에 로봇 jig_check와 같은 판단을 묻는다. 못 자르는 선은 안 넣고, 아주 짧은 선은 알리고 넣음(실행 때 건너뜀)
+  try {
+    const { decisions } = await api("/api/robot/jig-check", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lines: [line] }) });
+    const decision = decisions?.[0];
+    if (decision?.decision === "blocked") { showMessage(`이 선은 지그 때문에 못 잘라요: ${decision.why || "지그 간섭"}`, "bad"); return; }
+    if (decision?.decision === "skip") showMessage(`이 선은 ${decision.why || "아주 짧아 건너뛰어요"}`, "warn");
+  } catch {
+    /* 판단을 못 받아도 넣는다: 작업 시작 때 서버가 다시 판단해서 막음 */
+  }
+  if (queueLocked()) return;
   state.queue.push({ ...line, status: "waiting" });
   for (const id of POINT_INPUTS.flat()) byId(id).value = "";
   state.picking = null;
@@ -333,6 +353,7 @@ async function sendQueue(homeFirst, from = 0, resumeFrom = null) {
       : { batch_id: batch.batch_id, resume_from: resumeFrom });
     state.resumable = false;
     showRun(run);
+    if (batch.jig_notes?.length) showMessage(`지그 간섭: ${batch.jig_notes.join(" ")}`, "warn");
   } catch (error) {
     if (error.status || state.batchId === null) {   // 서버가 거절했거나 묶음도 못 만듦: 시작 안 됨
       state.batchId = null;
@@ -436,6 +457,17 @@ function resumeJobs() {
 }
 
 // 화면 초기화 (12-17, 사용자 결정): 대기열 전체(완료·대기)와 점 입력을 비운다. DB 기록·로그는 그대로. 작업 중에는 못 누름.
+// 12-18: 대기열에서 끝난 선만 뺀다(화면만, 기록은 그대로). 이어 자를 자리 · 묶음 번호 위치는 뺀 만큼 당긴다.
+function clearDone() {
+  if (state.working || state.queue.some((job) => job.status === "running")) return;
+  const before = (index) => state.queue.slice(0, index).filter((job) => job.status === "done").length;
+  if (state.resumeAt) state.resumeAt = { ...state.resumeAt, line: state.resumeAt.line - before(state.resumeAt.line) };
+  state.offset = Math.max(0, state.offset - before(state.offset));
+  state.queue = state.queue.filter((job) => job.status !== "done");
+  if (!state.queue.length) { state.resumable = false; state.resumeAt = state.resumeWhy = null; state.offset = 0; }
+  render();
+}
+
 function resetScreen() {
   if (state.working || state.queue.some((job) => job.status === "running")) return;
   if (!confirm("대기열과 점 입력을 모두 비울까요? (작업 기록·로그는 지워지지 않아요)")) return;
@@ -475,6 +507,7 @@ async function pollStatus() {
     showKickLock(status.kickback_lock);
     state.kickLock = Boolean(status.kickback_lock);
     state.homeAvailable = status.home_available === true;
+    if ((status.other_task || null) !== (state.otherTask || null)) { state.otherTask = status.other_task || null; render(); }
   } catch {
     state.robotConnected = false;
     setLink("server-link", false, "", "서버 연결 끊김");
@@ -542,6 +575,7 @@ for (const button of document.querySelectorAll(".point-pick")) {
 byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
 byId("queue-reset").addEventListener("click", resetScreen);
+byId("queue-clear-done").addEventListener("click", clearDone);
 byId("resume")?.addEventListener("click", resumeJobs);
 byId("resume-here")?.addEventListener("click", resumeHere);
 byId("estop").addEventListener("click", emergencyStop);
@@ -553,7 +587,14 @@ async function gripper(action) {
   buttons.forEach((b) => { b.disabled = true; });
   try {
     // 성공 알림은 띄우지 않는다(사용자 요청 12-16). 실패만 알린다.
-    await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }) });
+    const send = (force) => api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, force }) });
+    try {
+      await send(false);
+    } catch (error) {   // 12-18: 로봇 작업 중이면 서버가 한 번 더 확인을 받는다(쥔 공구를 놓칠 수 있음)
+      if (!error.body?.busy_confirm) throw error;
+      if (!confirm(`${error.message}\n그래도 그리퍼를 ${action === "open" ? "열" : "닫을"}까요?`)) return;
+      await send(true);
+    }
   } catch (error) {
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
   } finally {

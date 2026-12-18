@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>로봇 예외 처리 (코드 기준)</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --line: #d9dee5; --text: #1d2430; --muted: #66707e;
+    --web: #2f6fdb; --web-bg: #eaf1fd;
+    --robot: #1f8f50; --robot-bg: #e7f6ed;
+    --human: #d9790b; --human-bg: #fff2e0;
+    --check: #5d6878; --check-bg: #eef0f3;
+    --fail: #d63b3b; --fail-bg: #fdecec;
+    --skip: #a46a00; --skip-bg: #fff6d6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 "Pretendard", "Noto Sans KR", system-ui, sans-serif; }
+  header { padding: 24px 32px 8px; max-width: 1180px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  .sub { color: var(--muted); margin: 0; }
+  .src { font: 12px/1.4 ui-monospace, "D2Coding", monospace; color: var(--muted); }
+  main { max-width: 1180px; margin: 0 auto; padding: 8px 32px 48px; }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 14px 0 4px; font-size: 13px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 14px; border-radius: 4px; border: 2px solid; }
+
+  .tabs { display: flex; gap: 6px; margin: 18px 0 14px; border-bottom: 1px solid var(--line); }
+  .tabs button { border: 0; background: none; padding: 10px 16px; font: inherit; font-weight: 700; color: var(--muted); border-bottom: 3px solid transparent; cursor: pointer; }
+  .tabs button[aria-selected="true"] { color: var(--text); border-color: var(--web); }
+  .panel[hidden] { display: none; }
+
+  .callout { background: var(--human-bg); border: 1px solid #f1c27d; border-radius: 10px; padding: 12px 16px; margin: 0 0 18px; }
+  .callout b { color: #8a4a00; }
+  .callout.info { background: var(--web-bg); border-color: #b5cdf5; }
+  .callout.info b { color: #1d4fa8; }
+
+  /* 흐름: 왼쪽 = 정상 진행, 오른쪽 = 실패·분기 */
+  .flow { display: flex; flex-direction: column; align-items: stretch; }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; align-items: start; }
+  .row + .row { margin-top: 0; }
+  .node { position: relative; background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 10px 14px 10px 14px; }
+  .node h3 { margin: 0 0 2px; font-size: 15px; display: flex; align-items: center; gap: 8px; }
+  .node p { margin: 2px 0 0; color: #3a4350; font-size: 13.5px; }
+  .node ul { margin: 4px 0 0; padding-left: 18px; font-size: 13.5px; color: #3a4350; }
+  .node .src { display: block; margin-top: 4px; }
+  .num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; font-size: 12px; font-weight: 800; color: #fff; }
+  .web    { border-color: var(--web);   background: var(--web-bg); }   .web .num   { background: var(--web); }
+  .robot  { border-color: var(--robot); background: var(--robot-bg); } .robot .num { background: var(--robot); }
+  .human  { border-color: var(--human); background: var(--human-bg); } .human .num { background: var(--human); }
+  .check  { border-color: var(--check); background: var(--check-bg); border-style: dashed; } .check .num { background: var(--check); }
+  .tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 8px; background: rgba(0,0,0,.07); color: #333; }
+
+  /* 아래 화살표 */
+  .arrow { height: 26px; position: relative; }
+  .arrow::before { content: ""; position: absolute; left: 34px; top: 2px; bottom: 8px; width: 2px; background: #9aa4b2; }
+  .arrow::after { content: ""; position: absolute; left: 29px; bottom: 2px; border: 6px solid transparent; border-top: 8px solid #9aa4b2; border-bottom: 0; }
+  .arrow.loop::before { background: repeating-linear-gradient(#9aa4b2 0 5px, transparent 5px 9px); }
+  .arrow-label { position: absolute; left: 48px; top: 3px; font-size: 12px; color: var(--muted); }
+
+  /* 오른쪽 분기 */
+  .side { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+  .br { position: relative; border-radius: 10px; padding: 7px 11px; font-size: 13px; border: 1.5px solid; }
+  .br::before { content: "←"; position: absolute; left: -16px; top: 6px; color: #9aa4b2; font-weight: 700; }
+  .br b { display: block; font-size: 13px; }
+  .br.fail { background: var(--fail-bg); border-color: var(--fail); }
+  .br.fail b { color: var(--fail); }
+  .br.skip { background: var(--skip-bg); border-color: #d9a400; }
+  .br.skip b { color: var(--skip); }
+  .br.note { background: #fff; border-color: var(--line); }
+  .br.note::before { content: "·"; }
+
+  /* 반복 묶음 */
+  .group { border: 2px dashed #b6bfcc; border-radius: 14px; padding: 12px 12px 4px; margin: 0; background: rgba(255,255,255,.5); }
+  .group > .glabel { font-size: 12px; font-weight: 800; color: var(--muted); margin: -2px 0 8px; display: flex; gap: 8px; align-items: center; }
+  .group > .glabel .tag { background: #e3e7ee; }
+
+  /* 타일 1장 한눈에 */
+  .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 4px 0 22px; }
+  .chip { border: 2px solid; border-radius: 10px; padding: 8px 10px; font-size: 13px; position: relative; min-height: 74px; }
+  .chip b { display: block; padding-right: 12px; font-size: 13.5px; margin-bottom: 2px; }
+  .chip small { color: #4a5360; }
+  .chip.robot { border-color: var(--robot); background: var(--robot-bg); }
+  .chip.human { border-color: var(--human); background: var(--human-bg); }
+  .chip.web { border-color: var(--web); background: var(--web-bg); }
+  .chip .k { position: absolute; top: 6px; right: 8px; font-size: 11px; color: var(--muted); font-weight: 700; }
+
+  table { border-collapse: collapse; width: 100%; background: #fff; border-radius: 10px; overflow: hidden; font-size: 13.5px; }
+  th, td { border-bottom: 1px solid var(--line); padding: 8px 12px; text-align: left; vertical-align: top; }
+  th { background: #eef1f5; font-size: 12.5px; color: #4a5360; }
+  td code, p code, li code { font: 12.5px ui-monospace, "D2Coding", monospace; background: #eef1f5; padding: 0 4px; border-radius: 4px; }
+  h2 { font-size: 18px; margin: 26px 0 10px; }
+  .layer { display:grid; grid-template-columns: 170px 1fr; gap:14px; align-items:start; margin:0 0 12px; }
+  .layer > div:first-child { font-weight:800; font-size:14px; padding-top:10px; }
+</style></head><body>
+<header>
+  <h1>로봇 예외 처리 — 코드 기준</h1>
+  <p class="sub">무엇이 잘못되면 로봇이 어떻게 하는지, 코드에서 읽은 그대로 정리했어요. 기준: dev/arm <code>86da278</code> + 모듈화 <code>a3a1cbb</code>(dev/arm-modular, 아직 로봇 노트북에 설치 전), 2026-12-18.</p>
+  <p class="src">cutter/logic/auto_faults.py · auto_steps.py · auto_process.py · safety.py · line_cut.py · home.py · test/material_grip.py · web/safe_arm_link.py</p>
+</header>
+<main>
+  <div class="callout info"><b>예외 처리는 네 겹이에요.</b> 아래 겹일수록 더 자주, 더 작은 일을 막아요. 새로 생긴 것은 맨 아래 <b>요청 감시</b>(팀원 12-18)와, 흩어져 있던 규칙을 한 파일로 모은 <b>auto_faults.py</b>(모듈화)예요.</div>
+
+  <h2>네 겹 한눈에</h2>
+  <div class="layer"><div>④ 웹</div><div class="node web"><h3>비상정지 · 종료 코드 읽기</h3><p>화면 비상정지 = 서버가 자동 공정과 그 안에서 돈 line_cut · material_grip을 <b>함께</b> 끝냄. 끝나면 종료 코드와 마지막 줄로 사람에게 알림. 물리 비상정지는 늘 사람이 손을 올려 둠.</p><span class="src">web/safe_arm_link.py</span></div></div>
+  <div class="layer"><div>③ 단계 사이</div><div class="node check"><h3>건너뛰고 이어갈까, 멈출까</h3><p>단계가 실패하면 <code>auto_faults.can_continue</code>가 정함. 조각 집기 · 놓기와 선 재단은 올리고 이어감, 나머지는 멈춤.</p><span class="src">auto_faults.py · auto_process.py 5)</span></div></div>
+  <div class="layer"><div>② 단계 안</div><div class="node robot"><h3>힘 · 위치 · 출력 확인</h3><p>내리는 동안 힘이 기준을 넘으면 바로 정지(<code>move_stop</code>). 그리퍼 출력을 다시 읽어 확인. 도착 위치 · 관절 오차 확인.</p><span class="src">auto_steps.py · material_grip.py · line_cut.py · cut_pass.py · contact.py</span></div></div>
+  <div class="layer"><div>① 요청 하나하나</div><div class="node check"><h3>요청 감시 (safety.watch, 팀원 12-18)</h3><p>로봇 드라이버에 보내는 <b>모든 요청</b>에 시간 제한. 답이 없으면 다시 보내고, 끝내 없으면 정지 후 <b>종료 코드 5</b>. 가상 로봇에서만 확인.</p><span class="src">safety.watch · _spin · _ask</span></div></div>
+
+  <h2>① 요청 감시 — 답이 안 오면</h2>
+  <table>
+    <tr><th>요청 종류</th><th>답이 안 오면</th></tr>
+    <tr><td>읽기 · 쓰기 · 설정 (위치 읽기, 힘 읽기, 그리퍼 출력, TCP 바꾸기 등)</td><td>5초 기다림 → 버리고 다시 보냄, <b>3번까지</b> (<code>REQ_TIMEOUT_S</code> 5 · <code>REQ_TRIES</code> 3)</td></tr>
+    <tr><td>바로 답이 오는 이동 (<code>amovel</code> 등)</td><td>다시 보내기 전에 움직이는 중인지 확인 → 움직이면 "명령 들어감"으로 보고 진행. 멈춰 있고 <b>상대 이동</b>이면 두 번 움직일 수 있어 다시 보내지 않음</td></tr>
+    <tr><td>끝나야 답이 오는 이동 (<code>movel</code> · <code>movej</code>)</td><td>다시 보내지 않음. 5초마다 움직임 확인, <b>멈춤이 2번</b> 이어지면 → 대기 상태면 "도착"으로 보고 진행, 아니면 실패(−1) (<code>MOVE_CHECK_S</code> 5 · <code>MOVE_IDLE_CHECKS</code> 2)</td></tr>
+    <tr><td>끝내 답 없음</td><td><code>quick_stop</code> 뒤 <b>종료 코드 5</b>. 로그: <code>중단: 드라이버가 … 요청에 끝내 답하지 않음</code></td></tr>
+    <tr><td>첫 요청</td><td>서비스가 보인 뒤 3초 기다리고(<code>FIRST_CALL_WAIT_S</code>) 첫 요청도 감시를 거침 → 답이 없으면 <b>움직이지 않은 채</b> 종료 5</td></tr>
+  </table>
+  <div class="callout"><b>주의:</b> "멈춤 2번이면 도착으로 봄"은 <b>위치를 비교하지 않아요</b>. 명령이 아예 안 들어가 제자리에 서 있어도 대기 상태면 진행해요. 그다음 단계의 위치 · 힘 확인이 대신 잡아 주는 구조예요.</div>
+
+  <h2>② 단계 안 — 힘 · 정지</h2>
+  <table>
+    <tr><th>어디서</th><th>기준</th><th>넘으면</th></tr>
+    <tr><td>조각 집기 · 놓기 (<code>auto_steps._descend</code>)</td><td>3 mm씩 내림. 수직 +5 N = 닿음, 수직 ±20 N · 수평 15 N = 힘 한계</td><td>바로 정지. 닿음이면 정상(기다렸다 올림), 힘 한계면 실패 → 건너뜀</td></tr>
+    <tr><td>정지 명령이 안 먹음 (위 단계)</td><td>3 mm만 명령했으니 스스로 멈추기를 2초까지 기다림 (<code>PAD_STOP_SETTLE_S</code>)</td><td>멈췄고 힘이 괜찮으면 이어감 · 아직 움직이면 <b>정지 실패 → 움직이지 않고 끝(4)</b></td></tr>
+    <tr><td>세워진 판 쥐기 (<code>material_grip</code>)</td><td>한 번에 내림, 수직 +8 N(<code>MATERIAL_CONTACT_DN</code>) = 얹힘</td><td>정지 → 집을 자리 위로 올리고 끝(2)</td></tr>
+    <tr><td>지그에 판 놓기 (<code>material_grip</code>)</td><td>수직 +8 N · ±20 N · 수평 15 N</td><td>정지 → <b>그 자리에서 놓음</b>(실패 아님)</td></tr>
+    <tr><td>판을 쥔 뒤 실패 (<code>material_grip</code>)</td><td>—</td><td><b>판을 쥔 채 움직이지 않고</b> 끝(2) → 사람이 처리</td></tr>
+    <tr><td>재단 끌기 (<code>line_cut</code>)</td><td>수평 40 N · Z 40 N · 킥백(수평 힘 변화 300 N/s 또는 1 mm 뒤로 밀림)</td><td>정지 → 올리고 끝(2). 킥백이면 잠금 파일 → 사람이 확인(<code>--kick-ack</code>)하기 전엔 다음 실행 거부(1)</td></tr>
+    <tr><td>그리퍼 출력 (<code>auto_steps.tool</code>)</td><td>켠 출력이 1, 끈 출력이 0으로 읽히는지</td><td>다르면 실패 → 멈춤(툴 체인지는 건너뛰지 않음)</td></tr>
+    <tr><td>홈 (<code>auto_steps.home</code> · <code>home.py</code>)</td><td>관절마다 1도 안</td><td>넘으면 실패</td></tr>
+    <tr><td>6축 범위 (<code>auto_steps.j6_guard</code>)</td><td>이 단계로 가면 J6가 ±350도 넘을지 미리 계산</td><td>넘으면 공중에서 6축만 반대로 먼저 돌림. 그게 실패하면 단계 실패</td></tr>
+  </table>
+
+  <h2>③ 단계 사이 — 건너뛸까 멈출까 (<code>auto_faults.can_continue</code>)</h2>
+  <table>
+    <tr><th>실패한 단계</th><th>결과</th><th>왜</th></tr>
+    <tr><td>조각 집기 · 놓기 (touch)</td><td><b style="color:var(--skip)">올리고 이어감</b> · <code>SKIP</code> 줄</td><td>조각 하나 못 옮겨도 나머지는 할 수 있음</td></tr>
+    <tr><td>선 재단 (cut)</td><td><b style="color:var(--skip)">올리고 다음 선</b></td><td>선 하나 실패해도 다음 선은 자를 수 있음</td></tr>
+    <tr><td>선 재단 중 정지 실패 (line_cut 4)</td><td><b style="color:var(--fail)">멈춤</b></td><td>로봇이 아직 움직일 수 있음</td></tr>
+    <tr><td>선 재단 중 드라이버 답 없음 (line_cut 5)</td><td><b style="color:var(--fail)">멈춤</b> <span class="tag">12-18 사용자 결정</span></td><td>다음 단계도 답을 못 받을 가능성이 큼</td></tr>
+    <tr><td>자재 집기 · 놓기 (grip)</td><td><b style="color:var(--fail)">멈춤</b></td><td>판이 없거나 쥔 채 → 다음 단계가 위험</td></tr>
+    <tr><td>툴 체인지 · TCP · 홈</td><td><b style="color:var(--fail)">멈춤</b></td><td>쥔 공구가 틀어지면 다음 공구 자리에서 부딪힘</td></tr>
+    <tr><td>어느 단계든, 로봇이 대기 상태가 아님</td><td><b style="color:var(--fail)">멈춤</b></td><td>보호 정지 등</td></tr>
+    <tr><td>건너뛰려고 올리다 실패</td><td><b style="color:var(--fail)">멈춤</b></td><td>공중으로 못 감</td></tr>
+  </table>
+
+  <h2>종료 코드 — 스크립트별</h2>
+  <table>
+    <tr><th>코드</th><th>auto_process (자동 공정)</th><th>line_cut (선 하나)</th><th>material_grip (판 놓기)</th><th>home</th></tr>
+    <tr><td>0</td><td>끝, 건너뛴 것 없음</td><td>끝</td><td>끝</td><td>홈 도착</td></tr>
+    <tr><td>1</td><td colspan="4">움직이기 전에 중단 (인자 · 좌표 없음 · 대기 상태 아님 · 쥔 공구 모름 · TCP · 지그 좌표계 · 킥백 잠금 등)</td></tr>
+    <tr><td>2</td><td>중간에 멈춤(올린 뒤) <b>또는 건너뛴 단계 있음</b></td><td>재단 중 중단(힘 · 킥백 · 접촉 없음 · 상승 실패)</td><td>움직이는 중 중단 (쥔 뒤면 쥔 채)</td><td>이동 실패</td></tr>
+    <tr><td>3</td><td>(line_cut 3을 그대로)</td><td>끝점 전에 멈춤 = 밖에서 멈춤</td><td>—</td><td>—</td></tr>
+    <tr><td>4</td><td colspan="3">정지 명령이 안 먹음 → 움직이지 않고 끝</td><td>—</td></tr>
+    <tr><td>5</td><td colspan="4">드라이버가 요청에 끝내 답하지 않음 (요청 감시, 모든 스크립트 공통)</td></tr>
+  </table>
+
+  <h2>④ 웹이 하는 일</h2>
+  <table>
+    <tr><th>상황</th><th>웹</th></tr>
+    <tr><td>화면 비상정지</td><td>서버가 자동 공정 프로세스 묶음 전체를 끝냄 → 선 상태 "aborted"</td></tr>
+    <tr><td><code>LINE_RESULT</code> 코드 ≠ 0</td><td>그 선만 "failed" + 이유(선 로그 마지막 줄)</td></tr>
+    <tr><td><code>SKIP</code> 줄</td><td>끝난 뒤 "건너뛴 단계: …" 알림, 이벤트 기록</td></tr>
+    <tr><td>종료 코드 5</td><td>"로봇 드라이버가 요청에 답하지 않아 멈췄어요(종료 코드 5). 드라이버 · 네트워크를 확인한 뒤 다시 시작하세요." + 이벤트 기록 <span class="tag">12-18 추가</span></td></tr>
+    <tr><td>그 밖의 실패</td><td>마지막 줄의 "중단 (…)"을 보여 주고 이벤트 기록</td></tr>
+  </table>
+
+  <h2>코드를 읽다 보인 점 (팀원과 확인할 것)</h2>
+  <table>
+    <tr><th>무엇</th><th>코드에서 본 것</th></tr>
+    <tr><td>line_cut이 종료 5로 끝날 때</td><td>팀원 코드는 건너뛰고 이어갔음 → <b>12-18 사용자 결정으로 멈춤으로 바꿈</b>(<code>auto_faults.NO_CONTINUE_RESULTS</code>에 cut_5, 커밋 a3a1cbb). 팀원에게 알릴 것</td></tr>
+    <tr><td>material_grip.py 맨 위 설명</td><td>설명은 "위 30 mm · 3 mm씩 끊어 내림 · Ry −45 · 거치는 점 x − 쪽 · 실제 로봇 안 돌려 봄"인데 코드는 <b>50 mm · 한 번에 내림(8 N) · Ry +45 · 거치는 점 없음 · 12-18 실기 확인</b>. 지그에 놓을 때 닿으면 그 자리에서 놓는 동작도 설명에 없음. 이 문서는 코드 기준</td></tr>
+    <tr><td>추정 값</td><td><code>MATERIAL_GRIP_FROM_BOTTOM</code> 116 mm(주석: 추정, 실측 아님) · <code>PAD_GRAB_EXTRA_LIFT</code> 50 mm(실기 미확인) · <code>PAD_RADIUS</code> 10 mm(미정)</td></tr>
+    <tr><td>12-18 오전 실기에서 본 것 (옛 코드 + 우리 시간 제한 시험)</td><td>시작 직후 <code>get_tcp</code> 답이 3초 넘게 안 옴 · 3 mm 이동 명령 하나가 통째로 사라짐 · 세 번째 실행 중 드라이버 서비스가 사라짐(<code>STOP_FAILED</code>). 요청 감시(5초 × 3)가 이 경우들을 어떻게 다루는지는 실기 확인 필요</td></tr>
+  </table>
+</main>
+</body></html>
