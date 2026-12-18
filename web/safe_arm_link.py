@@ -10,6 +10,8 @@
 - 주문서 ③ 타일(12-17): 자동 공정 test/auto_process.py 하나로 타일 1장을 끝까지 — 공급소에서 집기 → 지그 위에서 3초 멈춤(사람이 떼서 지그에
   넣음, 흡착판 = 양면테이프) → 칼로 바꿔 선마다 line_cut.py → 흡착 그리퍼로 바꿔 조각 옮기기. 선 시작·끝은 이 스크립트가 찍는
   LINE_START·LINE_RESULT 줄로 알고 선마다 똑같이 기록한다. 작업 페이지는 재단만(line_cut.py).
+  팀원 12-18(safe_arm 9cd9c4d): 선 재단·조각 집기·놓기가 실패해도 "SKIP 단계: 까닭" 줄을 찍고 다음 단계로 이어간다(사용자: 팀원 쪽에 맞춤).
+  끝나면 흡착 그리퍼까지 내려놓고 홈으로. 건너뛴 단계가 있으면 종료 코드 2.
 - 종료 코드(line_cut.py): 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후).
 - 진행: 표준 출력의 `STAGE 준비 / 회전 / 하강 / 패스 k/P` 줄로 지금 단계를 알린다(GET 응답의 stage).
 - 한 번에 하나만 돈다. 화면 비상정지(POST /api/estop)는 stop_script()로 이 스크립트를 끝내고 로봇에 move_stop을 보낸다.
@@ -249,7 +251,7 @@ def _auto(job, db_path):
     command = [sys.executable, "-u", str(AUTO_SCRIPT), f"--lines={spec}", f"--batch={job['batch_id']}"]
     command += [f"--material={job['material']}"] if job["material"] else []
     process = _launch(job, "auto", command, "auto_web")
-    by_id, cut_log, seen = {line["line_id"]: line for line in job["lines"]}, None, 0
+    by_id, cut_log, seen, skipped = {line["line_id"]: line for line in job["lines"]}, None, 0, []
     while True:
         ended = process.poll() is not None   # 끝난 것을 먼저 보고 읽어야 마지막 줄을 놓치지 않는다
         text = Path(job["log"]).read_bytes()
@@ -258,8 +260,10 @@ def _auto(job, db_path):
             mark = LINE_MARK.match(out)
             line = by_id.get(int(mark.group(2))) if mark else None
             if line is None:
-                if out.startswith("STAGE ") and job["phase"] == "cut" and all(other["status"] == "done" for other in job["lines"]):
-                    job["phase"] = "move"
+                if out.startswith("SKIP "):
+                    skipped.append(out[5:].split(": ")[0].strip())   # "SKIP 단계 이름: 결과 → 올림 0, 다음 단계로 이어감"
+                elif out.startswith("STAGE ") and job["phase"] == "cut" and all(other["status"] in ("done", "failed") for other in job["lines"]):
+                    job["phase"] = "move"   # 마지막 선이 끝난 뒤의 단계(공구 바꾸기·조각 옮기기·홈)
             elif mark.group(1) == "START":
                 job["phase"], job["index"], line["status"] = "cut", job["lines"].index(line), "running"
                 run["line_id"] = line["line_id"]
@@ -272,6 +276,8 @@ def _auto(job, db_path):
                 code = int(mark.group(3))
                 _record(code, code != 0 and run["stopped"], read_log(mark.group(5)), int(mark.group(4)), line["line_id"], db_path)
                 line["status"], run["line_id"] = "done" if code == 0 else "failed", None
+                if code != 0:
+                    line["why"] = (read_log(mark.group(5)) or [f"종료 코드 {code}"])[-1].strip()
         seen = end
         if ended:
             break
@@ -289,15 +295,17 @@ def _auto(job, db_path):
         return
     lines = read_log(job["log"])
     why = lines[-1].strip() if lines else f"종료 코드 {code}"
-    why = why[why.rfind("중단"):] if "중단" in why else why
+    stopped_at = why[why.rfind("중단"):].split(", 건너뛴 단계")[0] if "중단" in why else None
+    bad_lines = [f"{job['lines'].index(line) + 1}번 선({line.get('why', '실패')})" for line in job["lines"] if line["status"] == "failed"]
+    others = [name for name in skipped if not name.startswith("절단")]
+    parts = ([f"자르지 못한 선: {', '.join(bad_lines)}"] if bad_lines else []) + ([f"건너뛴 단계: {', '.join(others)}"] if others else [])
+    why = (f"{stopped_at}" if stopped_at else "끝까지 했지만 실패한 단계가 있어요") + (" · " + " · ".join(parts) if parts else "")
     if code < 0:   # 밖에서 강제로 끝남: 마지막 줄은 까닭이 아니다
         why = f"로봇 스크립트가 갑자기 끝났어요(종료 코드 {code})."
-    failed = any(line["status"] == "failed" for line in job["lines"])
-    if not failed:   # 재단 실패는 _record가 이미 남김
+    if stopped_at or others or code < 0:   # 재단 실패만이면 _record가 이미 남김
         records.add_event(db_path, "robot_script", "script_abort", reason=f"종료 코드 {code}: {why}"[:200],
-                          detail={"exit_code": code, "script": "auto_process.py", "batch_id": job["batch_id"], "phase": job["phase"]})
-    elif code >= 0 and cut_log and (cut_lines := read_log(cut_log)):
-        why = cut_lines[-1].strip()
+                          detail={"exit_code": code, "script": "auto_process.py", "batch_id": job["batch_id"], "phase": job["phase"],
+                                  "skipped": skipped})
     raise RuntimeError(why)
 
 

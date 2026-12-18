@@ -464,9 +464,10 @@ async function pollRun() {
 function finished(run, line) {
   const where = `${[line, run.stage].filter(Boolean).join(" ") || "시작 중"} · `;
   // 재단이 끝난 뒤(조각 옮기기)에 멈추면 타일은 완료로 남는다: 다시 자르지 않는다
-  const after = run.phase === "move" ? " 재단은 끝났으니 남은 조각은 사람이 치우세요." : "";
+  const after = run.phase === "move" && run.lines.every((l) => l.status === "done") ? " 재단은 끝났으니 남은 조각은 사람이 치우세요." : "";
   if (run.state === "stopped") { showMessage(stoppedText(run, where) + after, "bad"); return; }
-  if (run.state !== "done") { showMessage(`${where}멈췄어요: ${run.message}${after}`, "bad"); return; }
+  // 팀원 12-18: 실패한 단계는 건너뛰고 끝까지 간다 → "끝까지 했지만…"이면 어디서 멈췄는지는 붙이지 않는다
+  if (run.state !== "done") { showMessage(`${run.message.startsWith("끝까지") ? "" : `${where}멈췄어요: `}${run.message}${after}`, "bad"); return; }
   const next = currentTile();
   if (next) { setStep(3); showMessage(`${run.sheet_no}번 타일 끝. 공급소에 새 판을 놓고 "다음 작업"을 누르세요.`); }
   else showMessage(skipped().length && progress.some((t) => t.status !== "completed") ? "건너뛴 타일만 남았어요." : `주문 #${order.no}의 타일을 모두 끝냈어요.`);
