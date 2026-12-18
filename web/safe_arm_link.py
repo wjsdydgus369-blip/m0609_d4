@@ -229,6 +229,41 @@ def task_missing():
                                    ("쓸 부분 자리", "KEEP_PLACE_XY"), ("자재 집기", "MATERIAL_PICK_TOP")) if pos.get(key) is None]
 
 
+def tool_state():
+    from robot_monitor import monitor
+    """쥔 공구 (12-18 공구 제자리 버튼, 읽기만): 그리퍼 출력 + 마지막 그리퍼 명령(grip_memory) + TCP 이름 → auto_process와 같은 판단."""
+    import importlib.util
+    try:
+        spec = importlib.util.spec_from_file_location("grip_memory_web", LOGIC_DIR / "grip_memory.py")
+        gm = importlib.util.module_from_spec(spec); spec.loader.exec_module(gm)
+    except Exception as error:
+        return {"holding": None, "why": f"grip_memory.py를 못 읽음: {error}"}
+    monitor.ensure_started()
+    snap = monitor.snapshot()
+    outs = {o["index"]: o["raw"] for o in snap.get("gripper_outputs") or []}
+    do_c, do_o = outs.get(1), outs.get(2)
+    if do_c is None or do_o is None:
+        return {"holding": None, "why": "그리퍼 출력을 아직 못 읽었어요"}
+    grip, why = gm.decide(int(do_c), int(do_o))
+    tcp, tcp_err = monitor.current_tcp()
+    names = cutcell.read_values()[1]
+    knife, pad = names.get("TCP_NAME"), names.get("PAD_TCP_NAME")
+    if grip == "open":
+        holding = "none"
+    elif grip == "close":
+        holding = "knife" if tcp == knife else "pad" if tcp == pad else None
+        if holding is None:
+            why += f" · 닫힘인데 TCP {tcp or tcp_err}로는 어느 공구인지 몰라요(TP에서 {knife} 또는 {pad})"
+    else:
+        holding = None
+    return {"holding": holding, "tcp": tcp, "tcp_error": tcp_err, "grip": grip, "why": why}
+
+
+@bp.get("/api/robot/tool")
+def tool_state_api():
+    return tool_state()
+
+
 @bp.post("/api/robot/task")
 def run_task():
     """자동 공정 — 타일 한 장(12-17 로컬 환경): {lines: [{x1,y1,x2,y2[,line_id]}], material, batch_id, confirm: true}.
@@ -236,7 +271,8 @@ def run_task():
     line_id가 있으면(주문서) 끝난 뒤 선마다 웹 DB에 결과를 남기고, 소재는 그 선의 소재를 쓴다.
     상태·로그는 GET /api/robot/follow-line(task: true), 비상정지는 재단과 같이 듣는다(자식 line_cut까지 같이 끝냄)."""
     data = request.get_json(silent=True) or {}
-    change = data.get("change") is True   # 공구 바꾸기만 (지금 TCP로 쥔 공구를 알고 바꾼다, TCP도 바뀜)
+    put = data.get("tool") == "put"       # 12-18 쥔 공구 제자리에 놓기만(auto_process --put-tool): 커터칼·흡착 홀더 중 쥔 것을 TCP로 판단
+    change = data.get("change") is True or put   # 공구 바꾸기만 (지금 TCP로 쥔 공구를 알고 바꾼다, TCP도 바뀜)
     try:
         lines = [] if change else [[float(l[k]) for k in ("x1", "y1", "x2", "y2")] + ([int(l["line_id"])] if l.get("line_id") is not None else [])
                  for l in (data.get("lines") or [])]
@@ -271,7 +307,7 @@ def run_task():
             refuse = "자를 선이 모두 지그 옆 아주 짧은 선이라 건너뛸 것뿐이에요."
     if refuse is None and material is not None and material not in (cutcell.read_values()[0].get("MATERIALS") or {}):
         refuse = f"소재 '{material}'가 materials.py에 없어요."
-    missing = [m for m in task_missing() if not (change and m in ("쓸 부분 자리", "공급소 집기"))]
+    missing = [m for m in task_missing() if not (change and m in ("쓸 부분 자리", "공급소 집기", "자재 집기"))]
     if refuse is None and missing:
         refuse = f"자동 공정 좌표가 아직 없어요: {', '.join(missing)}. positions.py에 넣은 뒤 다시 하세요."
     if refuse is None and data.get("confirm") is not True:
@@ -291,7 +327,7 @@ def run_task():
                if p.endswith("dsr_common2")]
         env = dict(os.environ, WEB_DIR=str(Path(__file__).resolve().parent),
                    PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]))
-        command = [sys.executable, "-u", str(AUTO_SCRIPT)] + (["--change"] if change else [] if fixed else
+        command = [sys.executable, "-u", str(AUTO_SCRIPT)] + (["--put-tool"] if put else ["--change"] if change else [] if fixed else
                    ["--lines=" + ";".join(",".join(f"{v:g}" for v in l) for l in lines)])
         if material:
             command.append(f"--material={material}")

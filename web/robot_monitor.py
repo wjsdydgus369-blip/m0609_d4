@@ -116,7 +116,7 @@ class RobotMonitor:
             from rclpy.signals import SignalHandlerOptions
             from sensor_msgs.msg import JointState
             from dsr_msgs2.msg import RobotDisconnection, RobotError
-            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop, SetCtrlBoxDigitalOutput
+            from dsr_msgs2.srv import GetCtrlBoxDigitalOutput, GetCurrentPosx, GetToolForce, MoveStop, SetCtrlBoxDigitalOutput, GetCurrentTcp
         except ImportError as error:
             self.error = f"ROS 2 환경을 불러오지 못했어요 ({error}). 서버를 ROS 환경으로 실행해야 해요."
             return
@@ -198,6 +198,8 @@ class RobotMonitor:
             node.create_timer(POSE_POLL_S, poll_force)
             node.create_timer(DO_POLL_S, poll_outputs)
             node.create_timer(0.2, self._check_signal)
+            self._tcp_request = GetCurrentTcp.Request   # 12-18 공구 제자리 버튼: 쥔 공구를 TCP 이름으로 보여 준다(누를 때·화면이 물을 때만 읽음)
+            self._tcp_client = node.create_client(GetCurrentTcp, f"/{NAMESPACE}/dsr_controller2/tcp/get_current_tcp")
             self._stop_request = MoveStop.Request
             self._stop_client = node.create_client(MoveStop, STOP_SERVICE)
             self._set_do_request = SetCtrlBoxDigitalOutput.Request
@@ -237,6 +239,27 @@ class RobotMonitor:
         except Exception as error:
             return False, f"정지 서비스 오류: {error}"
         return ok, None if ok else "로봇이 정지 요청을 거절했어요"
+
+    def current_tcp(self, timeout_s=1.5):
+        """지금 TCP 이름(읽기만) → (이름 또는 None, 실패 이유). 5초 동안은 앞 값을 쓴다(요청이 쌓이지 않게)."""
+        now = time.monotonic()
+        cached = getattr(self, "_tcp_cache", None)
+        if cached and now - cached[0] < 5.0:
+            return cached[1], None
+        client = getattr(self, "_tcp_client", None)
+        if client is None or not client.service_is_ready():
+            return None, "TCP 서비스가 아직 안 보여요"
+        done = threading.Event()
+        future = client.call_async(self._tcp_request())
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(timeout_s):
+            return None, "TCP 서비스가 제때 답하지 않았어요"
+        try:
+            name = future.result().info
+        except Exception as error:
+            return None, f"TCP 서비스 오류: {error}"
+        self._tcp_cache = (now, name)
+        return name, None
 
     def _set_output(self, index, value, timeout_s):
         """디지털 출력 하나를 바꾼다. (성공 여부, 실패 이유)."""
