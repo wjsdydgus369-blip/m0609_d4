@@ -168,6 +168,22 @@ L = math.hypot(X2 - X1, Y2 - Y1)
 # 지그(젠가) 간섭 구간 (positions.JIG_KEEPOUT = 지그가 붙은 변 위 선분, 2026-12-17 사용자 지시): 걸리면 움직이지 않는다.
 #   선을 줄이거나 방향을 바꾸지 않는다. 검사는 아래 '지그(젠가) 간섭 검사'
 from positions import JIG_KEEPOUT, PLUNGE_STOP, PLUNGE_BACK
+# 12-18 꺾인 점 조건 찾기(test/corner_tune.py, Optuna): 한 번만 바꾸는 옵션. 범위 밖이면 움직이기 전에 멈춤
+_TUNE = {"plunge-stop": (1.0, 10.0), "plunge-back": (3.0, 30.0), "turn-plunge-vel": (0.3, 5.0), "exit-vel": (2.0, 100.0)}
+for _k, (_lo, _hi) in _TUNE.items():
+    if OPT.get(_k) not in (None, ""):
+        try:
+            _v = float(OPT[_k])
+        except ValueError:
+            _v = None
+        if _v is None or not _lo <= _v <= _hi:
+            print(f"중단: --{_k}={OPT[_k]}가 {_lo:g}~{_hi:g} 밖"); sys.exit(1)
+if OPT.get("plunge-stop"):
+    PLUNGE_STOP = float(OPT["plunge-stop"])
+if OPT.get("plunge-back"):
+    PLUNGE_BACK = float(OPT["plunge-back"])
+if OPT.get("exit-vel"):
+    params.EXIT_VEL = [float(OPT["exit-vel"]), params.EXIT_VEL[1]]
 PLUNGE_PROBE_IN = 5.0   # 양쪽 수직 내리기의 윗면 접촉 찾기: 시작점에서 선 안쪽으로 이만큼 mm (2026-12-17 시연 준비)
 import jig_check
 from positions import END_TURN, END_STOP_JIG
@@ -297,8 +313,8 @@ elif INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0):
         if L - PLUNGE_STOP < INNER_MIN or BACK_LEN < PLUNGE_STOP + INNER_MIN:
             print(f"중단: 선 길이 {L:.1f}mm가 안쪽 끝 처리(끝점 {PLUNGE_STOP:g}mm 앞에서 멈추고 반대로 겹쳐 긋기)에 너무 짧음 (화면 좌표)"); sys.exit(1)
         _ov0, OV = OV, 0.0
-        from positions import PLUNGE_VEL
-        params.DOWN_VEL = min(params.DOWN_VEL, PLUNGE_VEL)   # 끝점(·시작점)에서 자재 안으로 수직으로 내리므로 천천히 (cut_pass를 불러오기 전)
+        from positions import PLUNGE_VEL, TURN_PLUNGE_VEL
+        params.DOWN_VEL = min(params.DOWN_VEL, PLUNGE_VEL, (float(OPT["turn-plunge-vel"]) if OPT.get("turn-plunge-vel") else TURN_PLUNGE_VEL) if _inner_any else PLUNGE_VEL)   # 12-18: 판 안쪽 끝 돌려 내리기는 더 천천히   # 끝점(·시작점)에서 자재 안으로 수직으로 내리므로 천천히 (cut_pass를 불러오기 전)
         print(f"안쪽 끝({'양쪽' if INNER == 'both' else '끝'}): 끝점 ({X2:g},{-Y2 + 0.0:g}) 뒤 {_ov0:g}mm가 {_wn[_we]}"
               + (f", 시작점 ({X1:g},{-Y1 + 0.0:g}) 앞도 {_wn[_ws]}" if _ws else "")
               + f" → 연장 0, 끝점 {PLUNGE_STOP:g}mm 앞까지 긋고 칼을 돌려 끝점에서 수직으로 내려 {BACK_LEN:g}mm 반대로"
