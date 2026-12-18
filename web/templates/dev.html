@@ -324,11 +324,13 @@
     <!-- 소재 확인 (RLS, 12-17 틀): 저항 F = k × 깊이 × 속도^a, 자르는 중 k를 RLS로 갱신 → k로 소재 구분 · 다음 패스 깊이 · 속도 고르기 -->
     <section id="view-rls" class="view records" hidden>
       <article class="card wide">
-        <h2 class="card-title">소재 확인 (RLS) <small>틀 · 추정 계산은 아직 없음</small></h2>
+        <h2 class="card-title">소재 확인 (RLS) <small>로봇 스크립트(db_log.py)가 패스마다 계산 · 웹은 기록하고 보여 줌</small></h2>
         <dl class="rows">
-          <div><dt>모델</dt><dd>저항 F = k × 깊이 × 속도<sup>a</sup>. 자르는 중 k를 재귀 최소제곱(RLS)으로 갱신</dd></div>
-          <div><dt>망각 계수 λ</dt><dd><span class="tag estimate">추정</span> 0.9 ~ 0.98 (정해지지 않음)</dd></div>
-          <div><dt>지수 a</dt><dd><span class="tag planned">예정</span> Optuna 시험 절단 데이터로 먼저 맞춤 (조건 튜닝 결과 대기)</dd></div>
+          <div><dt>모델</dt><dd>끄는 힘 F = k × 깊이<sup>a</sup> (공중 값 뺌, 판 안쪽 구간 평균). 패스마다 k를 재귀 최소제곱(RLS)으로 갱신</dd></div>
+          <div><dt>망각 계수 λ</dt><dd id="rls-lambda">—</dd></div>
+          <div><dt>지수 a</dt><dd id="rls-a">—</dd></div>
+          <div><dt>판별</dt><dd id="rls-tol">—</dd></div>
+          <div><dt>데이터</dt><dd>12-17 팀원 측정(폼보드 · 데코타일, 웹 밖에서 자름 → 선 번호 없음) + 12-18부터 웹 재단마다 자동으로 쌓임</dd></div>
           <div><dt>깊이</dt><dd>접촉으로 찾은 윗면(zs = 매트 높이 + 두께)에서 칼끝 z까지. 자재를 따로 누르지 않음</dd></div>
           <div><dt>쓰는 곳</dt><dd>지금 line_cut.py는 위치 제어(깊이 고정 amovel)라 힘을 자동으로 정할 수 없음 → RLS 결과는 다음 패스의 1회 깊이 · 속도를 고르는 데 씀</dd></div>
         </dl>
@@ -352,9 +354,9 @@
       </article>
 
       <article class="card">
-        <h2 class="card-title">소재별 기준 k <small>허용 소재로 구함 (폼보드 3 · 5 mm, 보드롱 5 mm)</small></h2>
+        <h2 class="card-title">소재별 k <small>기준 = materials.py rls_k · 추정 = 기록 평균</small></h2>
         <table class="table">
-          <thead><tr><th>소재</th><th class="num">두께</th><th class="num">추정 수</th><th class="num">k 평균</th><th class="num">k 분산</th></tr></thead>
+          <thead><tr><th>소재</th><th class="num">두께</th><th class="num">기준 k</th><th class="num">추정 수</th><th class="num">k 평균</th><th class="num">k 분산</th></tr></thead>
           <tbody id="rls-baseline"></tbody>
         </table>
       </article>
@@ -365,8 +367,10 @@
       </article>
 
       <article class="card wide">
-        <h2 class="card-title">k 수렴 · 힘 예측 오차 <small>패스마다 k 추정값 (가로 = 끈 거리, 세로 = k)</small></h2>
-        <p id="rls-chart-empty" class="note">아직 추정 결과(rls_estimates)가 없어요. 계산 코드가 정해지면 여기에 수렴 그래프와 예측 오차가 나와요.</p>
+        <h2 class="card-title">k 변화 <small>가로 = 패스 순서(오래된 것 → 최근), 세로 = 추정 k · 점선 = 소재 기준 k, 띠 = 판별 범위</small></h2>
+        <div id="rls-legend" class="rls-legend"></div>
+        <svg id="rls-chart" class="rls-chart" viewBox="0 0 900 260" role="img" aria-label="패스마다 추정 k"></svg>
+        <p id="rls-chart-empty" class="note">아직 추정 결과(rls_estimates)가 없어요.</p>
       </article>
 
       <article class="card wide">

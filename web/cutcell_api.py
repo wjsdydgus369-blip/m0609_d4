@@ -7,7 +7,7 @@
 - 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
 - 조건 튜닝(Optuna):  GET /api/cutcell/tuning   (tuning_trials 표 그대로. 실험 결과가 들어오면 바로 보임)
 - 옮기기 기록:        GET /api/cutcell/transfers   (조각별 기록 저장을 아직 안 만들어서 비어 있음, 12-17)
-- RLS 소재 확인:      GET /api/cutcell/rls         (rls_estimates 표 + 계산에 쓸 입력이 몇 개 모였는지, 12-17 틀)
+- RLS 소재 확인:      GET /api/cutcell/rls         (rls_estimates 표 + 설정값 + 입력이 몇 개 모였는지)
 """
 
 from flask import Blueprint, abort, current_app
@@ -172,7 +172,7 @@ def tuning():
 
 @bp.get("/api/cutcell/rls")
 def rls():
-    """RLS 소재 추정 화면(12-17, 틀): 추정 결과(rls_estimates, 아직 계산 코드 없음)와 입력 데이터가 얼마나 모였는지.
+    """RLS 소재 추정 화면: 추정 결과(rls_estimates — 12-18 팀원 측정 CSV + 웹 재단마다 스크립트 RLS 줄)와 입력 데이터가 얼마나 모였는지.
     입력 = 실제 재단 선의 끌기 샘플(힘 진행 성분 · 위치 · 시간) + 매트 높이 + 소재 두께. 셀 수만 세고 계산은 안 한다."""
     with db() as c:
         estimates = [dict(r) for r in c.execute(
@@ -199,5 +199,8 @@ def rls():
                  AND EXISTS (SELECT 1 FROM force_samples f WHERE f.stroke_pk = s.stroke_pk AND f.phase = 'cut')
                GROUP BY s.material_key ORDER BY s.material_key""").fetchall()
         materials = [dict(r) for r in c.execute("SELECT material_key, name, thickness_mm FROM materials ORDER BY material_key")]
-    return {"estimates": estimates, "inputs": {k: row[k] or 0 for k in row.keys()},
+    mats, params, _ = cutcell.read_values()
+    setting = {"a": params.get("RLS_A"), "lambda": params.get("RLS_LAMBDA"), "tol": params.get("RLS_TOL"),
+               "ref": {k: v.get("rls_k") for k, v in mats.get("MATERIALS", {}).items()}}
+    return {"setting": setting, "estimates": estimates, "inputs": {k: row[k] or 0 for k in row.keys()},
             "ready": [dict(r) for r in ready], "materials": materials}

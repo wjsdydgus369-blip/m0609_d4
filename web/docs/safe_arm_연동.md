@@ -111,3 +111,5 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 - 12-17: 선을 차례로 보내는 일을 화면에서 서버로 옮김(`POST /api/robot/run`). `follow-line` · `robot/home` API는 없앰. 스크립트 실행 방법과 종료 코드는 그대로.
 - 12-17: 주문서 ③ 타일은 `test/auto_process.py --lines="x1,y1,x2,y2,선번호;..." --batch= --material=`로 실행. `STAGE` · `LINE_START` · `LINE_RESULT` 줄 형식과 `logs/auto_line_{PID}_{선번호}.log` 이름을 웹이 읽으니 바꾸면 알려 줄 것. 비상정지는 이 스크립트와 그 안에서 켠 `line_cut.py`를 함께 끝냄.
 - 12-18: 로봇 코드 safe_arm 9cd9c4d. auto_process.py는 실패한 단계를 `SKIP 단계: 결과 → ...` 줄로 건너뛰고 이어간다(종료 코드 2). 웹은 이 줄을 읽어 건너뛴 단계를 알린다.
+- 12-18: 로봇 코드 main 4f75705. 작업 페이지 "이어 자르기"는 `line_cut.py --resume-pass=k --mat-z=z`로 실행(k = 로그의 마지막 끝난 패스 + 1, z = 로그의 `MAT_Z`). `--resume-at`은 아직 안 씀.
+- 12-18: 재단 로그의 `RLS 패스 n: 힘 …N, 깊이 …mm, 이번 k …, 추정 k … (기준 …, 차이 …%[, 다른 소재일 수 있음])` 줄을 웹이 읽어 `rls_estimates`에 저장한다. 줄 형식을 바꾸면 알려 줄 것.

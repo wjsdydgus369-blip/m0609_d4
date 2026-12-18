@@ -305,3 +305,14 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .ana-page .note { margin: 0; }
 .supply-note { margin: 0 0 8px; color: var(--muted); font-size: 11px; }
 .note-inline { display: block; color: var(--muted); font-size: 12px; }
+/* RLS k 변화 그래프 (dev_rls.js) */
+.rls-chart { width: 100%; height: auto; display: block; }
+.rls-chart .grid { stroke: var(--line); stroke-width: 1; }
+.rls-chart .axis { fill: var(--muted); font-size: 11px; }
+.rls-chart .ref { stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.rls-chart .band { opacity: .12; }
+.rls-chart .k { fill: none; stroke-width: 2; }
+.rls-chart circle { stroke: var(--panel); stroke-width: 2; }
+.rls-chart circle.bad { stroke: var(--red); }
+.rls-legend { display: flex; gap: 16px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.rls-legend i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }

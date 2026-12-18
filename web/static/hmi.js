@@ -4,7 +4,7 @@ const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
 const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false,
-  resumable: false, batchId: null, sending: false, kickLock: false, homeAvailable: false, goingHome: false };
+  resumable: false, batchId: null, offset: 0, resumeAt: null, resumeWhy: null, sending: false, kickLock: false, homeAvailable: false, goingHome: false };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
 const POINT_INPUTS = [["p1x", "p1y"], ["p2x", "p2y"]];
@@ -244,7 +244,7 @@ function removeJob(index) {
 const SAVE_KEY = "hmi-queue";
 function saveState() {
   const points = Object.fromEntries(POINT_INPUTS.flat().map((id) => [id, byId(id).value]));
-  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable, batchId: state.batchId }));
+  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable, batchId: state.batchId, offset: state.offset, resumeAt: state.resumeAt, resumeWhy: state.resumeWhy }));
 }
 function restoreState() {
   sessionStorage.removeItem("hmi-inputs");   // 예전 간격·등분 입력값
@@ -261,6 +261,9 @@ function restoreState() {
     state.batchId = Number.isInteger(saved.batchId) && state.queue.length ? saved.batchId : null;
     if (state.batchId === null) for (const job of state.queue) if (job.status === "running") job.status = "waiting";
     state.working = state.batchId !== null;
+    state.offset = Number.isInteger(saved.offset) ? saved.offset : 0;
+    state.resumeAt = saved.resumeAt && Number.isInteger(saved.resumeAt.batch) ? saved.resumeAt : null;
+    state.resumeWhy = typeof saved.resumeWhy === "string" ? saved.resumeWhy : null;
     if (saved.mode === "touch" || saved.mode === "coord") {
       state.mode = saved.mode;
       document.querySelector(".hmi").dataset.mode = saved.mode;
@@ -273,16 +276,20 @@ function restoreState() {
 
 // 작업 시작: 대기열을 묶음 1개로 저장하고 서버에 실행을 맡긴다(12-17). 서버가 선을 끝까지 차례로 보내므로 다른 페이지로 가도 이어지고,
 // 이 화면은 1초마다 진행(GET /api/robot/run)을 받아 보여 주기만 한다.
-async function sendQueue(homeFirst) {
+// from: 대기열의 이 번호부터 묶음으로(이어 자르기 = 멈춘 선부터), resumeFrom: 멈춘 묶음 번호(서버가 이어 자를 자리를 기억함)
+async function sendQueue(homeFirst, from = 0, resumeFrom = null) {
   const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   state.sending = state.working = true;
   state.goingHome = homeFirst;
   render();
   try {
-    const batch = await post("/api/batches", { lines: state.queue.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })) });
-    state.batchId = batch.batch_id;   // 답을 못 받아도 시작됐을 수 있으니 보내기 전에 기억하고, 서버 상태로 확인한다
+    const batch = await post("/api/batches", { lines: state.queue.slice(from).map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })) });
+    state.batchId = batch.batch_id;
+    state.offset = from;
+    state.resumeAt = state.resumeWhy = null;   // 답을 못 받아도 시작됐을 수 있으니 보내기 전에 기억하고, 서버 상태로 확인한다
     saveState();
-    const run = await post("/api/robot/run", { batch_id: batch.batch_id, home_first: homeFirst });
+    const run = await post("/api/robot/run", resumeFrom === null ? { batch_id: batch.batch_id, home_first: homeFirst }
+      : { batch_id: batch.batch_id, resume_from: resumeFrom });
     state.resumable = false;
     showRun(run);
   } catch (error) {
@@ -308,16 +315,20 @@ const LINE_STATUS = { waiting: "waiting", running: "running", done: "done", fail
 function showRun(run) {
   const running = run.state === "running";
   run.lines.forEach((line, i) => {
-    if (!state.queue[i]) return;
-    state.queue[i].status = LINE_STATUS[line.status];
-    state.queue[i].stage = line.status === "running" ? run.stage : null;
+    const job = state.queue[state.offset + i];
+    if (!job) return;
+    job.status = LINE_STATUS[line.status];
+    job.stage = line.status === "running" ? run.stage : null;
   });
   state.working = running;
   state.goingHome = running && run.phase === "home";
   if (!running) {
     state.batchId = null;
     state.resumable = run.state !== "done";
-    const where = run.phase === "home" ? "홈 후퇴 중 " : run.stage ? `${run.index + 1}번 선 ${run.stage} · ` : `${run.index + 1}번 선 · `;
+    state.resumeAt = run.resume ? { batch: run.batch_id, line: state.offset + run.resume.line, pass: run.resume.pass } : null;
+    state.resumeWhy = run.resume_why || null;
+    const no = state.offset + run.index + 1;
+    const where = run.phase === "home" ? "홈 후퇴 중 " : run.stage ? `${no}번 선 ${run.stage} · ` : `${no}번 선 · `;
     if (run.state === "done") showMessage(run.air ? "대기열의 선을 모두 공중으로 따라갔어요(자르지 않음)." : "대기열의 선을 모두 재단했어요.");
     else showMessage(run.state === "stopped" ? stoppedText(run, where) : run.phase === "home" ? run.message : `${where}멈췄어요: ${run.message}`, "bad");
   }
@@ -333,12 +344,15 @@ async function pollRun() {
       if (run.state !== "running" || run.order_id !== null || state.queue.length) return;
       state.queue = run.lines.map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2, status: "waiting" }));
       state.batchId = run.batch_id;
+      state.offset = 0;
     }
     if (run.batch_id === state.batchId) { showRun(run); return; }
     // 서버가 이 묶음을 모름(서버 재시작, 시작 요청이 안 닿음, 또는 그 사이 다른 작업)
     state.batchId = null;
     state.working = state.goingHome = false;
     state.resumable = true;
+    state.resumeAt = null;
+    state.resumeWhy = "서버가 이 작업을 몰라서 이어 자를 수 없어요.";
     for (const job of state.queue) { if (job.status === "running") job.status = "waiting"; job.stage = null; }
     showMessage("이 대기열의 결과를 서버에서 확인하지 못했어요. 판을 확인하고 로그 페이지를 보세요.", "warn");
     render();
@@ -352,11 +366,29 @@ function renderResume() {
   const blocked = !state.homeAvailable ? "홈 기능 준비 중" : !state.robotConnected ? "로봇 미연결" : state.kickLock ? "킥백 잠금" : "";
   byId("resume").disabled = !can || Boolean(blocked);
   byId("resume-note").textContent = state.goingHome ? "홈으로 가는 중" : can && blocked ? blocked : "홈 후퇴 후 처음부터";
+  // 이어 자르기(12-18): 서버가 멈춘 선·패스를 기억할 때만. 칼이 판에 닿기 전에 멈췄으면 서버가 까닭을 준다.
+  const here = byId("resume-here");
+  if (!here) return;
+  const hereBlocked = !state.robotConnected ? "로봇 미연결" : state.kickLock ? "킥백 잠금" : "";
+  here.disabled = !can || !state.resumeAt || Boolean(hereBlocked);
+  here.title = state.resumeWhy || "";
+  byId("resume-here-note").textContent = !can ? "멈춘 자리에서 마저" : hereBlocked || (state.resumeAt
+    ? `${state.resumeAt.line + 1}번 선 패스 ${state.resumeAt.pass}부터` : state.resumeWhy ? "이어 자를 게 없음" : "멈춘 자리에서 마저");
+}
+
+// 이어 자르기: 멈춘 선을 그 패스부터(칼이 꽂힌 자리에서) 마저 자르고 남은 선을 이어서. 자리·높이·방향이 안 맞으면 스크립트가 움직이지 않고 끝낸다.
+function resumeHere() {
+  const at = state.resumeAt;
+  if (byId("resume-here").disabled || state.working || !at) return;
+  if (!confirm(`${at.line + 1}번 선을 패스 ${at.pass}부터 멈춘 자리에서 이어 자르고, 남은 선 ${state.queue.length - at.line - 1}개도 이어서 재단해요.\n칼 · 판 · 지그를 건드리지 않았나요? 로봇 주변에 사람이 없나요?`)) return;
+  for (const job of state.queue.slice(at.line)) { job.status = "waiting"; job.stage = null; }
+  void sendQueue(false, at.line, at.batch);
 }
 
 // 작업 재개: 홈 후퇴(safe_arm home.py) → 도착하면 대기열을 첫 선부터 다시 재단. 멈춘 선은 이어 자르지 않는다(팀원·사용자 결정 12-17).
 function resumeJobs() {
   if (byId("resume").disabled || state.working) return;
+  state.offset = 0;
   if (!confirm(`칼을 들고 홈 위치로 간 다음, 대기열 ${state.queue.length}개를 첫 선부터 바로 다시 재단해요.\n로봇 주변에 사람이 없고 판이 지그에 잘 놓여 있나요?`)) return;
   for (const job of state.queue) { job.status = "waiting"; job.stage = null; }
   void sendQueue(true);
@@ -368,6 +400,8 @@ function resetScreen() {
   if (!confirm("대기열과 점 입력을 모두 비울까요? (작업 기록·로그는 지워지지 않아요)")) return;
   state.queue = [];
   state.resumable = false;
+  state.resumeAt = state.resumeWhy = null;
+  state.offset = 0;
   state.picking = null;
   for (const id of POINT_INPUTS.flat()) byId(id).value = "";
   render();
@@ -468,6 +502,7 @@ byId("board").addEventListener("pointerdown", boardTap);
 byId("start").addEventListener("click", startJobs);
 byId("queue-reset").addEventListener("click", resetScreen);
 byId("resume")?.addEventListener("click", resumeJobs);
+byId("resume-here")?.addEventListener("click", resumeHere);
 byId("estop").addEventListener("click", emergencyStop);
 
 // 그리퍼 열기·닫기 (12-16): 서버가 반대쪽 출력을 끄고 이쪽을 켜 둔다(12-17). 열기는 쥔 공구가 떨어질 수 있어 먼저 묻는다. 보내는 동안 두 버튼을 잠깐 끈다.

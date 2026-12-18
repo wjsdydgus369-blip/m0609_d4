@@ -33,6 +33,8 @@ STOP_IN_FINAL = re.compile(r"중단 \(([^,)\s]+)")   # lift_failed = 재단은 �
 # 팀원 12-16 추가(8fc6e1b): 회전 직후 방향 오차(목표 − 실제, 도) 한 번, 재단 단계에 들어가면 로봇 관통 판정 한 번.
 # 줄이 없으면(옛 스크립트, 움직이기 전 중단) None으로 둔다.
 DIR_ERR_LINE = re.compile(r"^DIR_ERR (-?[\d.]+)")
+# 팀원 db_log.py(12-17, safe_arm 9cd9c4d~): "  RLS 패스 n: 힘 F N, 깊이 d mm, 이번 k a, 추정 k b (기준 r, 차이 +c%[, 다른 소재일 수 있음 — 경고만])"
+RLS_LINE = re.compile(r"^RLS 패스 (\d+): 힘 (-?[\d.]+)N, 깊이 (-?[\d.]+)mm, 이번 k (-?[\d.]+), 추정 k (-?[\d.]+)(?: \(기준 ([\d.]+), 차이 [+-]?\d+%(, 다른 소재일 수 있음)?)?")
 THROUGH_LINE = re.compile(r"^THROUGH ([01])(?: \((.*)\))?")
 ANOMALY_CODES = (2, 4)   # 2 = 재단 중 멈춤, 4 = 정지 신호 실패(위험). 3 = 밖에서 멈춤(움직이지 않음)은 실패로만
 NUMBERS = ("t", "x", "y", "z", "a", "b", "c", "fx", "fy", "fz", "mx", "my", "mz", "f_along", "f_side")
@@ -432,6 +434,17 @@ def record_run(connection, stroke_pk, code, aborted, lines, pid):
             (stroke_pk, pass_no, result, bad["text"] if bad else parsed["final"] or (lines[-1].strip() if lines else None),
              value, threshold, at["t"] if at else None, mx, my, at["fx"] if at else None, at["fy"] if at else None,
              at["fz"] if at else None))
+
+    # RLS 소재 추정(12-18): 스크립트가 패스마다 찍은 줄 → rls_estimates. 판별은 스크립트와 같게 "그 소재 기준 k의 ±RLS_TOL 안이면 그 소재"
+    material_key = material["name"] if material else None
+    for line in lines:
+        if m := RLS_LINE.match(line.strip()):
+            judged = m.group(6) is not None
+            connection.execute(
+                """INSERT INTO rls_estimates (stroke_pk, pass_no, material_key, k_est, a_fixed, k_var, predicted_material, match, created_at)
+                   VALUES (?, ?, ?, ?, ?, NULL, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))""",
+                (stroke_pk, int(m.group(1)), material_key, float(m.group(5)), params.get("RLS_A"),
+                 (("다른소재" if m.group(7) else material_key) if judged else None), (int(not m.group(7)) if judged else None)))
 
     # 판 실제 시간: 그 판의 이번 묶음에서 첫 선 시작 ~ 마지막 선 끝 (묶음의 선이 모두 끝났을 때)
     row = connection.execute("SELECT order_id, sheet_no, batch_id FROM strokes WHERE stroke_pk = ?", (stroke_pk,)).fetchone()

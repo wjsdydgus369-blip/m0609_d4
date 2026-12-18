@@ -12,6 +12,10 @@
   LINE_START·LINE_RESULT 줄로 알고 선마다 똑같이 기록한다. 작업 페이지는 재단만(line_cut.py).
   팀원 12-18(safe_arm 9cd9c4d): 선 재단·조각 집기·놓기가 실패해도 "SKIP 단계: 까닭" 줄을 찍고 다음 단계로 이어간다(사용자: 팀원 쪽에 맞춤).
   끝나면 흡착 그리퍼까지 내려놓고 홈으로. 건너뛴 단계가 있으면 종료 코드 2.
+- 이어 자르기(12-18, 팀원 main 4f75705 line_cut.py --resume-pass=k, 사용자 결정): 작업 페이지 묶음이 재단 중에 멈추면
+  멈춘 선의 로그에서 매트 높이(MAT_Z)와 마지막으로 끝난 패스를 읽어 resume {line, pass, mat_z}로 기억한다.
+  POST /api/robot/run {batch_id, resume_from: 멈춘 묶음}이면 새 묶음의 첫 선(= 멈춘 선)에 --resume-pass=k --mat-z=높이를 붙인다.
+  칼이 꽂힌 자리·높이·방향이 맞는지는 스크립트가 보고, 안 맞으면 움직이지 않고 종료 1. 서버를 다시 켜면 잊는다.
 - 종료 코드(line_cut.py): 0 = 끝, 1 = 움직이기 전 중단(입력·연결·회전), 2 = 재단 중 중단(힘 초과·접촉 없음 등, 상승 후).
 - 진행: 표준 출력의 `STAGE 준비 / 회전 / 하강 / 패스 k/P` 줄로 지금 단계를 알린다(GET 응답의 stage).
 - 한 번에 하나만 돈다. 화면 비상정지(POST /api/estop)는 stop_script()로 이 스크립트를 끝내고 로봇에 move_stop을 보낸다.
@@ -129,8 +133,11 @@ def start_run():
     data = request.get_json(silent=True)
     batch_id = data.get("batch_id") if isinstance(data, dict) else None
     home_first = data.get("home_first", False) if isinstance(data, dict) else None
-    if type(batch_id) is not int or type(home_first) is not bool:
-        abort(400, description="batch_id(정수)와 home_first(true/false)만 보내야 해요.")
+    resume_from = data.get("resume_from") if isinstance(data, dict) else None
+    if type(batch_id) is not int or type(home_first) is not bool or not (resume_from is None or type(resume_from) is int):
+        abort(400, description="batch_id(정수)와 home_first(true/false), resume_from(정수)만 보내야 해요.")
+    if home_first and resume_from is not None:
+        abort(400, description="홈 후퇴와 이어 자르기는 같이 못 해요.")
     db_path = current_app.config["DB_PATH"]
     connected = robot_connected()   # 처음이면 ROS 노드를 켜느라 잠깐 걸려서 잠금 밖에서 본다
     with _job_lock:
@@ -155,16 +162,46 @@ def start_run():
             refuse = 503, "홈 후퇴 스크립트(home.py)가 아직 없어요."
         elif not connected:
             refuse = 503, "로봇이 연결되지 않아 시작하지 않았어요."
+        resume = None
+        if not refuse and resume_from is not None:
+            old = _job
+            point = lambda line: tuple(round(line[key], 3) for key in ("x1", "y1", "x2", "y2"))
+            if old.get("batch_id") != resume_from or old["state"] not in ("stopped", "failed") or not old.get("resume"):
+                refuse = 409, "이어 자를 수 있는 멈춘 선이 없어요(그 뒤에 다른 작업을 했거나 서버를 다시 켰어요). 작업 재개(홈 후퇴)를 쓰세요."
+            elif auto or batch["material_key"] != old["material"] or [point(r) for r in new_lines(rows)] != \
+                    [point(line) for line in old["lines"][old["resume"]["line"]:]]:
+                refuse = 409, "멈춘 선부터 남은 선과 대기열이 달라서 이어 자르지 않았어요."
+            else:
+                resume = old["resume"]
         if refuse:
             records.fail_batch_of_line(db_path, rows[0]["stroke_pk"], refuse[1])
             abort(refuse[0], description=refuse[1])
         _job = {"state": "running", "phase": "home" if home_first else "supply" if auto else "cut", "auto": auto, "batch_id": batch_id, "order_id": batch["order_id"],
                 "sheet_no": batch["sheet_no"], "index": 0, "message": None, "stop_ok": None, "air": air, "stage": None, "log": None,
                 "since": time.time(), "material": batch["material_key"],
-                "lines": [{"line_id": r["stroke_pk"], "seq": r["seq"], "x1": r["start_x"], "y1": -r["start_y"] + 0.0,
-                           "x2": r["end_x"], "y2": -r["end_y"] + 0.0, "status": "waiting"} for r in rows]}
+                "resume_first": resume, "resume": None, "resume_why": None, "lines": new_lines(rows)}
         threading.Thread(target=_work, args=(_job, db_path), daemon=True).start()
         return job_view(_job), 202
+
+
+def new_lines(rows):
+    return [{"line_id": r["stroke_pk"], "seq": r["seq"], "x1": r["start_x"], "y1": -r["start_y"] + 0.0,
+             "x2": r["end_x"], "y2": -r["end_y"] + 0.0, "status": "waiting"} for r in rows]
+
+
+def resume_point(job):
+    """재단 중에 멈춘 작업 페이지 묶음 → 이어 자를 자리 ({line, pass, mat_z}, 까닭). 팀원 답변: STAGE 패스 k/P는 그 패스가 끝난 뒤에 찍힌다."""
+    failed = [i for i, line in enumerate(job["lines"]) if line["status"] == "failed"]
+    if job["auto"] or job["air"] or job["phase"] != "cut" or not failed or not job["log"]:
+        return None, None
+    lines = read_log(job["log"])
+    mat_z = cutcell.parse_output(lines)["mat_z"]
+    if mat_z is None:
+        return None, "칼이 판에 닿기 전에 멈춰서 이어 자를 게 없어요."
+    stage = current_stage(lines) or {}
+    passes = stage.get("passes") or (cutcell.parse_output(lines)["material"] or {}).get("passes")
+    k = min(stage["pass"] + 1, passes) if stage.get("pass") and passes else 1
+    return {"line": failed[0], "pass": k, "mat_z": mat_z}, None
 
 
 @bp.get("/api/robot/run")
@@ -177,7 +214,9 @@ def run_status():
 def job_view(job):
     if job["state"] == "idle":
         return {"state": "idle"}
-    view = {key: job[key] for key in ("state", "phase", "batch_id", "order_id", "sheet_no", "index", "message", "stop_ok", "air", "lines")}
+    view = {key: job[key] for key in ("state", "phase", "batch_id", "order_id", "sheet_no", "index", "message", "stop_ok", "air", "lines",
+                                          "resume_why")}
+    view["resume"] = {key: job["resume"][key] for key in ("line", "pass")} if job.get("resume") else None
     lines = read_log(job["log"]) if job["log"] else []
     text = auto_stage(lines) if job["auto"] and job["phase"] != "home" else (current_stage(lines) or {}).get("text")
     return {**view, "auto": job["auto"], "stage": text, "hand": bool(job["auto"] and text and "놓기" in text)}
@@ -198,7 +237,7 @@ def _work(job, db_path):
             job["index"], job["log"] = index, None
             if not robot_connected():
                 raise RuntimeError("로봇 연결이 끊겨서 남은 선은 보내지 않았어요.")
-            _cut(job, line, db_path)
+            _cut(job, line, db_path, job["resume_first"] if index == 0 else None)
         state, message = "done", None
     except Stopped:
         state, message = "stopped", None
@@ -213,6 +252,10 @@ def _work(job, db_path):
     finally:
         if state != "done":
             try:
+                job["resume"], job["resume_why"] = resume_point(job)
+            except Exception as error:
+                print(f"[safe_arm_link] 묶음 {job['batch_id']} 이어 자르기 자리 계산 실패: {error!r}", file=sys.stderr)
+            try:
                 records.fail_open_batch(db_path, job["batch_id"], message or "비상정지로 남은 선을 보내지 않음")
             except Exception as error:
                 print(f"[safe_arm_link] 묶음 {job['batch_id']} 상태 기록 실패: {error}", file=sys.stderr)
@@ -220,14 +263,15 @@ def _work(job, db_path):
         job["state"] = state   # 맨 마지막: 이때부터 다음 작업을 시작할 수 있다
 
 
-def _cut(job, line, db_path):
-    """선 하나 재단. 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
+def _cut(job, line, db_path, resume=None):
+    """선 하나 재단(resume이면 그 패스부터 이어 자르기). 실패면 RuntimeError(까닭), 비상정지면 Stopped."""
     x1, y1, x2, y2 = (line[key] for key in ("x1", "y1", "x2", "y2"))
     if job["air"]:   # line_follow.py는 자재 좌표(y -)만 받는다 → safe_arm.sh follow처럼 y 부호를 바꿔 넘김
         command = [sys.executable, "-u", str(AIR_SCRIPT), str(x1), str(-y1), str(x2), str(-y2), str(AIR_HEIGHT_MM)]
     else:
         command = [sys.executable, "-u", str(SCRIPT), str(x1), str(y1), str(x2), str(y2), "--hmi", f"--batch={job['batch_id']}"]
     command += [f"--material={job['material']}"] if job["material"] else []
+    command += [f"--resume-pass={resume['pass']}", f"--mat-z={resume['mat_z']}"] if resume else []
     process = _launch(job, "cut", command, "line_cut_web", line["line_id"])
     line["status"] = "running"
     try:

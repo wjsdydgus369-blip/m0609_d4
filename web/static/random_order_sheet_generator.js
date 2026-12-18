@@ -17,7 +17,8 @@ const SVG = "http://www.w3.org/2000/svg";
 const byId = (id) => document.getElementById(id);
 let draft = null;      // ①의 아직 확인 전 주문 (시공 계획에서 보낸 조각)
 let order = null;      // 확인한 주문
-let materials = [];    // 서버 소재 표 [{material_key, name, in_script, ...}]
+let materials = [];    // 서버 소재 표 [{material_key, name, in_script, base_resist_mean, ...}]
+let bestTrial = {};    // 소재 → Optuna 추천 시도(조건 튜닝, /api/cutcell/tuning)
 
 async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(5000) });
@@ -98,6 +99,13 @@ function renderMaterials() {
     });
   }
   const chosen = draft && materials.find((m) => m.material_key === draft.material);
+  // 12-18 팀원 측정: 추천 조건(Optuna 추천 시도)과 기준 힘(마지막 패스 끄는 힘 평균)
+  const tip = byId("material-tip");
+  const best = chosen && bestTrial[chosen.material_key];
+  const parts = chosen ? [best && `추천 ${best.cut_speed_mm_s} mm/s · 1패스 깊이 ${best.step_mm} mm · 한 줄 ${best.time_s}초`,
+    chosen.base_resist_mean !== null && chosen.base_resist_mean !== undefined && `기준 힘 ${chosen.base_resist_mean} N (${chosen.repeat_n}줄, ±${chosen.repeat_std_N})`].filter(Boolean) : [];
+  tip.hidden = !parts.length;
+  tip.textContent = parts.join("  ·  ");
   const warn = byId("material-warn");
   warn.hidden = !(chosen && !chosen.in_script);
   warn.textContent = chosen && !chosen.in_script ? `${chosen.name}은(는) 아직 재단 값(materials.py)이 없어서 작업 시작하면 로봇이 움직이기 전에 멈춰요.` : "";
@@ -478,6 +486,12 @@ function finished(run, line) {
 async function start() {
   try {
     materials = (await api("/api/materials")).materials;
+    try {   // 추천 조건은 없어도 주문은 되니 실패해도 넘어간다
+      for (const study of (await api("/api/cutcell/tuning")).studies) {
+        const trial = study.trials.find((t) => t.trial_no === study.best_trial);
+        if (trial && study.best_from === "is_best") bestTrial[trial.material_key] = trial;
+      }
+    } catch { /* 넘어감 */ }
   } catch (error) {
     const box = byId("order-error");
     box.textContent = error.status ? error.message : "서버에 연결하지 못했어요.";
