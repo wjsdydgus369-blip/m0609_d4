@@ -22,7 +22,7 @@ def depth(zc, k, passes, thick, mat_clear):
     return zc + mat_clear + (thick - mat_clear) * (passes - k) / passes
 
 
-def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=False):
+def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=False, lift=None):
     """k번째 패스. path = (시작 x, y, 연장 끝 x, y) 자재 좌표, zt = 자재 윗면 지그 z.
     here=True: 이어 자르기 — 칼이 이미 이 패스 깊이로 선 위에 꽂혀 있다 → 시작점으로 가지 않고 지금 자리에서 연장 끝점까지 끈다
     → (결과("ok" 또는 중단 이유), 멈춘 곳 높이 - 목표 깊이 mm. 끌기 전에 끝났으면 None)"""
@@ -96,7 +96,7 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
         result = "stopped_early"
     record.row(w, "cut", t0, p, get_tool_force(DR_BASE), event="cut_end" if result == "ok" else result, k=k)
     print(f"STAGE 패스 {k}/{passes}: {result}, 지그 z {zk:.2f} (윗면에서 {zt - zk:.2f}mm), 끈 거리 {math.dist(pc0[:3], p[:3]):.2f}mm (목표 {target_len:.2f}), 도착 자재 {[round(v, 2) for v in q]}, 연장 끝점과 차이 {math.hypot(q[0] - xe, q[1] - ye):.2f}mm, 진행 방향 힘 평균 {(sum(fal) / len(fal) if fal else 0):.1f} 최대 |{fmax[0]:.1f}|, 옆 최대 |{fmax[1]:.1f}|, |fz| 최대 {fmax[2]:.1f} N, {time.monotonic() - tk:.1f}초")
-    if result == "ok" and k % passes != 0:   # 끝점에서 바로 위로 (반대편 패스 k = passes + 1 … 2 × passes도 마지막 빼고 올린다.
+    if result == "ok" and (k % passes != 0 if lift is None else lift):   # lift: 12-18 돌린 패스 수가 다를 때 직접 정함   # 끝점에서 바로 위로 (반대편 패스 k = passes + 1 … 2 × passes도 마지막 빼고 올린다.
         #                                   12-18 전 k < passes: 반대편 패스가 칼을 안 들고 다음 시작점으로 거꾸로 끌림)
         change_operation_speed(MOVE_SPEED)
         be = frame.mat_to_base(jig, xe, ye, zt + LIFT)

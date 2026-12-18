@@ -564,11 +564,17 @@ if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼�
     ori2 = blade.rotate_to(blade.wrap180(target + 180.0), h_yaw) if r == 0 else None
     if ori2 is None:
         result = f"plunge_back_prep_{r}"
-    for k in range(1, PASSES + 1):
+    from positions import BACK_PASSES
+    BP = int(OPT["back-passes"]) if OPT.get("back-passes", "").isdigit() else BACK_PASSES   # 12-18: 돌린 패스만 따로(--back-passes=n 한 번만)
+    BP = max(1, min(BP, 8))
+    if AIR_H is not None:   # 공중 확인은 같은 높이라 한 번만
+        BP = PASSES
+    print(f"  돌린 패스 {BP}번 (정방향 {PASSES}번), 깊이 " + ", ".join(f"{zt - cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR):.2f}" for k in range(1, BP + 1)) + "mm (윗면에서)")
+    for k in range(1, BP + 1):
         if result != "ok":
             break
-        result, dz = cut_pass.run(jig, PASSES + k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (PBx, PBy, CX, CY), ori2,
-                                  CUT_VEL, BACK_LEN, w, T0)
+        result, dz = cut_pass.run(jig, PASSES + k, PASSES + BP, cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR), zt, (PBx, PBy, CX, CY), ori2,
+                                  CUT_VEL, BACK_LEN, w, T0, lift=k < BP)
         if AIR_H is None:   # 칼날 수명: 반대편 짧은 패스는 끈 거리만 셈
             try:
                 _drag = max((s_ for s_, _ in cut_pass.LAST), default=0.0)
