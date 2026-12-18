@@ -232,7 +232,12 @@ if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김�
 #   앞당김·연장 구간이 판 안쪽(남길 자재)이나 지그 블록 자리를 지나는 끝은 연장하지 않는다 (cutter/logic/edge.py, positions.INNER_END)
 from positions import INNER_END, INNER_MIN
 import edge
-if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0) and not END_TURN:
+from positions import INNER_TURN
+_inner_any = INNER_TURN and "inner" in (edge.end_reason(X2, Y2, X1, Y1, LEAD_IN, MAT_W, MAT_H) if LEAD_IN > 0 else None,
+                                         edge.end_reason(X1, Y1, X2, Y2, OV, MAT_W, MAT_H) if OV > 0 else None)
+if "inner-stop" in OPT:   # 한 번만 돌리지 않고 멈춤(--inner-stop=mm)
+    _inner_any = False
+if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0) and not END_TURN and not _inner_any:
     # 12-18 실기(180도 돌리면 2mm 어긋남): 돌리지 않는다. 남길 자재 쪽 끝은 연장 없이 끝점에서 멈추고, 시작 앞도 그렇면 시작점에서 수직으로 내린다
     _ws = edge.end_reason(X2, Y2, X1, Y1, LEAD_IN, MAT_W, MAT_H) if LEAD_IN > 0 else None
     _we = edge.end_reason(X1, Y1, X2, Y2, OV, MAT_W, MAT_H) if OV > 0 else None
