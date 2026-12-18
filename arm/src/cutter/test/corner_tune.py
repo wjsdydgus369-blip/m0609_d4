@@ -129,8 +129,8 @@ elif MODE == "tell":
             assert 0 <= tear <= 3 and over >= 0 and short >= 0
         except (KeyError, ValueError, AssertionError):
             print("중단: --over=mm --short=mm --tear=0~3 (모두 0 이상)"); sys.exit(1)
-        if len(runs) < 2:
-            print(f"  주의: 묶음 {P['batch']}의 재단 기록이 {len(runs)}개 (두 선 모두 잘랐나요?)")
+        if len(runs) < 2 and "force" not in OPT:   # 12-18: 자르기 전에 tell → 가짜 0점이 '가장 좋음'이 됨
+            print(f"중단: 묶음 {P['batch']}의 재단 기록이 {len(runs)}개 → 보여 준 cut 명령 2개를 먼저 실행(그래도 넣으려면 --force)"); sys.exit(1)
         score = over + short + TEAR_W * tear + TIME_W * cut_s
         s.tell(P["trial"], score)
         row.update(over_mm=over, short_mm=short, tear=tear, score=round(score, 3))
