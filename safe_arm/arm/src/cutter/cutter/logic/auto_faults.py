@@ -9,12 +9,12 @@
   그 밖 = 실패한 line_cut의 종료 코드 (예: 3 = 밖에서 멈춤)
 건너뛰기 (사용자 12-17 18:2x "마지막 작업까지 무조건 이어지게")
   접촉 단계(touch: 조각 집기 · 놓기 · 공구 자리 확인)와 절단 단계(cut)는 실패해도 공중으로 올린 뒤 다음 단계로 이어간다.
-  그대로 멈추는 경우: 정지 실패, line_cut 정지 실패(cut_4), 로봇이 대기 상태가 아님(보호 정지 등),
+  그대로 멈추는 경우: 정지 실패, line_cut 정지 실패(cut_4), line_cut 드라이버 답 없음(cut_5, 12-18 사용자: 다음 단계도 답을 못 받으므로), 로봇이 대기 상태가 아님(보호 정지 등),
   공구 · TCP · 홈 · 자재 집기(grip) 단계(쥔 공구 · 자재가 틀어지면 다음 자리에서 부딪힘), 올리기 실패"""
 
 EXIT_OK, EXIT_BEFORE_MOVE, EXIT_STOPPED, EXIT_STOP_FAILED, EXIT_NO_REPLY = 0, 1, 2, 4, 5
 SKIPPABLE = ("touch", "cut")                  # 실패해도 올리고 이어가는 단계 종류
-NO_CONTINUE_RESULTS = ("stop_failed", "cut_4")   # 이 결과면 단계 종류와 상관없이 그대로 멈춤
+NO_CONTINUE_RESULTS = ("stop_failed", "cut_4", "cut_5")   # 이 결과면 단계 종류와 상관없이 그대로 멈춤 (cut_5: 12-18 사용자 결정)
 
 
 class Stop(Exception):
