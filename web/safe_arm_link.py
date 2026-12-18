@@ -33,6 +33,7 @@ import os
 import re
 import runpy
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -178,7 +179,7 @@ def start_run():
             abort(refuse[0], description=refuse[1])
         _job = {"state": "running", "phase": "home" if home_first else "supply" if auto else "cut", "auto": auto, "batch_id": batch_id, "order_id": batch["order_id"],
                 "sheet_no": batch["sheet_no"], "index": 0, "message": None, "stop_ok": None, "air": air, "stage": None, "log": None,
-                "since": time.time(), "material": batch["material_key"],
+                "since": time.time(), "material": batch["material_key"], "cut_vel": applied_speed(db_path, batch["material_key"]),
                 "resume_first": resume, "resume": None, "resume_why": None, "lines": new_lines(rows)}
         threading.Thread(target=_work, args=(_job, db_path), daemon=True).start()
         return job_view(_job), 202
@@ -271,6 +272,7 @@ def _cut(job, line, db_path, resume=None):
     else:
         command = [sys.executable, "-u", str(SCRIPT), str(x1), str(y1), str(x2), str(y2), "--hmi", f"--batch={job['batch_id']}"]
     command += [f"--material={job['material']}"] if job["material"] else []
+    command += [f"--cut-vel={job['cut_vel']:g}"] if job.get("cut_vel") and not job["air"] else []
     command += [f"--resume-pass={resume['pass']}", f"--mat-z={resume['mat_z']}"] if resume else []
     process = _launch(job, "cut", command, "line_cut_web", line["line_id"])
     line["status"] = "running"
@@ -294,6 +296,7 @@ def _auto(job, db_path):
     spec = ";".join(",".join(str(line[key]) for key in ("x1", "y1", "x2", "y2", "line_id")) for line in job["lines"])
     command = [sys.executable, "-u", str(AUTO_SCRIPT), f"--lines={spec}", f"--batch={job['batch_id']}"]
     command += [f"--material={job['material']}"] if job["material"] else []
+    command += [f"--cut-vel={job['cut_vel']:g}"] if job.get("cut_vel") else []
     process = _launch(job, "auto", command, "auto_web")
     by_id, cut_log, seen, skipped = {line["line_id"]: line for line in job["lines"]}, None, 0, []
     while True:
@@ -481,6 +484,15 @@ def kickback_lock():
 
 def script_running():
     return run["process"] is not None and run["process"].poll() is None
+
+
+def applied_speed(db_path, material_key):
+    """조건 튜닝에서 적용한 끌기 속도(12-18). 작업을 시작할 때 한 번 읽어 그 묶음 끝까지 쓴다. 못 읽으면 None(= materials.py)."""
+    try:
+        with sqlite3.connect(db_path, timeout=5) as connection:
+            return cutcell.applied_cut_vel(connection, material_key)
+    except sqlite3.Error:
+        return None
 
 
 def is_running():

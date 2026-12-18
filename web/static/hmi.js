@@ -3,7 +3,7 @@
 const byId = (id) => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
 const STAGES = ["ready", "cutting", "moving", "done"];
-const state = { board: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false,
+const state = { board: null, material: null, runMaterial: null, robotConnected: false, stage: "ready", queue: [], mode: "coord", picking: null, working: false,
   resumable: false, batchId: null, offset: 0, resumeAt: null, resumeWhy: null, sending: false, kickLock: false, homeAvailable: false, goingHome: false };
 // 좌표: 지그 원점 = 타일 왼쪽 위 (0, 0). X는 오른쪽, Y는 아래로 0~타일 크기 mm (사용자 결정 2026-12-14).
 // 로봇 좌표로 바꾸는 건 로봇 쪽 방향이 정해진 뒤에 한다.
@@ -107,6 +107,41 @@ const describeLine = (j) => `(${fmt(j.x1)}, ${fmt(j.y1)}) → (${fmt(j.x2)}, ${f
 const describeShort = (j) => `(${fmt(j.x1)},${fmt(j.y1)})→(${fmt(j.x2)},${fmt(j.y2)})`;
 const queueLocked = () => state.working || state.queue.some((job) => job.status !== "waiting");
 
+// 소재 (12-18): 대기열 전체에 하나. 처음엔 materials.py CURRENT. 작업 중 · 대기열에 진행한 선이 있으면 못 바꿈.
+// 이어 자르기는 멈춘 묶음의 소재(state.runMaterial)로 보낸다(서버가 같은 소재인지 확인).
+let materials = [];
+function renderMaterial() {
+  const box = byId("work-material");
+  if (!box) return;
+  box.replaceChildren(...materials.map((m) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.setAttribute("aria-checked", String(state.material === m.material_key));
+    button.textContent = m.name;
+    button.disabled = queueLocked() || !m.in_script;
+    if (!m.in_script) button.title = "아직 재단 값(materials.py)이 없어요.";
+    button.addEventListener("click", () => {
+      if (state.material === m.material_key) return;
+      state.material = m.material_key;
+      saveState();
+      render();
+    });
+    return button;
+  }));
+}
+async function loadMaterials() {
+  try {
+    const data = await api("/api/materials");
+    materials = data.materials;
+    const usable = (key) => materials.some((m) => m.material_key === key && m.in_script);
+    if (!usable(state.material)) state.material = usable(data.current) ? data.current : (materials.find((m) => m.in_script) || {}).material_key || null;
+  } catch {
+    setTimeout(loadMaterials, 3000);
+  }
+  render();
+}
+
 function renderQueue() {
   const list = byId("queue-list");
   list.replaceChildren();
@@ -157,6 +192,7 @@ function render() {
   byId("add").disabled = !pending.line || queueLocked();
   byId("start").disabled = state.queue.length === 0 || queueLocked();
   byId("queue-reset").disabled = state.working || state.queue.some((job) => job.status === "running");
+  renderMaterial();
   renderResume();
   pending.points.forEach((point, i) => {
     byId(`p${i + 1}-value`).textContent = point ? `(${fmt(point.x)}, ${fmt(point.y)}) mm` : "누르고 타일 찍기";
@@ -244,7 +280,7 @@ function removeJob(index) {
 const SAVE_KEY = "hmi-queue";
 function saveState() {
   const points = Object.fromEntries(POINT_INPUTS.flat().map((id) => [id, byId(id).value]));
-  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable, batchId: state.batchId, offset: state.offset, resumeAt: state.resumeAt, resumeWhy: state.resumeWhy }));
+  sessionStorage.setItem(SAVE_KEY, JSON.stringify({ mode: state.mode, points, queue: state.queue, resumable: state.resumable, batchId: state.batchId, offset: state.offset, resumeAt: state.resumeAt, resumeWhy: state.resumeWhy, material: state.material, runMaterial: state.runMaterial }));
 }
 function restoreState() {
   sessionStorage.removeItem("hmi-inputs");   // 예전 간격·등분 입력값
@@ -264,6 +300,8 @@ function restoreState() {
     state.offset = Number.isInteger(saved.offset) ? saved.offset : 0;
     state.resumeAt = saved.resumeAt && Number.isInteger(saved.resumeAt.batch) ? saved.resumeAt : null;
     state.resumeWhy = typeof saved.resumeWhy === "string" ? saved.resumeWhy : null;
+    state.material = typeof saved.material === "string" ? saved.material : null;
+    state.runMaterial = typeof saved.runMaterial === "string" ? saved.runMaterial : null;
     if (saved.mode === "touch" || saved.mode === "coord") {
       state.mode = saved.mode;
       document.querySelector(".hmi").dataset.mode = saved.mode;
@@ -283,7 +321,10 @@ async function sendQueue(homeFirst, from = 0, resumeFrom = null) {
   state.goingHome = homeFirst;
   render();
   try {
-    const batch = await post("/api/batches", { lines: state.queue.slice(from).map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })) });
+    const material = resumeFrom === null ? state.material : state.runMaterial;
+    const batch = await post("/api/batches", { lines: state.queue.slice(from).map(({ x1, y1, x2, y2 }) => ({ x1, y1, x2, y2 })),
+      ...(material ? { material_key: material } : {}) });
+    state.runMaterial = material;
     state.batchId = batch.batch_id;
     state.offset = from;
     state.resumeAt = state.resumeWhy = null;   // 답을 못 받아도 시작됐을 수 있으니 보내기 전에 기억하고, 서버 상태로 확인한다
@@ -524,6 +565,7 @@ for (const button of document.querySelectorAll(".grip-btn")) button.addEventList
 setStage("ready");
 restoreState();
 void loadConfig();
+void loadMaterials();
 void pollBlade();
 void pollStatus();
 setInterval(pollStatus, 1000);

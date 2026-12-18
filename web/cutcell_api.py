@@ -6,11 +6,12 @@
 - E 이상 감지 이력:   GET /api/cutcell/anomalies
 - 이벤트(비상정지·로봇 알람·연결 끊김): GET /api/cutcell/events
 - 조건 튜닝(Optuna):  GET /api/cutcell/tuning   (tuning_trials 표 그대로. 실험 결과가 들어오면 바로 보임)
+                     POST /api/cutcell/tuning/apply · /revert  (12-18: 시도의 끌기 속도를 로봇에 적용 · materials.py로 되돌림)
 - 옮기기 기록:        GET /api/cutcell/transfers   (조각별 기록 저장을 아직 안 만들어서 비어 있음, 12-17)
 - RLS 소재 확인:      GET /api/cutcell/rls         (rls_estimates 표 + 설정값 + 입력이 몇 개 모였는지)
 """
 
-from flask import Blueprint, abort, current_app
+from flask import Blueprint, abort, current_app, request
 
 import cutcell
 import records
@@ -167,7 +168,74 @@ def tuning():
         best = marked[-1] if marked else (min(ok, key=lambda t: t["time_s"]) if ok else None)
         result.append({"study": name, "trials": trials, "best_trial": best["trial_no"] if best else None,
                        "best_from": "is_best" if marked else ("computed" if best else None)})
-    return {"studies": result}
+    return {"studies": result, "robot": robot_speeds()}
+
+
+def robot_speeds():
+    """소재마다 로봇이 지금 끄는 속도: materials.py cut_vel과 조건 튜닝에서 적용한 값(있으면 이것을 씀, 12-18)."""
+    mats, params, _ = cutcell.read_values()
+    out = {}
+    with db() as c:
+        for key, mat in mats.get("MATERIALS", {}).items():
+            row = c.execute("SELECT cut_vel_mm_s, study, trial_no, created_at FROM cut_speed_settings WHERE material_key = ? "
+                            "ORDER BY setting_id DESC LIMIT 1", (key,)).fetchone()
+            applied = dict(row) if row and row["cut_vel_mm_s"] is not None else None
+            out[key] = {"script": mat.get("cut_vel"), "applied": applied,
+                        "now": applied["cut_vel_mm_s"] if applied else mat.get("cut_vel")}
+    speed_range = params.get("CUT_VEL_RANGE")
+    return {"materials": out, "range": list(speed_range) if speed_range else None,
+            "op_speed": params.get("CUT_OP_SPEED")}
+
+
+def _refuse_if_busy():
+    import safe_arm_link   # 순환 import 피함
+    if safe_arm_link.is_running():
+        abort(409, description="로봇이 작업 중이라 바꾸지 않았어요. 끝난 뒤에 다시 누르세요.")
+
+
+@bp.post("/api/cutcell/tuning/apply")
+def tuning_apply():
+    """조건 튜닝 시도 하나의 끌기 속도를 그 소재의 로봇 속도로(12-18, 사용자 결정: 속도만, 패스 수는 materials.py 그대로).
+    다음 작업부터 line_cut.py · auto_process.py에 --cut-vel로 넘긴다. 받는 값: {study, trial_no}"""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("study"), str) or not isinstance(data.get("trial_no"), int):
+        abort(400, description="study와 trial_no를 보내야 해요.")
+    _refuse_if_busy()
+    mats, params, _ = cutcell.read_values()
+    speed_range = params.get("CUT_VEL_RANGE")
+    if not speed_range:
+        abort(503, description="설치된 로봇 코드가 속도 바꾸기(--cut-vel)를 아직 몰라요. safe_arm을 먼저 새로 까세요.")
+    if params.get("CUT_OP_SPEED", 100) != 100:
+        abort(409, description=f"params.py 끌기 속도 비율이 {params.get('CUT_OP_SPEED')}%라 실험 속도와 달라져요. 100%일 때만 적용해요.")
+    with db() as c:
+        trial = c.execute("SELECT * FROM tuning_trials WHERE study = ? AND trial_no = ?", (data["study"], data["trial_no"])).fetchone()
+        if trial is None:
+            abort(404, description="그런 시도가 없어요.")
+        if trial["feasible"] != 1:
+            abort(409, description="조건을 지킨 시도(품질 · 밀림 확인됨)만 적용할 수 있어요.")
+        if trial["material_key"] not in mats.get("MATERIALS", {}):
+            abort(409, description=f"{trial['material_key']}은(는) 로봇 소재 표(materials.py)에 없어요.")
+        speed = trial["cut_speed_mm_s"]
+        if speed is None or not speed_range[0] <= speed <= speed_range[1]:
+            abort(409, description=f"속도 {speed} mm/s가 로봇 허용 범위 {speed_range[0]:g}~{speed_range[1]:g} 밖이에요.")
+        c.execute("INSERT INTO cut_speed_settings (material_key, cut_vel_mm_s, study, trial_no) VALUES (?, ?, ?, ?)",
+                  (trial["material_key"], speed, trial["study"], trial["trial_no"]))
+    return {"material_key": trial["material_key"], "robot": robot_speeds()}
+
+
+@bp.post("/api/cutcell/tuning/revert")
+def tuning_revert():
+    """그 소재의 끌기 속도를 materials.py 값으로 되돌림(12-18). 받는 값: {material_key}"""
+    data = request.get_json(silent=True)
+    key = data.get("material_key") if isinstance(data, dict) else None
+    if not isinstance(key, str):
+        abort(400, description="material_key를 보내야 해요.")
+    _refuse_if_busy()
+    with db() as c:
+        if c.execute("SELECT 1 FROM materials WHERE material_key = ?", (key,)).fetchone() is None:
+            abort(404, description="없는 소재예요.")
+        c.execute("INSERT INTO cut_speed_settings (material_key, cut_vel_mm_s) VALUES (?, NULL)", (key,))
+    return {"material_key": key, "robot": robot_speeds()}
 
 
 @bp.get("/api/cutcell/rls")

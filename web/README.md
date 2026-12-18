@@ -170,9 +170,10 @@ export ROS_DOMAIN_ID=80 RMW_IMPLEMENTATION=rmw_fastrtps_cpp ROS_DISCOVERY_SERVER
 | `GET /api/cutcell/anomalies` | E: 정지 이력 최근 100건 (종료 코드 2 재단 중 멈춤, 4 정지 신호 실패) |
 | `GET /api/cutcell/events` | 시스템 이벤트 최근 50건: 화면 비상정지(web), 로봇 알람·연결 끊김(ros) |
 | `GET /api/cutcell/transfers` | 옮기기 기록 최근 100건 (스크립트 기다림, 지금은 빈 목록) + `script_ready: false` |
-| `GET /api/cutcell/tuning` | 조건 튜닝: 연구별 시도(`tuning_trials`), 최적 시도 번호와 출처(is_best/computed) |
+| `GET /api/cutcell/tuning` | 조건 튜닝: 연구별 시도(`tuning_trials`), 최적 시도 번호와 출처(is_best/computed) , 로봇 끌기 속도(지금 · materials.py · 적용값) |
+| `POST /api/cutcell/tuning/apply` · `/revert` | 조건 튜닝 시도의 끌기 속도를 로봇에 적용(`{study, trial_no}`) · materials.py 값으로 되돌림(`{material_key}`), 이력 `cut_speed_settings`. 다음 작업부터 `--cut-vel`로 넘김(12-18) |
 | `POST /api/orders/<order_id>/tiles/<tile_no>/start` | 주문서 ③ "작업 시작": 그 타일 모양의 선을 묶음으로 저장하고 선 번호를 돌려줌. 이미 끝난 타일은 409 |
-| `POST /api/batches` | HMI "작업 시작" `{lines: [{x1, y1, x2, y2}, …]}` → 묶음 1개 + 선 N개 저장, `{batch_id, lines: [{line_id, seq}]}` |
+| `POST /api/batches` | HMI "작업 시작" `{lines: [{x1, y1, x2, y2}, …], material_key?}` (소재를 안 보내면 materials.py CURRENT, 12-18부터 작업 페이지에서 고름) → 묶음 1개 + 선 N개 저장, `{batch_id, lines: [{line_id, seq}]}` |
 | `GET /api/supplies` | 개발자 페이지 시스템 > 소모품: 칼날이 끈 거리 합(mm, 실제 재단 선 전체, 힘 기록의 패스별 끈 거리, 기준 100 mm), 양면테이프 사용 횟수(칼이 판에 닿아 끈 타일 수: 주문서 ③ 같은 타일 재시도는 1회, 작업 페이지는 작업 시작마다, 기준 20회). 교체 완료는 화면에서만 0 |
 | `GET /api/analysis?period=` | 개발자 페이지 데이터 분석: 요약·날짜별·원인·주문별·실패 목록·조건별 비교(`compare`: 방향별, 로봇 관통 판정 vs 사람) (today/7d/30d/all, 한국 날짜) |
 | `GET /api/lines?limit=50&offset=0&status=&line_id=` | 선 기록 최신순 목록과 (조건에 맞는) 전체 개수 |

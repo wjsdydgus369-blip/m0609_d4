@@ -32,7 +32,10 @@ async function loadRls() {
     toast(error.status ? error.message : "RLS 기록을 받지 못했어요.", true);
     return;
   }
-  const { inputs, ready, materials, estimates, setting } = data;
+  const { inputs, ready, materials, setting } = data;
+  // 최근 것부터. 팀원 측정은 패스 1 · 2가 같은 시각(그 줄 시작)이라 같은 시각이면 패스 번호로 (12-18)
+  const estimates = [...data.estimates].sort((a, b) =>
+    (b.created_at || "").localeCompare(a.created_at || "") || (b.pass_no ?? 0) - (a.pass_no ?? 0));
   byId("rls-lambda").textContent = setting.lambda ?? "—";
   byId("rls-a").textContent = setting.a === undefined || setting.a === null ? "—" : `${setting.a} (고정, 폼보드 22패스로 맞춘 값 · 데코타일에는 잘 안 맞음)`;
   byId("rls-tol").textContent = setting.tol ? `추정 k가 그 소재 기준 k의 ±${Math.round(setting.tol * 100)}% 안이면 그 소재, 밖이면 "다른 소재일 수 있음"(경고만, 멈추지 않음)` : "—";
@@ -56,16 +59,17 @@ async function loadRls() {
   }));
 
   // 소재별 기준 k: 추정 결과가 있는 만큼만
+  // 소재별 k (12-18 사용자 결정): 판별이 맞은 줄만 씀(시작값 · 소재 바꾼 직후처럼 k가 아직 못 따라온 줄은 뺌).
+  // 수렴 = 맞은 마지막 RLS_SETTLE_N패스가 그 평균의 ±RLS_SETTLE_TOL 안. 아니면 올라가는 중/내려가는 중.
   const byMaterial = {};
-  for (const e of estimates) if (e.k_est !== null) (byMaterial[e.material_key] ||= []).push(e.k_est);
+  for (const e of [...estimates].reverse()) if (e.k_est !== null && e.match === 1) (byMaterial[e.material_key] ||= []).push(e.k_est);
   byId("rls-baseline").replaceChildren(...materials.map((m) => {
-    const ks = byMaterial[m.material_key] || [];
+    const ks = byMaterial[m.material_key] || [];   // 오래된 것 → 최근
     const mean = ks.length ? ks.reduce((a, b) => a + b, 0) / ks.length : null;
-    const variance = ks.length > 1 ? ks.reduce((a, k) => a + (k - mean) ** 2, 0) / (ks.length - 1) : null;
     const tr = el("tr");
     const ref = setting.ref[m.material_key];
-    tr.append(cell(m.name), cell(fmt1(m.thickness_mm, " mm"), "num"), cell(ref ?? "—", "num"), cell(String(ks.length), "num"),
-      cell(mean === null ? "—" : mean.toPrecision(3), "num"), cell(variance === null ? "—" : variance.toPrecision(3), "num"));
+    tr.append(cell(m.name), cell(ref ?? "—", "num"), cell(String(ks.length), "num"),
+      cell(mean === null ? "—" : mean.toFixed(2), "num"), cell(ks.length ? ks[ks.length - 1].toFixed(2) : "—", "num"), settleCell(ks));
     return tr;
   }));
 
@@ -141,4 +145,25 @@ function drawRls(estimates, setting) {
     item.append(el("i", { style: `background:${color(key)}` }), document.createTextNode(`${key}${setting.ref[key] ? ` (기준 k ${setting.ref[key]})` : ""}`));
   }
   legend.append(el("span", {}, "빨간 테두리 = 판별 틀림"));
+}
+
+const RLS_SETTLE_N = 4;        // 마지막 몇 패스를 보나
+const RLS_SETTLE_TOL = 0.05;   // 그 평균의 ±5% 안이면 수렴
+function settleCell(ks) {
+  const td = el("td");
+  if (ks.length < RLS_SETTLE_N) {
+    td.append(el("span", { class: "tag planned" }, "데이터 부족"), document.createTextNode(` 맞은 패스 ${ks.length}개 (${RLS_SETTLE_N}개 필요)`));
+    return td;
+  }
+  const last = ks.slice(-RLS_SETTLE_N);
+  const mean = last.reduce((a, b) => a + b, 0) / last.length;
+  const spread = Math.max(...last.map((k) => Math.abs(k - mean))) / mean;
+  const range = `최근 ${RLS_SETTLE_N}패스 ${last[0].toFixed(2)} → ${last[last.length - 1].toFixed(2)}`;
+  if (spread <= RLS_SETTLE_TOL) {
+    td.append(el("span", { class: "tag measured" }, "수렴"), document.createTextNode(` ${range} (±${(spread * 100).toFixed(1)}%)`));
+  } else {
+    const way = last[last.length - 1] > last[0] ? "계속 오름" : "계속 내림";
+    td.append(el("span", { class: "tag estimate" }, "아직 수렴 안 함"), document.createTextNode(` ${range}, ${way}`));
+  }
+  return td;
 }

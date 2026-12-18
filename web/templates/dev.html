@@ -297,9 +297,15 @@
 
     <section id="view-tuning" class="view records" hidden>
       <article class="card wide">
-        <h2 class="card-title">현재 최적 조건 <small id="tune-study-label">Optuna · 조건을 지킨 시도 중 가장 빠른 것</small></h2>
+        <h2 class="card-title">현재 최적 조건 <small id="tune-study-label">Optuna · 팀원 추천(없으면 조건을 지킨 시도 중 가장 빠른 것)</small></h2>
         <div id="tune-studies" class="sheet-pick" role="tablist" aria-label="연구 고르기"></div>
         <dl id="tune-best" class="rows"></dl>
+        <div class="tune-apply">
+          <p id="tune-robot" class="tune-robot"></p>
+          <button id="tune-apply" type="button" class="tune-btn apply">이 속도 로봇에 적용</button>
+          <button id="tune-revert" type="button" class="tune-btn">materials.py 값으로 되돌리기</button>
+        </div>
+        <p class="note">적용하면 다음 작업부터 이 소재의 <b>끌기 속도만</b> 바뀌어요(패스 수 · 깊이는 materials.py 그대로). 작업 중에는 못 바꿔요. 바꾼 이력은 DB <code>cut_speed_settings</code>에 남아요.</p>
       </article>
 
       <article class="card wide">
@@ -354,9 +360,9 @@
       </article>
 
       <article class="card">
-        <h2 class="card-title">소재별 k <small>기준 = materials.py rls_k · 추정 = 기록 평균</small></h2>
+        <h2 class="card-title">소재별 k <small>기준 = materials.py rls_k · 판별이 맞은 패스만 · 수렴 = 맞은 마지막 4패스가 ±5% 안</small></h2>
         <table class="table">
-          <thead><tr><th>소재</th><th class="num">두께</th><th class="num">기준 k</th><th class="num">추정 수</th><th class="num">k 평균</th><th class="num">k 분산</th></tr></thead>
+          <thead><tr><th>소재</th><th class="num">기준 k</th><th class="num">맞은 패스</th><th class="num">평균 k</th><th class="num">마지막 k</th><th>수렴</th></tr></thead>
           <tbody id="rls-baseline"></tbody>
         </table>
       </article>

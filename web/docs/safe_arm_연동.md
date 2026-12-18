@@ -113,3 +113,4 @@ HMI "작업 시작"을 누르면 대기열의 선을 하나씩 safe_arm 로봇 �
 - 12-18: 로봇 코드 safe_arm 9cd9c4d. auto_process.py는 실패한 단계를 `SKIP 단계: 결과 → ...` 줄로 건너뛰고 이어간다(종료 코드 2). 웹은 이 줄을 읽어 건너뛴 단계를 알린다.
 - 12-18: 로봇 코드 main 4f75705. 작업 페이지 "이어 자르기"는 `line_cut.py --resume-pass=k --mat-z=z`로 실행(k = 로그의 마지막 끝난 패스 + 1, z = 로그의 `MAT_Z`). `--resume-at`은 아직 안 씀.
 - 12-18: 재단 로그의 `RLS 패스 n: 힘 …N, 깊이 …mm, 이번 k …, 추정 k … (기준 …, 차이 …%[, 다른 소재일 수 있음])` 줄을 웹이 읽어 `rls_estimates`에 저장한다. 줄 형식을 바꾸면 알려 줄 것.
+- 12-18: 끌기 속도 옵션 `--cut-vel=mm/s`(line_cut.py · auto_process.py, dev/arm에서 웹 담당이 추가, 범위 `params.CUT_VEL_RANGE`). 개발자 페이지 조건 튜닝에서 적용한 소재만 웹이 넘기고, 되돌리면 안 넘김(= materials.py cut_vel).

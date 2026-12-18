@@ -360,9 +360,16 @@ def create_app():
     @app.post("/api/batches")
     def create_batch():
         """HMI 작업 페이지 "작업 시작": 대기열을 묶음 1개 + 절단선 N개로 저장하고 선 번호(stroke_pk)를 돌려준다.
-        받는 값: {lines: [{x1, y1, x2, y2}, ...]} (화면 좌표 mm). 소재는 materials.py CURRENT."""
+        받는 값: {lines: [{x1, y1, x2, y2}, ...], material_key?} (화면 좌표 mm). 소재를 안 보내면 materials.py CURRENT(12-18부터 화면에서 고름)."""
         data = request.get_json(silent=True)
         lines = data.get("lines") if isinstance(data, dict) else None
+        material = data.get("material_key") if isinstance(data, dict) else None
+        if material is not None:
+            if not isinstance(material, str) or database().execute(
+                    "SELECT 1 FROM materials WHERE material_key = ?", (material,)).fetchone() is None:
+                abort(400, description="없는 소재예요.")
+            if material not in cutcell.read_values()[0].get("MATERIALS", {}):
+                abort(400, description=f"{material}은(는) 아직 재단 값(materials.py)이 없어서 시작하지 않았어요.")
         if not isinstance(lines, list) or not 1 <= len(lines) <= BATCH_LINES_MAX:
             abort(400, description=f"선을 1~{BATCH_LINES_MAX}개 보내야 해요.")
         if safe_arm_link.is_running():   # 겹쳐 만든 묶음이 지금 묶음의 상태를 가리지 않게
@@ -380,7 +387,7 @@ def create_app():
                 abort(400, description=f"{number}번 선: {why}")
             points.append((x1, y1, x2, y2))
         with database() as connection:
-            return save_batch(connection, points), 201
+            return save_batch(connection, points, material_key=material), 201
 
     def save_batch(connection, points, order_id=None, sheet_no=None, material_key=None):
         """묶음 1개 + 절단선 N개 저장. 좌표는 지그 좌표 (x, −y)로, 계획 값(길이·패스·속도·예상 시간)을 같이 남긴다.
@@ -389,9 +396,10 @@ def create_app():
             "INSERT INTO cut_batches (status, order_id, sheet_no, material_key) VALUES ('queued', ?, ?, ?)",
             (order_id, sheet_no, material_key)).lastrowid
         values = cutcell.read_values()
+        cut_vel = cutcell.applied_cut_vel(connection, material_key, values)   # 조건 튜닝에서 적용한 속도(12-18)
         saved = []
         for seq, (x1, y1, x2, y2) in enumerate(points, 1):
-            plan = cutcell.plan_stroke(material_key, x1, y1, x2, y2, values=values)
+            plan = cutcell.plan_stroke(material_key, x1, y1, x2, y2, values=values, cut_vel=cut_vel)
             columns = ["batch_id", "order_id", "sheet_no", "seq", "part_id", "material_key", *plan]
             row = [batch_id, order_id, sheet_no, seq, f"T{sheet_no}" if sheet_no else None, material_key, *plan.values()]
             stroke_pk = connection.execute(

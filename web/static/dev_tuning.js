@@ -1,6 +1,6 @@
 "use strict";
-// 개발자 페이지 "조건 튜닝" (Optuna, 12-16). DB tuning_trials를 그대로 보여 준다(읽기 전용).
-// 실험 결과가 아직 없어서 지금은 빈 틀. 팀원 tune.py 기록이 tuning_trials에 들어오면 고칠 것 없이 바로 보인다.
+// 개발자 페이지 "조건 튜닝" (Optuna, 12-16). DB tuning_trials를 그대로 보여 준다.
+// 12-18: 보이는 최적 시도의 끌기 속도를 로봇에 적용 · materials.py로 되돌리기 (속도만, 패스 수는 그대로 — 사용자 결정).
 // dev.js의 byId·api·el·toast, dev_records.js의 recSvg·cell·emptyRow·tag·fmt1·secText·niceTicks를 쓴다.
 
 const TUNE = { data: null, study: null };
@@ -53,11 +53,56 @@ function renderTuning() {
       row("1회 깊이", `${Number(best.step_mm).toFixed(2)} mm`, "measured"),
       row("시간", secText(best.time_s), "measured"),
       row("품질 · 밀림", `${best.quality ?? "—"} / 5 · ${best.slip === null ? "—" : best.slip ? "밀림" : "없음"}`),
-      row("시도", `#${best.trial_no} (기록된 시도 ${done}개 중)${study.best_from === "computed" ? " · 웹이 계산" : ""}`));
+      row("시도", `#${best.trial_no} (기록된 시도 ${done}개 중)${study.best_from === "computed" ? " · 웹이 계산" : " · 팀원 추천"}`));
   }
 
+  renderRobotSpeed(best);
   drawTuneChart(trials, best);
   renderTrialTable(trials, best);
+}
+
+// 로봇이 지금 끄는 속도와 적용 · 되돌리기 버튼 (12-18). 속도는 반올림하지 않고 그대로(10.05를 10.1로 보이지 않게)
+const mmS = (v) => (v === null || v === undefined ? "—" : String(Number(v)));
+function renderRobotSpeed(best) {
+  const robot = TUNE.data.robot || { materials: {} };
+  const key = best ? best.material_key : (currentStudy()?.trials[0]?.material_key ?? null);
+  const info = key ? robot.materials[key] : null;
+  const text = byId("tune-robot");
+  const apply = byId("tune-apply"), revert = byId("tune-revert");
+  text.replaceChildren();
+  if (!info) {
+    text.textContent = key ? `${key}은(는) 로봇 소재 표(materials.py)에 없어요.` : "";
+    apply.disabled = revert.disabled = true;
+    return;
+  }
+  text.append(`로봇 ${key} 끌기 속도 지금 `, el("b", {}, `${mmS(info.now)} mm/s`),
+    info.applied ? ` (조건 튜닝 #${info.applied.trial_no} 적용 · ${kst(info.applied.created_at)}, materials.py ${mmS(info.script)})` : " (materials.py 값)");
+  const same = best && info.now === best.cut_speed_mm_s;
+  const outside = robot.range && best && !(robot.range[0] <= best.cut_speed_mm_s && best.cut_speed_mm_s <= robot.range[1]);
+  apply.disabled = !best || best.feasible !== 1 || !robot.range || same || outside;
+  apply.title = !robot.range ? "설치된 로봇 코드가 속도 바꾸기를 아직 몰라요." : outside ? `로봇 허용 범위 ${robot.range[0]}~${robot.range[1]} mm/s 밖` : same ? "이미 이 속도예요." : "";
+  apply.textContent = best ? `#${best.trial_no} 속도 ${mmS(best.cut_speed_mm_s)} mm/s 로봇에 적용` : "이 속도 로봇에 적용";
+  revert.disabled = !info.applied;
+  apply.onclick = () => changeSpeed("/api/cutcell/tuning/apply", { study: TUNE.study, trial_no: best.trial_no },
+    `${key} 끌기 속도를 ${mmS(info.now)} → ${mmS(best.cut_speed_mm_s)} mm/s로 바꿀까요?\n\n` +
+    `· 근거: ${TUNE.study} #${best.trial_no} (기록된 시도 ${best ? currentStudy().trials.length : 0}개)\n` +
+    "· 다음 작업부터 적용 · 패스 수와 깊이는 materials.py 그대로\n· 데이터가 아직 적으니 처음 몇 줄은 지켜봐 주세요.");
+  revert.onclick = () => changeSpeed("/api/cutcell/tuning/revert", { material_key: key },
+    `${key} 끌기 속도를 materials.py 값 ${mmS(info.script)} mm/s로 되돌릴까요?`);
+}
+
+async function changeSpeed(path, body, question) {
+  if (!confirm(question)) return;
+  const buttons = [byId("tune-apply"), byId("tune-revert")];
+  buttons.forEach((b) => { b.disabled = true; });
+  try {
+    const result = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    TUNE.data.robot = result.robot;
+    toast(`${result.material_key} 끌기 속도: ${mmS(result.robot.materials[result.material_key].now)} mm/s (다음 작업부터)`);
+  } catch (error) {
+    toast(error.status ? error.message : "서버에 연결하지 못했어요.", true);
+  }
+  renderTuning();
 }
 
 function trialKind(t) {

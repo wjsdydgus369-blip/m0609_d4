@@ -195,15 +195,30 @@ def prep_s(params=None):
 
 
 # ── 계획 값 ──
-def plan_stroke(material_key, x1, y1, x2, y2, values=None):
-    """화면 좌표 선 하나의 계획 열. 소재가 materials.py에 없으면 패스·속도·예상 시간은 None."""
+def applied_cut_vel(connection, material_key, values=None):
+    """조건 튜닝에서 적용한 끌기 속도(mm/s, 12-18). 없거나 되돌렸으면 None(= materials.py cut_vel).
+    material_key가 None이면 materials.py CURRENT."""
+    name = material_key or (values or read_values())[0].get("CURRENT")
+    if not name:
+        return None
+    try:
+        row = connection.execute("SELECT cut_vel_mm_s FROM cut_speed_settings WHERE material_key = ? "
+                                 "ORDER BY setting_id DESC LIMIT 1", (name,)).fetchone()
+    except sqlite3.OperationalError:   # 표가 아직 없음(서버가 새 schema.sql로 켜지기 전)
+        return None
+    return row[0] if row else None
+
+
+def plan_stroke(material_key, x1, y1, x2, y2, values=None, cut_vel=None):
+    """화면 좌표 선 하나의 계획 열. 소재가 materials.py에 없으면 패스·속도·예상 시간은 None.
+    cut_vel = 조건 튜닝에서 적용한 끌기 속도(있으면 materials.py 값 대신)."""
     materials, params, positions = values or read_values()
     name = material_key or materials.get("CURRENT")
     mat = materials.get("MATERIALS", {}).get(name)
     overrun = positions.get("OVERRUN")
     length = math.hypot(x2 - x1, y2 - y1)
     passes = mat.get("passes") if mat else None
-    speed = mat.get("cut_vel") if mat else None
+    speed = (cut_vel or mat.get("cut_vel")) if mat else None
     est = None
     if passes and speed and overrun is not None:
         est = passes * (length + 2 * overrun) / speed + prep_s(params)

@@ -141,6 +141,14 @@ CREATE TABLE IF NOT EXISTS tuning_trials (
     time_s REAL, quality INTEGER, slip INTEGER, feasible INTEGER, state TEXT, is_best INTEGER,
     PRIMARY KEY (study, trial_no)
 );
+-- 웹: 조건 튜닝에서 로봇에 적용한 끌기 속도 이력 (12-18). 소재마다 가장 최근 줄이 지금 설정, cut_vel_mm_s가 NULL이면 되돌림(= materials.py cut_vel)
+CREATE TABLE IF NOT EXISTS cut_speed_settings (
+    setting_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    material_key TEXT NOT NULL REFERENCES materials(material_key),
+    cut_vel_mm_s REAL CHECK (cut_vel_mm_s IS NULL OR cut_vel_mm_s > 0),
+    study TEXT, trial_no INTEGER,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
 CREATE TABLE IF NOT EXISTS rls_estimates (
     stroke_pk INTEGER REFERENCES strokes(stroke_pk) ON DELETE CASCADE, pass_no INTEGER, material_key TEXT,
     k_est REAL, a_fixed REAL, k_var REAL, predicted_material TEXT, match INTEGER, created_at TEXT
