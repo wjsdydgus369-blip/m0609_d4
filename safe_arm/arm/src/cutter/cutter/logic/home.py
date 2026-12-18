@@ -35,6 +35,9 @@ for cli in (dr._ros2_get_robot_state, dr._ros2_get_current_tcp, dr._ros2_get_cur
         rclpy.shutdown(); sys.exit(1)
 wait(FIRST_CALL_WAIT_S)   # 새 프로그램의 첫 요청 답이 가끔 안 오는 것 줄이기(safety.connect와 같은 이유)
 
+# 12-18: 요청 감시(safety.watch)를 건다 → 첫 요청부터 모든 요청에 시간 제한·다시 보내기. 끝내 답이 없으면 정지 후 종료 5
+import safety
+safety.watch(node)
 st, tcp = get_robot_state(), get_tcp()
 p0, _ = get_current_posx(DR_BASE)
 j0 = get_current_posj()
