@@ -153,6 +153,13 @@ if os.path.exists(KICK_LOCK):           # 지난 실행이 킥백으로 멈춤 �
         print(f"중단: 지난 실행이 킥백으로 멈춤 {open(KICK_LOCK).read().strip()} → 칼·자재·고정을 확인한 뒤 ./safe_arm.sh kick-ack (또는 --kick-ack)"); sys.exit(1)
     os.remove(KICK_LOCK)
     print("킥백 잠금 해제(--kick-ack)")
+# 12-18 21시 run 85·86: 명령 두 개가 3초 차이로 동시에 돌아 앞의 것이 접촉 찾다 끌려 올라가 멈춤 → 한 번에 하나만
+import fcntl
+_RUN_LOCK = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "line_cut.lock"), "a+")
+try:
+    fcntl.flock(_RUN_LOCK, fcntl.LOCK_EX | fcntl.LOCK_NB)   # 프로세스가 끝나면 저절로 풀림
+except OSError:
+    print("중단: 다른 재단(line_cut)이 아직 도는 중 → 그 재단이 끝난 뒤 실행 (명령은 한 줄씩, 앞의 것이 끝나고 다음)"); sys.exit(1)
 mat_state.save(BATCH, MAT_NAME, "running")
 print(f"소재 {MAT_NAME}: 두께 {THICK:g}mm, {PASSES}패스, 끌기 {CUT_VEL:g}mm/s, 띄움 {MAT_CLEAR:g}mm" + (f", 묶음 {BATCH}" if BATCH else "") + (f", 매트 높이 다시 씀 {MAT_HINT:.2f}" if MAT_HINT is not None else ""))
 BLADE = blade_life.load()   # 칼날 수명: 지금 칼 상태(logs/blade_state.json). 교체 권장이어도 멈추지 않고 알리기만
@@ -169,7 +176,7 @@ L = math.hypot(X2 - X1, Y2 - Y1)
 #   선을 줄이거나 방향을 바꾸지 않는다. 검사는 아래 '지그(젠가) 간섭 검사'
 from positions import JIG_KEEPOUT, PLUNGE_STOP, PLUNGE_BACK
 # 12-18 꺾인 점 조건 찾기(test/corner_tune.py, Optuna): 한 번만 바꾸는 옵션. 범위 밖이면 움직이기 전에 멈춤
-_TUNE = {"plunge-stop": (1.0, 10.0), "plunge-back": (3.0, 30.0), "turn-plunge-vel": (0.3, 5.0), "exit-vel": (2.0, 100.0)}
+_TUNE = {"plunge-stop": (1.0, 10.0), "plunge-back": (3.0, 30.0), "turn-plunge-vel": (0.3, 5.0), "back-cut-vel": (1.0, 20.0), "exit-vel": (2.0, 100.0)}
 for _k, (_lo, _hi) in _TUNE.items():
     if OPT.get(_k) not in (None, ""):
         try:
@@ -564,17 +571,18 @@ if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼�
     ori2 = blade.rotate_to(blade.wrap180(target + 180.0), h_yaw) if r == 0 else None
     if ori2 is None:
         result = f"plunge_back_prep_{r}"
-    from positions import BACK_PASSES
+    from positions import BACK_PASSES, TURN_CUT_VEL
+    BACK_VEL = min(CUT_VEL, float(OPT["back-cut-vel"]) if OPT.get("back-cut-vel") else TURN_CUT_VEL)   # 12-18: 돌린 패스만 느리게
     BP = int(OPT["back-passes"]) if OPT.get("back-passes", "").isdigit() else BACK_PASSES   # 12-18: 돌린 패스만 따로(--back-passes=n 한 번만)
     BP = max(1, min(BP, 8))
     if AIR_H is not None:   # 공중 확인은 같은 높이라 한 번만
         BP = PASSES
-    print(f"  돌린 패스 {BP}번 (정방향 {PASSES}번), 깊이 " + ", ".join(f"{zt - cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR):.2f}" for k in range(1, BP + 1)) + "mm (윗면에서)")
+    print(f"  돌린 패스 {BP}번 (정방향 {PASSES}번), 끌기 {BACK_VEL:g}mm/s, 깊이 " + ", ".join(f"{zt - cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR):.2f}" for k in range(1, BP + 1)) + "mm (윗면에서)")
     for k in range(1, BP + 1):
         if result != "ok":
             break
         result, dz = cut_pass.run(jig, PASSES + k, PASSES + BP, cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR), zt, (PBx, PBy, CX, CY), ori2,
-                                  CUT_VEL, BACK_LEN, w, T0, lift=k < BP)
+                                  BACK_VEL, BACK_LEN, w, T0, lift=k < BP)
         if AIR_H is None:   # 칼날 수명: 반대편 짧은 패스는 끈 거리만 셈
             try:
                 _drag = max((s_ for s_, _ in cut_pass.LAST), default=0.0)
