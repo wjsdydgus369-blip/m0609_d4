@@ -658,6 +658,55 @@ function runTask() {   // 누르면 대기열에 넣기만 한다 → "작업 �
 }
 byId("task-go").addEventListener("click", runTask);
 
+// 12-18 공구 제자리 버튼: 지금 쥔 공구(커터칼·흡착 홀더)를 보관 자리에 내려놓기만 한다. 두 번 눌러야 움직인다.
+//   쥔 공구는 서버가 그리퍼 출력·마지막 그리퍼 명령·TCP 이름으로 판단(auto_process와 같음). 모르거나 빈 손이면 꺼진다
+const TOOL_TEXT = { knife: "커터칼", pad: "흡착 홀더", none: "빈 손" };
+let toolHold = null, toolWhy = "", toolArmed = 0, toolBusy = false;
+function drawTool() {
+  const button = byId("tool-put");
+  const armed = Date.now() < toolArmed;
+  const can = (toolHold === "knife" || toolHold === "pad") && !state.working && !toolBusy && !state.otherTask;
+  button.disabled = !can;
+  button.textContent = toolBusy ? "놓는 중…" : armed ? "한 번 더 누르면 로봇이 움직여요" : toolHold === "knife" || toolHold === "pad" ? `${TOOL_TEXT[toolHold]} 제자리에 놓기` : "쥔 공구 제자리에 놓기";
+  button.setAttribute("aria-pressed", String(armed));
+  byId("tool-note").textContent = toolHold === null ? `쥔 공구를 몰라요: ${toolWhy || "확인 중"} → 공구를 쥐고 있으면 위 그리퍼 "닫기"를 한 번 누르면 맞춰져요(열기는 누르지 마세요, 공구가 떨어져요). (움직이지 않음)`
+    : toolHold === "none" ? "빈 손이에요. 놓을 공구가 없어요."
+    : `지금 ${TOOL_TEXT[toolHold]}를 쥐고 있어요. 누르면 보관 자리에 내려놓고 빈 손이 돼요.` + (state.otherTask ? ` (다른 곳에서 ${state.otherTask} 작업 중이라 꺼짐)` : state.working ? " (작업 중이라 꺼짐)" : "");
+}
+async function pollTool() {
+  if (!toolBusy && !state.working) {
+    try {
+      const tool = await api("/api/robot/tool");
+      toolHold = tool.holding; toolWhy = tool.why || "";
+    } catch { toolHold = null; toolWhy = "서버에 연결하지 못했어요"; }
+    drawTool();
+  }
+  setTimeout(pollTool, 3000);
+}
+async function putTool() {
+  if (byId("tool-put").disabled) return;
+  if (Date.now() >= toolArmed) {
+    toolArmed = Date.now() + 5000; drawTool();
+    setTimeout(drawTool, 5100);
+    return;
+  }
+  toolArmed = 0; toolBusy = true; drawTool();
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  try {
+    await api("/api/robot/task", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tool: "put", confirm: true }) });
+    let result = { state: "running", lines: [] };
+    while (result.state === "running") { await wait(1000); result = await api("/api/robot/follow-line"); }
+    if (result.state === "done") showMessage("공구를 제자리에 놓았어요.");
+    else showMessage(`공구 놓기가 멈췄어요: ${result.lines.slice(-1)[0] || result.state}`, "bad");
+  } catch (error) {
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
+  } finally {
+    toolBusy = false; toolHold = null; toolWhy = "다시 확인 중"; drawTool();
+  }
+}
+byId("tool-put").addEventListener("click", putTool);
+void pollTool();
+
 
 restoreState();
 drawRunTabs();

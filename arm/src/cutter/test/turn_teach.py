@@ -2,15 +2,16 @@
 """180도 돌린 칼끝 어긋남 재기 (2026-12-18, 사용자 "한번 테스트로 긋고 내가 위치를 직접교시해서 맞춰줄까?").
 
 순서 (사람이 하나씩 실행한다):
-  1) 보통으로 한 줄 긋기 (돌리지 않음):  ./safe_arm.sh cut 95 0 95 60 --hmi --material=폼보드 --batch=tt
+  1) 보통으로 한 줄 긋기 (돌리지 않음, 옆 보정 끔):  ./safe_arm.sh cut 95 0 95 60 --hmi --material=폼보드 --batch=tt --side-fix=0
   2) go: 칼을 들어 같은 선의 한 점 위로 가서, 칼날을 그 선과 반대 방향(180도)으로 돌린 뒤
          자재 윗면 위 HOVER mm까지 내려 멈춘다. 이때 명령한 칼끝 위치를 logs/turn_teach.json에 남긴다. 스크립트는 끝난다(로봇은 그 자리).
          ./safe_arm.sh turn-teach go 95 0 95 60 --hmi [--at=30] [--hover=1.0]
   3) TP 직접 교시로 칼끝을 1)의 자국 위에 맞춘다 (칼날 방향은 돌리지 말고 옆으로만 옮긴다). 끝나면 직접 교시를 끈다.
   4) read: 지금 칼끝 위치를 읽어(움직이지 않음) 명령 위치와의 차이를 선 기준 옆·진행 방향으로 보여 준다.
          ./safe_arm.sh turn-teach read [--save]
-     옆 차이 = 돌린 패스에 줄 보정(params.TURN_FIX_MM, 원래 선 왼쪽 +). 칼끝 옆 어긋남(TCP)은 그 절반.
-     --save면 params.py의 TURN_FIX_MM을 그 값으로 바꾼다(예전 파일은 params.py.turnfix.bak).
+     옆 차이 = 칼끝 옆 어긋남의 2배(원래 선 왼쪽 +). 칼끝 옆 어긋남(TCP) = 그 절반 → params.BLADE_SIDE_MM.
+     --save면 params.py의 BLADE_SIDE_MM = 옆 차이/2, TURN_FIX_MM = 0으로 바꾼다(12-18 저녁: 옆 보정은 BLADE_SIDE 하나로, 돌린 패스엔 자동 반대).
+     예전 파일은 params.py.turnfix.bak.
 read는 로봇을 움직이지 않는다. go만 움직인다(공중 이동·회전·천천히 내림, 자재에 닿기 전 HOVER mm에서 멈춤).
 """
 import json, math, os, re, shutil, sys, time
@@ -114,14 +115,21 @@ print(f"명령 칼끝 자재 ({PX:.2f},{-PY + 0.0:.2f}), 지금 ({q[0]:.2f},{-q[
 print(f"차이: 원래 선 왼쪽으로 {left:+.2f}mm, 진행 방향으로 {along:+.2f}mm" + (f", 칼날 방향 {dang:+.2f}도 바뀜" if dang is not None else ""))
 if dang is not None and abs(dang) > 2.0:
     print("  주의: 교시 중 칼날 방향이 2도 넘게 바뀜 → 옆 차이가 정확하지 않을 수 있음(다시 go부터 권장)")
-print(f"→ 돌린 패스 보정 TURN_FIX_MM = {left:.2f} (지금 {params.TURN_FIX_MM:g}), 칼끝 옆 어긋남(TCP) 약 {left / 2:.2f}mm (원래 선 왼쪽)")
+print(f"→ 칼끝 옆 어긋남(TCP) {left / 2:.2f}mm (원래 선 왼쪽 +) → BLADE_SIDE_MM = {left / 2:.2f} (지금 {params.BLADE_SIDE_MM:g}, TURN_FIX_MM 지금 {params.TURN_FIX_MM:g} → 0)")
+print("  1)을 --side-fix=0 없이(보정 켠 채) 그었으면 이 값은 보정 뒤 남은 차이라 지금 값에 더해야 함 → 1)부터 --side-fix=0으로 다시 권장")
+if "save-zero" in OPT:
+    OPT["save"] = ""
+elif "save" in OPT and math.hypot(dx, dy) < 0.1:   # 12-18: go 뒤 교시 없이 read --save → 0으로 덮어쓰던 것 막음
+    print(f"저장 안 함: go 뒤 칼끝이 {math.hypot(dx, dy):.2f}mm만 움직임 → 직접 교시로 자국 위에 맞추지 않은 것으로 보여요. 이미 자국 위라 0이 맞으면 --save-zero")
+    OPT.pop("save")
 if "save" in OPT:
     path = os.path.join(LOGIC, "params.py")
     src = open(path).read()
-    new, n = re.subn(r"^TURN_FIX_MM = [-0-9.]+", f"TURN_FIX_MM = {left:.2f}", src, count=1, flags=re.M)
-    if n != 1:
-        print("중단: params.py에서 TURN_FIX_MM 줄을 못 찾음"); rclpy.shutdown(); sys.exit(1)
+    new, n = re.subn(r"^BLADE_SIDE_MM = [-0-9.]+", f"BLADE_SIDE_MM = {left / 2:.2f}", src, count=1, flags=re.M)
+    new, n2 = re.subn(r"^TURN_FIX_MM = [-0-9.]+", "TURN_FIX_MM = 0.0", new, count=1, flags=re.M)
+    if n != 1 or n2 != 1:
+        print("중단: params.py에서 BLADE_SIDE_MM·TURN_FIX_MM 줄을 못 찾음"); rclpy.shutdown(); sys.exit(1)
     shutil.copy(path, path + ".turnfix.bak")
     open(path, "w").write(new)
-    print(f"저장: params.py TURN_FIX_MM = {left:.2f} (예전 파일 params.py.turnfix.bak)")
+    print(f"저장: params.py BLADE_SIDE_MM = {left / 2:.2f}, TURN_FIX_MM = 0.0 (예전 파일 params.py.turnfix.bak)")
 rclpy.shutdown()

@@ -244,6 +244,15 @@ if INNER_END == "auto" and PLUNGE is None and (LEAD_IN > 0 or OV > 0) and not EN
     if _we:
         INNER = "stop"
         OV = 0.0
+        from positions import INNER_STOP
+        _cut = INNER_STOP * (2 if _ws else 1)
+        if INNER_STOP > 0 and L - _cut > 1.0:   # 칼날이 끝점 앞으로 더 나가 남길 자재를 자르지 않게 끝점(·시작점) INNER_STOP 앞에서 멈춤
+            _ux, _uy = (X2 - X1) / L, (Y2 - Y1) / L
+            X2, Y2 = X2 - _ux * INNER_STOP, Y2 - _uy * INNER_STOP
+            if _ws:
+                X1, Y1 = X1 + _ux * INNER_STOP, Y1 + _uy * INNER_STOP
+            L -= _cut
+            print(f"  경고: 판 안쪽 끝은 {INNER_STOP:g}mm 앞에서 멈춤(남길 자재 보호) → 남은 {INNER_STOP:g}mm는 손으로 떼세요")
         if _ws:
             LEAD_IN = 0.0
             START_DOWN = True
