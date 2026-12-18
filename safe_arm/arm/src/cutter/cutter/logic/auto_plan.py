@@ -12,6 +12,7 @@ import os
 
 import materials
 from auto_faults import Stop
+from params import AUTO_PLUNGE as AUTO_PLUNGE_DEFAULT
 from params import (CUT_VEL_RANGE, TCP_NAME, PAD_TCP_NAME, DO_CLOSE, DO_OPEN, END_TOOL, SUPPLY_ABOVE, APPROACH_ABOVE, PAD_SURFACE_Z,
                     PAD_HOLD_S, PLACE_STACK_HOLD_S)
 from positions import TOOL_KNIFE_STORE, TOOL_PAD_STORE, KEEP_PLACE_XY, DISCARD_PLACE_XY, AUTO_LINES, MATERIAL, PAD_STORE_SIDE, HOME_POSJ, MATERIAL_PICK_TOP
@@ -35,6 +36,9 @@ def options(argv):
     if not LINES and not CHANGE_ONLY:   # 선을 안 주면 고정 선(positions.AUTO_LINES, 사용자 12-17)
         LINES = [list(map(float, l)) for l in AUTO_LINES]
     SUPPLY = not CHANGE_ONLY and "no-supply" not in OPT
+    AUTO_PLUNGE = AUTO_PLUNGE_DEFAULT or "auto-plunge" in OPT   # 지그에 걸리는 선을 양쪽 수직 내리기로 자름(12-18 옮김, 기본 params.AUTO_PLUNGE). --no-auto-plunge면 끔
+    if "no-auto-plunge" in OPT:
+        AUTO_PLUNGE = False
     CUT_VEL_OPT = []                        # --cut-vel: 움직이기 전에 범위를 보고 line_cut.py에 그대로 넘긴다(12-18)
     if "cut-vel" in OPT:
         try:
@@ -49,7 +53,31 @@ def options(argv):
     if any(not (0 <= v <= W) for l in LINES for v, W in zip(l[:4], (MAT_W, MAT_H, MAT_W, MAT_H))):
         raise Stop(f"중단: 선 좌표가 자재({MAT_W:g}x{MAT_H:g}) 밖")
     return dict(OPT=OPT, MAT_NAME=MAT_NAME, MAT_W=MAT_W, MAT_H=MAT_H, LINES=LINES, PROBE=PROBE, PUT_ONLY=PUT_ONLY,
-                GRAB_KNIFE=GRAB_KNIFE, CHANGE_ONLY=CHANGE_ONLY, SUPPLY=SUPPLY, CUT_VEL_OPT=CUT_VEL_OPT)
+                GRAB_KNIFE=GRAB_KNIFE, CHANGE_ONLY=CHANGE_ONLY, SUPPLY=SUPPLY, CUT_VEL_OPT=CUT_VEL_OPT, AUTO_PLUNGE=AUTO_PLUNGE)
+
+
+def jig_plan(cfg):
+    """지그 간섭 분기 (팀원 7ea7fbd, 시연 묶음 12-17에서 옮김 12-18, 사용자 "지그 간섭 일어나면 분기 나누는 코드 실제 동작에 반영"):
+    선마다 jig_check.decide → normal(그대로) | plunge(양쪽 수직 내리기, line_cut에 --auto-plunge를 넘김) | blocked(너무 짧아 못 자름 → 움직이기 전 중단).
+    양쪽 수직 내리기 선은 같은 묶음 앞 선의 매트 높이를 다시 써야 하므로(폼보드는 칼로 윗면을 안 찾음) 첫 선은 지그에 안 걸리는 선으로 바꾼다.
+    cfg["LINES"] 순서를 그 자리에서 바꾼다. 할 수 없으면 Stop"""
+    import jig_check
+    from positions import OVERRUN
+    LINES, OPT, CHANGE_ONLY, AUTO_PLUNGE = cfg["LINES"], cfg["OPT"], cfg["CHANGE_ONLY"], cfg["AUTO_PLUNGE"]
+    _dec = [jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN) for l in LINES]
+    if AUTO_PLUNGE and LINES and not CHANGE_ONLY and _dec[0] == "plunge" and not materials.MATERIALS[cfg["MAT_NAME"]].get("top_contact") and "mat-z" not in OPT:
+        if "normal" not in _dec:
+            raise Stop(f"중단: 모든 선이 지그에 걸려 매트 높이를 먼저 찾을 선이 없음 ({cfg['MAT_NAME']}은 칼로 윗면을 찾지 않음) → 지그에 안 걸리는 선을 하나 넣거나 --mat-z")
+        _i = _dec.index("normal")
+        LINES.insert(0, LINES.pop(_i)); _dec.insert(0, _dec.pop(_i))
+        print(f"  첫 선을 {_i + 1}번째 선으로 바꿈: 양쪽 수직 내리기 선은 앞 선의 매트 높이를 다시 써야 해서")
+    for l, _jd in zip(LINES, _dec):
+        if _jd != "normal":
+            print(f"  선 ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}): 지그 간섭 → " + ("양쪽 수직 내리기(--plunge)로 자름" if _jd == "plunge" else "너무 짧아 자를 수 없음"))
+    if not CHANGE_ONLY and not AUTO_PLUNGE and "plunge" in _dec:
+        raise Stop("중단: 지그에 걸리는 선이 있음 (움직이지 않음). 양쪽 수직 내리기로 자르려면 --auto-plunge 또는 params.AUTO_PLUNGE = True")
+    if not CHANGE_ONLY and "blocked" in _dec:
+        raise Stop("중단: 지그에 걸리고 양쪽 수직 내리기에도 짧은 선이 있음 (움직이지 않음)")
 
 
 def title(cfg, PIECES, KEEP):

@@ -4,7 +4,7 @@
 --no-supply면 자재 놓기를 빼고(사람이 지그에 올림) 절단부터. 끝날 때 쥐는 공구 = params.END_TOOL(12-17 기본 none → 흡착 그리퍼까지 내려놓고 홈으로).
 
 모듈 (2026-12-18 test/auto_process.py를 나눔, 동작·출력 줄은 그대로):
-  auto_plan.py   인자 검사 · 빠진 좌표 · 단계 목록 (로봇 연결 전)
+  auto_plan.py   인자 검사 · 지그 간섭 분기(jig_check) · 빠진 좌표 · 단계 목록 (로봇 연결 전)
   auto_pieces.py 조각 나누기 · 집는 순서 (계산만)
   auto_steps.py  단계 종류별 실행 (tcp · tool · grip · cut · touch · home) + 6축 범위 맞추기
   auto_faults.py 예외 처리 규칙: 쥔 공구 판단 · 건너뛰기 규칙 · 종료 코드
@@ -13,6 +13,7 @@
 사용: python3 auto_process.py --lines="x1,y1,x2,y2[,line_id];..." [--material=이름] [--batch=묶음] [--cut-vel=mm/s] [--check]
       [--cut-vel=mm/s]                     끌기 속도만 바꿔 line_cut.py에 그대로 넘김(웹 조건 튜닝 적용, 12-18). 범위는 params.CUT_VEL_RANGE
       [--no-supply]                        자재를 사람이 올려 둠(공급소 집기·지그 놓기 뺌)
+      [--auto-plunge | --no-auto-plunge]   지그에 걸리는 선을 양쪽 수직 내리기로 자를지(기본 params.AUTO_PLUNGE). 끄면 걸리는 선이 있을 때 움직이기 전 중단
       python3 auto_process.py --probe-knife  커터칼 집는 자리 확인: (흡착 그리퍼를 쥐고 있으면 내려놓고) 빈 손으로 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
       python3 auto_process.py --grab-knife 커터칼 집기만: 빈 손일 때 커터칼 TCP로 바꾸고 보관 자리에서 집는다(흡착 그리퍼 자리로는 가지 않음). 무엇을 쥐고 있으면 움직이지 않음
       python3 auto_process.py --change     공구 바꾸기만: 쥔 공구를 그 자리에 놓고 다른 공구를 집는다(TCP도 바뀜). 빈 손이면 흡착 그리퍼를 집는다
@@ -61,6 +62,10 @@ except Stop as e:
 PIECES, KEEP = ([], []) if cfg["CHANGE_ONLY"] else auto_pieces.split(cfg["LINES"], cfg["MAT_W"], cfg["MAT_H"])
 print(auto_plan.title(cfg, PIECES, KEEP))
 auto_pieces.report(PIECES, KEEP)
+try:
+    auto_plan.jig_plan(cfg)   # 지그 간섭 분기: 선 순서를 바꿀 수 있음 (팀원 7ea7fbd)
+except Stop as e:
+    _stop(e, False)
 MISSING = auto_plan.missing(cfg)
 print(f"  빠진 좌표: {MISSING or '없음'}")
 if "check" in cfg["OPT"]:
@@ -103,7 +108,7 @@ except Stop as e:
 print(f"STAGE 준비: 쥔 공구 {HOLD}(그리퍼 출력 닫기 {DO_C}/열기 {DO_O}, TCP {TCP0!r}), 단계 {len(STEPS)}개, 좌표계 ID {jig}", flush=True)
 
 # 5) 실행: 단계마다 auto_steps.run → 실패하면 auto_faults.can_continue로 이어갈지 정함
-ctx = types.SimpleNamespace(jig=jig, MAT_NAME=cfg["MAT_NAME"], OPT=cfg["OPT"], CUT_VEL_OPT=cfg["CUT_VEL_OPT"], LOGIC=LOGIC, LOGS=LOGS,
+ctx = types.SimpleNamespace(jig=jig, MAT_NAME=cfg["MAT_NAME"], OPT=cfg["OPT"], CUT_VEL_OPT=cfg["CUT_VEL_OPT"], AUTO_PLUNGE=cfg["AUTO_PLUNGE"], LOGIC=LOGIC, LOGS=LOGS,
                             STACK_Z={}, STAY=False)
 result = "ok"
 SKIPPED = []   # 건너뛴 단계 [(이름, 결과)] (사용자 12-17 18:2x "마지막 작업까지 무조건 이어지게")

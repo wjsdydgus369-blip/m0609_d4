@@ -14,6 +14,7 @@
   --force=N       : 끌기 중 수평 힘(끌며 자르는 힘) 한계를 이 값으로 낮춘다(Z 한계는 그대로, params 값보다 크게는 못 함)
   --speed=%       : 공중 이동·끌기 속도 비율을 이 값 이하로 낮춘다(10~100)
   --cut-vel=mm/s  : 끌기 속도만 바꾼다(소재 표 cut_vel 대신, 패스 수 · 두께 그대로). 범위 params.CUT_VEL_RANGE. 웹 조건 튜닝 적용(12-18)
+  --auto-plunge   : 앞당김·연장이 지그 블록 자리에 걸리면 저절로 --plunge(양쪽 수직 내리기)로 자른다 (시연 묶음 12-17에서 옮김 12-18, 자동 공정이 넘김)
   --kickback=stop|log|off : 킥백 감지 방식(없으면 params.KICKBACK). stop = 정지 후 상승 + 다음 실행 잠금, log = 기록만, off = 끔
   --resume-pass=k : 이어 자르기(비상정지 뒤 그 자리에서 마저). 매트 높이(--mat-z 또는 같은 --batch)가 있어야 한다.
                     칼이 자재 안에 꽂혀 있으면: 높이가 k패스 깊이와 RESUME_Z_TOL, 선에서 RESUME_SIDE_TOL, 칼날 방향이 ROT_TOL 안일 때만
@@ -50,7 +51,7 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 폴더의 모듈
 from positions import MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0
 from materials import CURRENT, MATERIALS
-from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOOL_NAME, TOP_TOL, DEPTH_TOL
+from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOOL_NAME, TOP_TOL, DEPTH_TOL, LIFT
 from params import RESUME_Z_TOL, RESUME_SIDE_TOL, RESUME_AT_TOL, ROT_TOL, END_TOL
 import mat_state
 import db_log
@@ -142,9 +143,16 @@ print(f"소재 {MAT_NAME}: 두께 {THICK:g}mm, {PASSES}패스, 끌기 {CUT_VEL:g
 if not 0 <= OV <= OVERRUN_MAX:
     print(f"중단: 앞당김·연장 {OV:g}mm가 0~{OVERRUN_MAX:g} 밖"); sys.exit(1)
 L = math.hypot(X2 - X1, Y2 - Y1)
-# 지그(젠가) 간섭 구간 (positions.JIG_KEEPOUT = 지그가 붙은 변 위 선분, 2026-12-17 사용자 지시): 걸리면 움직이지 않는다.
+# 지그(젠가) 간섭 구간 (positions.JIG_KEEPOUT = 지그가 붙은 변 위 선분, 2026-12-17 사용자 지시): 걸리면 움직이지 않는다 (--auto-plunge면 양쪽 수직 내리기로 바꿔 자름).
 #   선을 줄이거나 방향을 바꾸지 않는다. 검사는 아래 '지그(젠가) 간섭 검사'
-from positions import JIG_KEEPOUT, PLUNGE_STOP, PLUNGE_BACK
+from positions import PLUNGE_STOP, PLUNGE_BACK
+PLUNGE_PROBE_IN = 5.0   # 양쪽 수직 내리기의 윗면 접촉 찾기: 시작점에서 선 안쪽으로 이만큼 mm (시연 묶음 12-17에서 옮김)
+import jig_check   # 지그 간섭 판단 (시연 묶음 12-17에서 옮김 12-18): line_cut·auto_process가 같은 식을 쓴다
+if "auto-plunge" in OPT and "plunge" not in OPT:   # 앞당김·연장이 지그에 걸리면 저절로 양쪽 수직 내리기
+    _jh = jig_check.hit(X1, Y1, X2, Y2, LEAD_IN, OV, MAT_W, MAT_H)
+    if _jh is not None and L > jig_check.PLUNGE_MIN:
+        print(f"자동 양쪽 수직 내리기: {_jh[0]} ({_jh[1]:.1f}, {-_jh[2] + 0.0:.1f})이 지그 간섭 구간 → --plunge로 자름 (화면 좌표)")
+        OPT["plunge"] = ""
 PLUNGE = None   # --plunge일 때만 양쪽 수직 내리기 (아래 반대편 블록은 PLUNGE가 None이면 건너뜀)
 if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김·연장 없이 시작점에서 수직으로 내려 끝점 PLUNGE_STOP 앞까지,
     #                   칼을 돌려 끝점에서 수직으로 내려 PLUNGE_STOP + PLUNGE_BACK 만큼 반대로 긋는다 → 안전구역 끝점 검사는 하지 않는다
@@ -163,26 +171,14 @@ if "plunge" in OPT:   # 2026-12-17 사용자: 지그 끝 점이라도 앞당김�
 from positions import JIG_MARGIN
 # 지그(젠가) 간섭 검사: 시작점·끝점, 앞당김 구간, 연장 구간, 선 가운데를 0.5mm 간격으로 본다 (화면 hmi.js·웹 safe_arm_link.jig_hit과 같은 식).
 #   블록 자리 = 선분이 놓인 변의 바깥쪽 전부 + 변 안쪽 JIG_MARGIN. 변 방향으로는 선분 ± JIG_MARGIN (선분이 자재 모서리에 닿으면 모서리 밖으로 끝없이)
-_ux, _uy = (X2 - X1) / L, (Y2 - Y1) / L
-_n1, _n2, _n3 = int(LEAD_IN / 0.5) + 1, int(OV / 0.5) + 1, int(L / 0.5) + 1
-_pts = ([(0.0, "시작점"), (L, "끝점")]
-        + [(-LEAD_IN * _i / _n1, f"시작점 앞당김 {LEAD_IN:g}mm 구간") for _i in range(1, _n1 + 1)]
-        + [(L + OV * _i / _n2, f"끝점 연장 {OV:g}mm 구간") for _i in range(1, _n2 + 1)]
-        + [(L * _i / _n3, "선 가운데") for _i in range(1, _n3)])
-for _s, _nm in ([] if PLUNGE else _pts):
-    _px, _py = X1 + _ux * _s, Y1 + _uy * _s
-    for _a, _b, _c, _d in JIG_KEEPOUT:
-        if _b == _d:   # 위·아래 변에 붙은 블록
-            _lo, _hi = min(_a, _c), max(_a, _c)
-            _hit = ((_lo <= 0 or _px >= _lo - JIG_MARGIN) and (_hi >= MAT_W or _px <= _hi + JIG_MARGIN)
-                    and (_py >= -JIG_MARGIN if _b == 0 else _py <= _b + JIG_MARGIN))
-        else:          # 왼쪽·오른쪽 변에 붙은 블록
-            _lo, _hi = min(_b, _d), max(_b, _d)
-            _hit = ((_lo <= -MAT_H or _py >= _lo - JIG_MARGIN) and (_hi >= 0 or _py <= _hi + JIG_MARGIN)
-                    and (_px <= JIG_MARGIN if _a == 0 else _px >= _a - JIG_MARGIN))
-        if _hit:
-            print(f"중단: {_nm} ({_px:.1f}, {-_py + 0.0:.1f})이 지그 간섭 구간 ({_a:g},{-_b + 0.0:g})~({_c:g},{-_d + 0.0:g}) 자리 → 자를 수 없음 (화면 좌표, 여유 {JIG_MARGIN:g}mm)")
-            sys.exit(1)
+if RESUME_K is not None and PLUNGE:   # --auto-plunge가 양쪽 수직 내리기로 바꾼 선: 반대편 패스까지 이어 붙이는 길이 없다
+    print("중단: 이어 자르기 조건이 맞지 않아 움직이지 않음 — 양쪽 수직 내리기 선(지그 간섭)은 이어 자르기를 못 함 → 홈 후퇴 뒤 처음부터"); sys.exit(1)
+_jh = None if PLUNGE else jig_check.hit(X1, Y1, X2, Y2, LEAD_IN, OV, MAT_W, MAT_H)
+if _jh is not None:
+    _nm, _px, _py, (_a, _b, _c, _d) = _jh
+    print(f"중단: {_nm} ({_px:.1f}, {-_py + 0.0:.1f})이 지그 간섭 구간 ({_a:g},{-_b + 0.0:g})~({_c:g},{-_d + 0.0:g}) 자리 → 자를 수 없음 (화면 좌표, 여유 {JIG_MARGIN:g}mm)"
+          + ("" if "auto-plunge" in OPT else " → --auto-plunge면 양쪽 수직 내리기로 자름"))
+    sys.exit(1)
 XE, YE = X2 + OV * (X2 - X1) / L, Y2 + OV * (Y2 - Y1) / L   # 연장한 끝점 (자재 좌표, 선 방향으로 OV mm)
 XS, YS = X1 - LEAD_IN * (X2 - X1) / L, Y1 - LEAD_IN * (Y2 - Y1) / L   # 처음 내리는 위치 (자재 좌표, 선 반대 방향으로 LEAD_IN mm)
 
@@ -291,7 +287,11 @@ elif AIR_H is not None:   # 공중 확인: 모든 패스를 AIR_H 한 높이로 
     THICK, MAT_CLEAR, PASSES, zc, result = 0.0, 0.0, 1, AIR_H, "ok"
     print(f"STAGE 공중 확인: 접촉 없이 지그 z {AIR_H:g} 높이로 같은 경로만 지나감")
 elif MAT_HINT is None:
-    result, zc = contact.find_mat(jig, XS, YS, ori, w, T0)
+    # 양쪽 수직 내리기 + 접촉 찾기(묶음의 첫 선): 시작점이 판 가장자리라 0.5mm만 어긋나도 판 밖 매트에 닿아 매트를 윗면으로 알 수 있다(시연 묶음 12-17에서 옮김)
+    #   → 선 안쪽 PLUNGE_PROBE_IN mm에서 윗면을 찾고, 그 높이 + LIFT로 올려 시작점 위로 옮긴 뒤 수직으로 내린다
+    _pin = min(PLUNGE_PROBE_IN, L / 2.0) if PLUNGE else 0.0
+    _px, _py = XS + _pin * (X2 - X1) / L, YS + _pin * (Y2 - Y1) / L
+    result, zc = contact.find_mat(jig, _px, _py, ori, w, T0)
     if result == "ok" and TOP_Z is not None:   # 닿은 곳이 자재 윗면 → 매트 높이로 바꿔 아래 계산을 그대로 쓴다
         if abs(zc - TOP_Z) > TOP_TOL:
             print(f"중단: 닿은 높이 {zc:.2f}가 예상 윗면 {TOP_Z:.2f}와 {TOP_TOL:g}mm 넘게 다름"); result = "top_mismatch"
@@ -299,7 +299,14 @@ elif MAT_HINT is None:
             print(f"  윗면 접촉: 닿은 높이 {zc:.2f} = 자재 윗면 → 매트 높이 {zc - THICK:.2f}, 이번 깊이 윗면에서 {THICK - MAT_CLEAR:g}mm까지")
             zc -= THICK
     elif result == "ok" and PLUNGE:   # 양쪽 수직 내리기: 시작점이 자재 위라 닿은 곳 = 자재 윗면
-        print(f"  양쪽 수직 내리기: 닿은 높이 {zc:.2f} = 자재 윗면 → 매트 높이 {zc - THICK:.2f}")
+        print(f"  양쪽 수직 내리기: 선 안쪽 {_pin:g}mm에서 닿은 높이 {zc:.2f} = 자재 윗면 → 매트 높이 {zc - THICK:.2f}, 윗면 + {LIFT:g}mm로 올려 시작점 위로")
+        _b = frame.mat_to_base(jig, _px, _py, zc + LIFT)
+        _r = movel(posx([_b[0], _b[1], _b[2]] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+        if _r == 0:
+            _b = frame.mat_to_base(jig, XS, YS, zc + LIFT)
+            _r = movel(posx([_b[0], _b[1], _b[2]] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+        if _r != 0:
+            result = f"plunge_probe_move_{_r}"
         zc -= THICK
 else:
     zc = MAT_HINT

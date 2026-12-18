@@ -2,7 +2,7 @@
 DSR_ROBOT2 함수만 사용. raw 서비스는 승인된 move_stop만(safety.quick_stop). 요청 시간 제한은 safety.watch(connect에서 켬)가 모든 요청에 건다.
 DSR_ROBOT2를 불러오므로 DR_init.__dsr__node를 정한 뒤 import 한다.
 
-ctx (types.SimpleNamespace): jig(지그 좌표계 ID), MAT_NAME, OPT, CUT_VEL_OPT, LOGIC(이 폴더), LOGS(로그 폴더),
+ctx (types.SimpleNamespace): jig(지그 좌표계 ID), MAT_NAME, OPT, CUT_VEL_OPT, AUTO_PLUNGE(line_cut에 --auto-plunge), LOGIC(이 폴더), LOGS(로그 폴더),
   STACK_Z(놓는 자리별 지난번 닿은 베이스 z, 이번 실행 안에서만), STAY(그 자리에 멈춰 둠 → 끝에 올리지 않음)"""
 import math
 import os
@@ -17,11 +17,11 @@ from DR_common2 import posx, posj
 import materials
 import safety
 import frame
-from params import (PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, PAD_MIN_Z, PAD_CHUNK,
+from params import (PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, PAD_MIN_Z,
                     PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PLACE_STACK_ABOVE,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, TOOL_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S, APPROACH_ABOVE,
                     PAD_PUT_SOFT_Z, PAD_PUT_VEL, PAD_PUT_ACC, PAD_PUT_STX,
-                    J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC, PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
+                    J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
 
 
 def run(step, ctx):
@@ -98,7 +98,7 @@ def cut(step, ctx):
     print(f"STAGE {NAME}: ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g})", flush=True)
     os.makedirs(ctx.LOGS, exist_ok=True)
     lpath = os.path.join(ctx.LOGS, f"auto_line_{os.getpid()}_{lid if lid is not None else NAME.split()[1].replace('/', 'of')}.log")
-    cmd = [sys.executable, "-u", os.path.join(ctx.LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={ctx.MAT_NAME}"] + ctx.CUT_VEL_OPT \
+    cmd = [sys.executable, "-u", os.path.join(ctx.LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={ctx.MAT_NAME}"] + ctx.CUT_VEL_OPT + (["--auto-plunge"] if ctx.AUTO_PLUNGE else []) \
         + [f"--batch={ctx.OPT.get('batch') or 'auto_' + str(os.getpid())}"]
     print(f"LINE_START {lid}", flush=True)
     rc, pid = _child(cmd, lpath)
@@ -202,11 +202,13 @@ def tool(step, ctx):
 
 
 def _descend(bx, by, z, z_low, ORI, base):
-    """PAD_CHUNK mm씩 amovel로 내리며 힘을 본다 → "touched" / "force_limit" / "stop_failed" / "none"(z_low까지 안 닿음)"""
+    """멈출 높이(z_low)까지 amovel 한 번으로 내리며 힘을 계속 본다 → "touched" / "force_limit" / "stop_failed" / "none"(z_low까지 안 닿음).
+    12-18 사용자 "집기·쌓기 모두 한 번에"(팀원 7ea7fbd, material_grip 자재 집기와 같은 방식).
+      전: PAD_CHUNK 3mm씩 끊어 내림(12-17, 정지가 안 통해도 3mm 이상 안 내려가게) → 3mm마다 섰다 가며 힘이 튐(31N), 요청이 많음
+      주의: 이제 정지(move_stop)가 끝내 안 통하면 z_low까지 내려간다. 정지는 별도 콜백 그룹이라 동기 이동에도 막히지 않음(12-18 가상 시험)"""
     touched = "none"
-    while touched == "none" and z > z_low + 0.01:
-        z = max(z - PAD_CHUNK, z_low)
-        amovel(posx([bx, by, z] + ORI), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
+    if touched == "none" and z > z_low + 0.01:
+        amovel(posx([bx, by, z_low] + ORI), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
         wait(0.05)
         while check_motion() != 0:
             f = get_tool_force(DR_BASE)
@@ -217,29 +219,12 @@ def _descend(bx, by, z, z_low, ORI, base):
                 touched = "force_limit"
             if touched != "none":
                 if not safety.quick_stop():
-                    touched = _after_stop_failed(base, touched)
+                    print(f"  move_stop 응답 없음: 힘 변화 수직 {dz:.1f}N 수평 {side:.1f}N → 정지 실패로 끝냄(더 움직이지 않음)", flush=True)
+                    touched = "stop_failed"
                 break
-        if touched == "stop_failed":
-            break
-        while check_motion() != 0:
-            wait(0.01)
-    return touched
-
-
-def _after_stop_failed(base, touched):
-    """move_stop 응답 없음(12-17 여러 번). 한 번에 PAD_CHUNK mm까지만 명령했으므로 곧 스스로 멈춘다 (사용자 12-17 18:1x)
-    → 동작이 끝나기를 기다린 뒤 힘을 다시 본다. 끝났고 힘이 한계 안이면 그대로 이어가고, 아니면 중단"""
-    tw = time.monotonic()
-    while check_motion() != 0 and time.monotonic() - tw < PAD_STOP_SETTLE_S:
-        wait(0.02)
-    moving = check_motion() != 0
-    f = get_tool_force(DR_BASE)
-    dz, side = f[2] - base[2], math.hypot(f[0] - base[0], f[1] - base[1])
-    print(f"  move_stop 응답 없음 → 남은 동작 {'안 끝남' if moving else '끝남'} ({time.monotonic() - tw:.1f}초), 힘 변화 수직 {dz:.1f}N 수평 {side:.1f}N")
-    if moving:
-        return "stop_failed"
-    if abs(dz) >= PAD_STOP_FZ_MAX or side >= PAD_SIDE_MAX:   # 남은 거리를 더 누른 만큼 수직 힘은 PAD_STOP_FZ_MAX까지 본다
-        return "force_limit"
+        if touched != "stop_failed":
+            while check_motion() != 0:
+                wait(0.01)
     return touched
 
 
@@ -278,7 +263,7 @@ def touch(step, ctx):
         return f"{NAME}_move_{r}"
     if STK:   # 순응 제어를 켠 뒤 공중 힘을 잰다 (켤 때 힘 값이 바뀔 수 있음)
         rc = task_compliance_ctrl(stx=PAD_PUT_STX, time=0)
-        print(f"  순응 제어 켬 {rc} (강성 {PAD_PUT_STX}), 닿을 때까지 {PAD_DOWN_VEL}mm/s로 {PAD_CHUNK:g}mm씩", flush=True)
+        print(f"  순응 제어 켬 {rc} (강성 {PAD_PUT_STX}), 닿을 때까지 {PAD_DOWN_VEL}mm/s로 한 번에", flush=True)
         if rc != 0:
             release_compliance_ctrl()
             return f"{NAME}_compliance_{rc}"
