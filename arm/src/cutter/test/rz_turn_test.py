@@ -17,6 +17,10 @@ node = rclpy.create_node("rz_turn_test", namespace="dsr01"); DR_init.__dsr__node
 from DSR_ROBOT2 import wait, get_tcp, get_current_posx, get_current_posj, change_operation_speed, movel, DR_BASE, DR_MV_MOD_REL
 from DR_common2 import posx
 import DSR_ROBOT2 as dr
+import os as _os, sys as _sys   # 12-18 통합: 드라이버 요청 시간 제한·종료 시 멈춤(dsr_guard) — 답 하나가 사라져도 끝없이 멈추지 않게
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "cutter", "logic"))
+import safety as _safety
+_safety.attach(node)
 for cli in (dr._ros2_get_current_tcp, dr._ros2_get_current_posx, dr._ros2_get_current_posj, dr._ros2_change_operation_speed, dr._ros2_movel):
     while not cli.wait_for_service(timeout_sec=2.0):
         print("waiting for", cli.srv_name)

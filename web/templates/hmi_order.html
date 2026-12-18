@@ -18,7 +18,7 @@
         <nav class="order-tabs" role="tablist" aria-label="주문서 화면">
           <button class="order-tab" type="button" role="tab" data-tab="pick" aria-selected="true">① 주문 넣기</button>
           <button class="order-tab" type="button" role="tab" data-tab="sheet" aria-selected="false" disabled>② 주문서</button>
-          <button class="order-tab" type="button" role="tab" data-tab="run" aria-selected="false" disabled>③ 기계 작업</button>
+          <button class="order-tab" type="button" role="tab" data-tab="run" aria-selected="false" disabled>③ 재단하기</button>
         </nav>
       </header>
       <p id="order-error" class="robot-error" hidden></p>
@@ -31,6 +31,8 @@
           <ul id="order-cards" class="order-cards plan-cards" aria-label="조각 (150 × 150 mm, 빨간 선이 자르는 곳)"></ul>
         </section>
         <aside class="order-box order-side">
+          <div class="order-past"><select id="order-past" aria-label="지난 주문" disabled><option value="">지난 주문 읽는 중…</option></select>
+            <button id="order-open" class="order-btn make" type="button" disabled title="고른 주문을 ②·③에서 다시 열어요">열기</button></div>
           <div class="order-box-head"><h2>주문 내용</h2><span id="draft-state" class="order-hint"></span></div>
           <div class="material-box">
             <div class="material-pick" role="radiogroup" aria-label="소재">
@@ -39,6 +41,7 @@
             </div>
             <p id="material-warn" class="material-warn" hidden></p>
           </div>
+          <label class="draft-all"><input id="draft-chk-all" type="checkbox" disabled> 모두 고르기</label>
           <ul id="draft-list" class="order-list"></ul>
           <dl class="order-sums">
             <div><dt>타일 수</dt><dd id="draft-tiles">0장</dd></div>
@@ -46,7 +49,11 @@
           </dl>
           <div class="order-buttons">
             <a class="order-btn make" href="{{ url_for('plan_page') }}">시공 계획</a>
-            <button id="order-ok" class="order-btn ok" type="button" disabled>확인</button>
+            <button id="order-ok" class="order-btn ok" type="button" disabled title="주문을 저장하고 주문번호를 받아요. 로봇은 움직이지 않아요.">주문 확정</button>
+          </div>
+          <div class="order-buttons draft-del">
+            <button id="draft-remove-checked" class="order-btn del" type="button" disabled>고른 것 지우기</button>
+            <button id="draft-clear" class="order-btn del" type="button" disabled>모두 비우기</button>
           </div>
         </aside>
       </div>
@@ -62,14 +69,16 @@
             <div><dt>타일 수</dt><dd id="side-tiles">–</dd></div>
             <div><dt>자를 선</dt><dd id="side-lines">–</dd></div>
           </dl>
-          <button id="to-run" class="order-btn ok" type="button">기계 작업 보기</button>
+          <button id="to-run" class="order-btn ok" type="button" title="③ 재단 화면으로 넘어가요. 누르기만 해서는 로봇이 움직이지 않아요.">재단 화면으로 →</button>
+          <p class="order-hint to-run-hint">③에서 타일을 지그에 올리고 버튼을 눌러야 로봇이 움직여요.</p>
+          <button id="order-delete" class="order-btn del" type="button" title="주문을 지워요. 재단 기록은 남아요.">주문 삭제</button>
         </aside>
       </div>
 
       <!-- ③ 기계 작업: 작업 시작 = 지금 타일 1장을 로봇에 보냄(실제 재단, 12-16), 타일 상태는 서버 DB 기준 -->
       <div id="pane-run" class="order-pane pane-run" role="tabpanel" hidden>
         <section class="order-box run-main">
-          <div class="order-box-head"><h2 id="run-title">지금 자를 타일</h2><span class="order-hint">타일을 지그에 올리고 작업 시작 · 실제로 재단해요</span></div>
+          <div class="order-box-head"><h2 id="run-title">지금 자를 타일</h2><span class="order-hint">아래 두 버튼만 로봇을 움직여요 · 실제로 재단해요</span></div>
           <div class="run-steps"><span>타일 올리기</span><span>재단</span><span class="pending" title="옮기기 기능은 준비 중이에요">옮기기 (준비 중)</span><span>다음 타일</span></div>
           <div id="run-now" class="run-now">
             <svg id="run-tile" class="order-tile" viewBox="-8 -8 166 166" aria-hidden="true"></svg>
@@ -90,14 +99,15 @@
           </div>
           <div class="run-foot">
             <span id="robot-link" class="link">로봇 확인 중</span>
-            <button id="run-start" class="run-start" type="button">작업 시작</button>
-            <button id="run-auto" class="run-start run-auto" type="button" title="공급소 자재 → 지그 정중앙 → 절단 → 조각 옮기기 (12-17 로컬 환경)">자동 공정</button>
+            <button id="run-start" class="run-start" type="button">선만 재단</button>
+            <button id="run-auto" class="run-start run-auto" type="button" title="공급소 자재 → 지그 정중앙 → 절단 → 조각 옮기기 (12-17 로컬 환경)">자동 공정 (놓기~옮기기)</button>
           </div>
         </section>
         <aside class="order-box run-side">
           <div class="order-box-head"><h2>이 주문의 타일</h2><span id="run-count" class="order-hint"></span></div>
           <div class="run-bar"><i id="run-bar"></i></div>
           <ul id="run-list" class="run-list"></ul>
+          <button id="order-delete-run" class="order-btn del" type="button" title="주문을 지워요. 재단 기록은 남아요.">주문 삭제</button>
         </aside>
       </div>
     </section>

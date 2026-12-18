@@ -33,6 +33,10 @@ from DSR_ROBOT2 import (wait, get_tool, get_tcp, get_current_posx, get_tool_forc
                         DR_BASE, DR_AXIS_Z, DR_MV_MOD_REL, DR_QSTOP)
 from DR_common2 import posx
 import DSR_ROBOT2 as dr
+import os as _os, sys as _sys   # 12-18 통합: 드라이버 요청 시간 제한·종료 시 멈춤(dsr_guard) — 답 하나가 사라져도 끝없이 멈추지 않게
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "cutter", "logic"))
+import safety as _safety
+_safety.attach(node)
 stop_cli = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")   # DRL 함수 없음 (승인됨)
 for cli in (dr._ros2_get_current_tool, dr._ros2_get_current_tcp, dr._ros2_get_current_posx, dr._ros2_get_tool_force,
             dr._ros2_set_user_cart_coord2, dr._ros2_coord_transform, dr._ros2_change_operation_speed, dr._ros2_movel,

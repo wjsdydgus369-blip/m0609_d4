@@ -32,6 +32,7 @@ import DR_init
 
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))
+import grip_memory   # 12-18: 그리퍼 마지막 명령 기억
 from params import (MATERIAL_CONTACT_DN, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, TOOL_NAME, PAD_TCP_NAME, MATERIAL_APPROACH_ABOVE, MATERIAL_LIFT_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, PAD_CHUNK, PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX,
                     PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC,
@@ -94,8 +95,13 @@ if HELD:
         print(f"중단: --held인데 그리퍼가 닫힘이 아님(닫기 {DO_C}/열기 {DO_O})"); rclpy.shutdown(); sys.exit(1)
     if TCP0 != PAD_TCP_NAME:
         print(f"중단: --held인데 TCP가 {TCP0!r} (쥘 때 쓴 {PAD_TCP_NAME}여야 함)"); rclpy.shutdown(); sys.exit(1)
-elif DO_C == 1 and DO_O == 0:   # auto_process.py와 같은 판단: 닫기 출력만 켜짐 = 공구를 쥠 → 열면 떨어지므로 움직이지 않는다
-    print(f"중단: 그리퍼가 닫힘(공구를 쥠, TCP {TCP0!r}) → 쥔 공구를 제자리에 놓은 뒤 다시 (auto_process.py --put-tool)"); rclpy.shutdown(); sys.exit(1)
+else:   # auto_process.py와 같은 판단(12-18 통합본 수정: 출력 0/0이면 마지막 그리퍼 명령 기록으로, grip_memory.decide)
+    GRIP, GRIP_WHY = grip_memory.decide(DO_C, DO_O)
+    print(f"그리퍼 판단: {GRIP_WHY}", flush=True)
+    if GRIP == "close":   # 공구를 쥠 → 열면 떨어지므로 움직이지 않는다
+        print(f"중단: 그리퍼가 닫힘(공구를 쥠, TCP {TCP0!r}) → 쥔 공구를 제자리에 놓은 뒤 다시 (auto_process.py --put-tool)"); rclpy.shutdown(); sys.exit(1)
+    if GRIP != "open":   # 모름 → 열지 않는다
+        print(f"중단: 쥔 것이 있는지 모름({GRIP_WHY}) → 화면이나 TP에서 그리퍼를 한 번 열거나 닫은 뒤 다시"); rclpy.shutdown(); sys.exit(1)
 set_robot_mode(ROBOT_MODE_MANUAL)       # 공구·TCP 설정은 수동 모드에서
 wait(0.5)
 rt = set_tool(TOOL_NAME)
@@ -152,6 +158,7 @@ while True:
         if r != 0:
             result = f"above_{r}"; break
         o1, o2 = set_digital_output(DO_CLOSE, OFF), set_digital_output(DO_OPEN, ON)
+        grip_memory.save("open", "material_grip 집기 전 열기")
         wait(GRIP_PULSE_S)
         g1, g2 = get_digital_output(DO_CLOSE), get_digital_output(DO_OPEN)
         print(f"  그리퍼 열기: 출력 {DO_CLOSE}번 OFF {o1}, {DO_OPEN}번 ON {o2} → 읽은 값 {g1}/{g2}")
@@ -196,6 +203,7 @@ while True:
             result = f"down_short_z{q[2]:.2f}"; break
         # 3-4) 닫기 → 곧게 50mm 올림 (출력은 켠 채로 둔다 → 다음 실행이 열림·닫힘을 읽는다)
         r1, r2 = set_digital_output(DO_OPEN, OFF), set_digital_output(DO_CLOSE, ON)
+        grip_memory.save("close", "material_grip 자재 집기")
         wait(GRIP_PULSE_S)
         wait(TOOL_SETTLE_S)
         g1, g2 = get_digital_output(DO_CLOSE), get_digital_output(DO_OPEN)
@@ -268,6 +276,7 @@ while True:
     if hit == "stop_failed":
         result = "stop_failed"; break
     o1, o2 = set_digital_output(DO_CLOSE, OFF), set_digital_output(DO_OPEN, ON)
+    grip_memory.save("open", "material_grip 자재 놓기")
     wait(GRIP_PULSE_S)
     GRIPPED = False
     print(f"  그리퍼 열기(놓음): 출력 {DO_CLOSE}번 OFF {o1}, {DO_OPEN}번 ON {o2} → 읽은 값 {get_digital_output(DO_CLOSE)}/{get_digital_output(DO_OPEN)}, {MATERIAL_RELEASE_WAIT_S:g}초 대기", flush=True)

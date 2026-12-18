@@ -36,6 +36,7 @@ HOME_J_TOL = 1.0                                   # 도착 판정: 관절마다
 HOME_SRV_WAIT_S = 10.0                             # 드라이버 서비스를 이만큼만 기다린다 → 안 보이면 움직이지 않고 끝냄(종료 1)
 HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]   # 칼날 방향 0도 기준 관절 (팀원 blade_direction.py HOME_DEG와 같음). 방향 계산 전용(blade.py, line_follow.py) — 돌아갈 홈 자세는 positions.HOME_POSJ 하나만 쓴다(12-18)
 MIN_DOWN = 0.7                         # 공구 z축 아래 성분 −cos(b) 최소 (팀원 MIN_DOWNWARD와 같음)
+BLADE_SIDE_MM = 0.0                    # 칼끝 옆 어긋남 보정 mm. 12-18 사용자: 기본 끔(TP에서 knife_tmp TCP를 고칠 수도 있어 두 번 들어가지 않게). 8선 잰 뒤 TCP를 고치지 않기로 하면 0.9(12-17 대각선 한 쌍 실측: 칼끝이 진행 방향 왼쪽으로 약 0.9mm). line_cut이 끄는 경로를 진행 방향 오른쪽으로 옮긴다. 0 = 끔
 ROT_TOL = 1.0                          # 회전 뒤 칼날 방향 허용 오차 도
 # ── RLS 소재 추정 (2026-12-17 측정 묶음 RLS_폼보드_기준_1차: 힘 = k × 깊이^0.29, 망각 0.95). 경고만 하고 멈추지 않는다 ──
 RLS_A = 0.29                           # 깊이 지수 (폼보드 22패스로 맞춘 값. 데코타일에는 잘 안 맞음)
@@ -55,6 +56,15 @@ KICK_BACK = 1.0                        # 가장 멀리 간 곳에서 진행 반�
 PAD_STOP_FZ_MAX = 40.0                 # 그때(정지 응답 없음, 남은 ≤PAD_CHUNK mm를 더 누름) 수직 힘 변화 허용 N. 넘으면 중단. 수평은 PAD_SIDE_MAX 그대로
 PAD_STOP_SETTLE_S = 2.0                # 접촉 찾기에서 move_stop 응답이 없을 때 남은 동작(최대 PAD_CHUNK mm)이 끝나기를 기다리는 시간 s
 STOP_TRIES, STOP_WAIT = 3, 1.0         # move_stop 시도 횟수, 한 번 응답 기다리는 초
+# ── 드라이버 요청 시간 제한 (dsr_guard.py, 2026-12-18 "요청이 자꾸 안 옴"). 읽기 답은 보통 1~3ms(웹 12-11 측정) ──
+DSR_READ_TIMEOUT_S, DSR_READ_TRIES = 0.5, 4    # 읽기(get_·check_): 0.5초씩 4번 = 최대 2초 뒤 정지 (끌기 중 힘 감시가 2초 넘게 멈추지 않게)
+DSR_MOVING_READ_TIMEOUT_S, DSR_MOVING_READ_TRIES = 0.15, 6   # 끌기·접촉 찾기(amovel) 중 읽기: 한 번 0.15초(감시 루프 한 바퀴 30~70ms의 2배 넘게). 모의 시험: 0.5초면 접촉 찾기가 매트를 1.7mm 더 누름
+DSR_SET_TIMEOUT_S, DSR_SET_TRIES = 5.0, 3      # 설정(set_tool·set_robot_mode·change_operation_speed·순응 등): 5초씩 3번
+DSR_MOTION_TIMEOUT_S = 120.0                   # 동기 이동(movel·movej): 다시 보내지 않고 이만큼까지 기다림 (가장 느린 홈 관절 이동도 1분 안)
+DSR_RECOVER_S = float(__import__('os').environ.get('DSR_RECOVER_S', '180'))                          # 12-18 "무조건 움직이게": 위 횟수를 다 써도 끝내지 않고 클라이언트를 새로 만들어(재연결) 이만큼 더 다시 보냄. 그래도 답이 없으면 드라이버가 죽은 것 → 정지·종료 6
+DSR_MOTION_RESEND = 2                          # 이동 답이 사라지고 로봇이 가다가 멈춰 대기 상태(1)면 목표(절대 좌표)로 이만큼까지 다시 보냄. 보호 정지 등(대기 상태 아님)이면 다시 보내지 않음
+GUARD_PASS_RESUME = 3                          # 끌기 중 읽기 답이 끊겨 칼을 세웠으면(감시 없이 가지 않게) 답이 돌아온 뒤 그 자리에서 연장 끝점까지 이어 끄는 횟수(cut_pass)
+DSR_ASYNC_TIMEOUT_S = 1.0                      # 비동기 이동(amovel) 요청의 답(보통 바로 옴). 늦으면 로봇에게 직접 물어 판단(dsr_guard)
 
 # ───────── 집어 옮기기 (흡착 그리퍼, 2026-12-17 사용자. 지금은 젠가로 묘사, test/pick_place.py) ─────────
 PAD_TCP_NAME = "GripperDA_v2"          # 흡착 그리퍼(젠가)를 쥐고 있을 때 TCP 이름 (사용자 지정). pick_place.py가 시작할 때 set_tcp로 바꾼다
@@ -73,8 +83,10 @@ PLACE_STACK_ABOVE = 5.0                # 다음 조각 놓기: 앞 조각이 닿
 # ───────── 작업 순서 (test/task_cut_sort.py, 2026-12-17) ─────────
 DO_CLOSE, DO_OPEN = 1, 2               # 그리퍼(RG2) 출력: 1 ON = 닫기, 2 ON = 열기 (사용자). 1초 켰다 끈다(웹 그리퍼 버튼과 같음)
 GRIP_PULSE_S = 1.0                     # 그리퍼 출력을 켠 뒤 다 움직일 때까지 기다리는 시간 s (12-17: 출력은 켠 채로 둔다 → 열림·닫힘을 읽을 수 있음)
-REQ_TIMEOUT_S, REQ_TRIES = 5.0, 3   # 요청 감시(safety.watch): 드라이버 요청의 답을 이만큼 초 기다리고, 없으면 버리고 다시 보내는 횟수. 끝내 없으면 정지 후 종료 5 (12-18 사용자 지시: 웹 robot_monitor 방식을 자동 공정 전체에 적용. 오늘 통신 지연 최대 3.2초 → 5초)
-MOVE_CHECK_S, MOVE_IDLE_CHECKS = 5.0, 2   # 끝나야 답이 오는 이동(movel·movej·mwait): 이만큼 초마다 답이 없으면 check_motion으로 로봇이 멈췄는지 보고, 멈춤이 이 횟수 이어지면 상태 1(대기)일 때 도착으로 보고 진행
+WEB_URL = "http://172.24.1.190:5000"   # 재단 기록을 보낼 웹 서버(db_log.push, 12-18 사용자 "작업할 때 웹 DB에도 동시에 쌓이게"). 빈 글자면 안 보냄
+PUSH_TIMEOUT_S = 3.0                    # 웹 서버로 보내기 한 번의 시간 제한 s. 못 보내면 cut_log.db에 '안 보냄'으로 남겨 두고 다음 실행 때 다시
+PUSH_LIMIT = 20                         # 한 번에 보낼 기록 수(밀린 기록이 많을 때 재단 끝이 길어지지 않게). 전부: python3 db_log.py --push
+FIRST_CALL_TIMEOUT_S, FIRST_CALL_TRIES = 5.0, 3   # 첫 요청(로봇 상태 읽기)의 답을 이만큼 초 기다리고, 안 오면 다시 보내는 횟수 (12-18 12:07 자동 공정 뒤 첫 절단이 첫 요청에서 40초 멈춤 → 사용자 승인)
 FIRST_CALL_WAIT_S = 3.0                # 서비스가 보인 뒤 첫 요청 전에 기다리는 시간 s (12-17 측정: 기다림 없이 11회 중 1회 무응답, 3초 기다리면 6회 모두 응답)
 APPROACH_ABOVE = 50.0                  # 공구·자재·조각에 다가갈 때 목표 높이 위 이만큼(mm)에서 곧게 내려간다 (2026-12-17 사용자 "50mm 위에서 접근")
 MATERIAL_APPROACH_ABOVE = 50.0   # 12-18 11:3x 사용자 "z 50mm 위에서 내려오는 것만" (전 30)          # 서 있는 자재 집기(material_grip.py): 집을 점 위 이만큼에서 곧게 내려온다 (2026-12-18 사용자 "잡을 위치의 30mm 위에서 내려오게")

@@ -329,6 +329,8 @@ def create_app():
 
     from robot_monitor import monitor as robot
     robot.on_event = log_robot_event
+    from safe_arm_link import is_running as _local_task_running
+    robot.local_busy = _local_task_running   # 12-18: 작업 중이면 모니터 읽기를 줄인다
 
     @app.errorhandler(HTTPException)
     def json_error(error):
@@ -467,6 +469,16 @@ def create_app():
         except Exception as error:   # 계산 실패가 주문을 막지 않게
             print(f"[order.py] #{order_id} 경로 비교 실패: {error}")
 
+    @app.get("/api/orders")
+    def order_list():
+        """최근 주문 목록 (12-18: 탭을 닫거나 다른 PC에서 열어도 주문서 ①에서 다시 열 수 있게). 타일 수·완료 수 포함."""
+        connection = database()
+        rows = connection.execute(
+            """SELECT o.order_id, o.created_at, o.status, o.material_key, o.total_tiles, o.note,
+                      (SELECT count(DISTINCT b.sheet_no) FROM cut_batches b WHERE b.order_id = o.order_id AND b.status = 'completed') AS done
+               FROM orders o ORDER BY o.order_id DESC LIMIT 30""").fetchall()
+        return {"orders": [dict(row) for row in rows]}
+
     @app.get("/api/orders/<int:order_id>")
     def order_detail(order_id):
         connection = database()
@@ -476,6 +488,61 @@ def create_app():
         items = connection.execute("SELECT item_no, name, qty FROM order_items WHERE order_id = ? ORDER BY item_no",
                                    (order_id,)).fetchall()
         return {**dict(row), "items": [dict(item) for item in items], "tiles": order_tiles(connection, order_id)}
+
+    @app.delete("/api/orders/<int:order_id>")
+    def delete_order(order_id):
+        """주문 삭제 (12-18 사용자 "주문서 페이지에서 삭제 버튼"). 화면이 확인을 한 번 받은 뒤 부른다.
+        지우는 것: 주문(orders)과 그 품목·판·사람 결과(order_items, sheets, parts — ON DELETE CASCADE).
+        남기는 것: 재단 기록(cut_batches, strokes, 패스·힘·RLS 등). 묶음과 선의 order_id만 비워 두어(NULL) 작업 페이지 기록처럼 남는다.
+        막는 것: 이 주문의 판이 지금 로봇에서 재단 중이면 409(끝나거나 멈춘 뒤 지움)."""
+        from safe_arm_link import is_running
+        connection = database()
+        row = connection.execute("SELECT order_id FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        if row is None:
+            abort(404, description=f"#{order_id} 주문이 없어요.")
+        busy = connection.execute("SELECT count(*) FROM cut_batches WHERE order_id = ? AND status IN ('queued', 'running')",
+                                  (order_id,)).fetchone()[0]
+        if busy and is_running():
+            abort(409, description=f"#{order_id} 주문의 타일을 지금 재단하는 중이에요. 끝나거나 멈춘 뒤 지우세요.")
+        with connection:
+            kept = connection.execute("SELECT count(*) FROM strokes WHERE order_id = ?", (order_id,)).fetchone()[0]
+            connection.execute("UPDATE strokes SET order_id = NULL WHERE order_id = ?", (order_id,))
+            connection.execute("UPDATE cut_batches SET order_id = NULL WHERE order_id = ?", (order_id,))
+            connection.execute("DELETE FROM orders WHERE order_id = ?", (order_id,))
+        return {"deleted": order_id, "kept_strokes": kept}
+
+    @app.delete("/api/orders/<int:order_id>/tiles/<int:tile_no>")
+    def delete_order_tile(order_id, tile_no):
+        """주문에서 타일 1장 빼기 (12-18 사용자 "대기열 삭제 버튼이 없는데 … 다른 부분도"). 화면이 확인을 받은 뒤 부른다.
+        뺄 수 있는 것: 아직 한 번도 작업하지 않은 타일, 그리고 그 뒤 타일도 모두 작업 전일 때(판 번호를 뒤에서 당겨 매기므로
+        이미 작업한 판의 번호·재단 기록은 그대로). 주문의 마지막 1장은 빼지 않고 "주문 삭제"로 지운다(409).
+        바꾸는 것: 그 품목 장수 1 줄이기(1장이면 품목 지우기), 뺀 번호부터 뒤 판(sheets·parts)을 다시 만들기, 주문 타일 수 1 줄이기."""
+        connection = database()
+        row = connection.execute("SELECT order_id, total_tiles FROM orders WHERE order_id = ?", (order_id,)).fetchone()
+        if row is None:
+            abort(404, description=f"#{order_id} 주문이 없어요.")
+        sequence = cutcell.order_sequence(connection, order_id)
+        if not 1 <= tile_no <= len(sequence):
+            abort(404, description=f"#{order_id} 주문에 {tile_no}번 타일이 없어요.")
+        if len(sequence) == 1:
+            abort(409, description="주문에 타일이 1장만 남았어요. 주문을 지우려면 \"주문 삭제\"를 누르세요.")
+        started = connection.execute("SELECT min(sheet_no) FROM cut_batches WHERE order_id = ? AND sheet_no >= ?",
+                                     (order_id, tile_no)).fetchone()[0]
+        if started is not None:
+            abort(409, description=f"{started}번 타일을 이미 작업했어요. 작업한 타일과 그 앞 타일은 뺄 수 없어요.")
+        item_no, name = sequence[tile_no - 1][0], sequence[tile_no - 1][1]
+        with connection:
+            qty = connection.execute("SELECT qty FROM order_items WHERE order_id = ? AND item_no = ?", (order_id, item_no)).fetchone()[0]
+            if qty > 1:
+                connection.execute("UPDATE order_items SET qty = qty - 1 WHERE order_id = ? AND item_no = ?", (order_id, item_no))
+            else:
+                connection.execute("DELETE FROM order_items WHERE order_id = ? AND item_no = ?", (order_id, item_no))
+            connection.execute("DELETE FROM sheets WHERE order_id = ? AND sheet_no >= ?", (order_id, tile_no))   # parts는 CASCADE
+            cutcell.make_sheets(connection, order_id, from_sheet=tile_no)
+            connection.execute("UPDATE orders SET total_tiles = ? WHERE order_id = ?", (len(sequence) - 1, order_id))
+        import threading
+        threading.Thread(target=fill_paths_safely, args=(order_id,), daemon=True).start()
+        return {"order_id": order_id, "removed": tile_no, "name": name, "total_tiles": len(sequence) - 1}
 
     def order_tiles(connection, order_id):
         """판(타일)마다 상태: 그 판의 마지막 묶음 상태. 묶음이 없으면 waiting.
@@ -588,7 +655,9 @@ def create_app():
         age = monitor.snapshot()["joints_age_s"]
         from safe_arm_link import kickback_lock
         return {"robot_connected": age is not None and age <= ROBOT_SIGNAL_MAX_AGE_S, "stage": current_stage(),
-                "kickback_lock": kickback_lock()}
+                "kickback_lock": kickback_lock(),
+                # 12-18: 로봇 작업 중인지(이 웹 또는 다른 PC·터미널). 화면이 시작 버튼을 끄고 이유를 보여 준다
+                "busy": monitor.busy(), "task_nodes": list(monitor.task_nodes)}
 
     # 작업 페이지 아래 진행 막대(준비·재단·옮기기·완료·중단): 가장 최근 묶음 상태로 정한다.
     # 옮기기는 옮기기 스크립트가 아직 없어서 켜지지 않는다(팀원 스크립트 기다림, 12-16).
@@ -609,6 +678,10 @@ def create_app():
         if action not in ("open", "close"):
             abort(400, description="action은 open 또는 close여야 해요.")
         from robot_monitor import monitor
+        # 12-18 태스크 간섭: 작업 중 그리퍼를 바꾸면 쥔 칼·흡착판을 놓칠 수 있다. 막지는 않고(12-16 사용자 결정: 재단 중에도 허용)
+        #   force: true로 한 번 더 확인받는다. 화면이 409 busy_confirm을 받으면 확인 창을 띄운다.
+        if monitor.busy() and body.get("force") is not True:
+            return {"error": "로봇 작업 중이에요. 지금 그리퍼를 바꾸면 쥔 공구를 놓칠 수 있어요.", "busy_confirm": True}, 409
         ok, why, busy = monitor.gripper(action)
         if busy:
             abort(409, description=why)

@@ -16,7 +16,7 @@ Doosan M0609 + OnRobot RG2(칼 쥠)로 소재를 자르는 로봇팔(그리퍼) 
 │   ├── arm/                     로봇팔 (ROS2 워크스페이스)
 │   │   └── src/
 │   │       ├── cutter/cutter/logic/       재단 실행 코드: line_cut.py(실행부, 웹 HMI가 실행) + 모듈 safety·frame·blade·contact·cut_pass·record·mat_state·db_log(재단 기록 DB), 값 params·materials·positions. order.py = 여러 선의 재단 순서·방향 계산(로봇 안 움직임). home.py = 홈 후퇴(./safe_arm.sh home)
-│   │       ├── cutter/test/               시험 코드: cut_force_dsr.py(힘 측정), place_pad.py, line_follow.py, jig_tour.py, mat_frame.py, frame_x3_probe.py, rz_turn_test.py, cut_force_ros2.py(옛 버전)
+│   │       ├── cutter/test/               시험 코드: cut_force_dsr.py(힘 측정), place_pad.py, line_follow.py(공중 선 따라가기), jig_tour.py(공중 위치 확인), order_check.py(재단 순서 계산 확인), pick_place.py(집어 옮기기), auto_process.py(자동 공정: 자재 놓기 → 절단 → 공구 바꾸기 → 조각 옮기기), material_grip.py(자재 집기 → 기울여 지그에 놓기 → 홈)
 │   │       └── cutter/logs/               재단 기록 CSV, 재단 기록 DB(cut_log.db), 웹 실행 로그, mat_state.json, jig_frame.json
 └── ws_dsr/                      두산 드라이버 워크스페이스 (별도 설치, 2장)
 ```
@@ -93,6 +93,25 @@ chmod +x safe_arm.sh
 ./safe_arm.sh stop                                      # 정지: move_stop만 보낸다
 ./safe_arm.sh home                                      # 홈 후퇴: z를 140까지 천천히 든 뒤 홈 자세(positions.HOME_POSJ)로 천천히. 홈 값이 없으면 움직이지 않음(종료 1)
 ```
+
+### 3-1. 로그 보기 (디스커버리 서버, 12-18)
+
+로봇이 도는 동안 **다른 터미널이나 다른 PC**에서 드라이버 로그와 safe_arm 스크립트 출력을 한곳에서 본다. 같은 `config.env`(도메인·디스커버리 서버)만 맞으면 어느 PC든 된다.
+```bash
+./safe_arm.sh logs                    # 전부: 드라이버 /rosout + 스크립트 출력(safe_arm.*) + 로봇 알람(/dsr01/error)
+./safe_arm.sh logs --guard            # "요청이 안 옴" 볼 때: DSR_GUARD·다시 보냄·재연결·중단 + 드라이버 경고만
+./safe_arm.sh logs --level=warn       # 경고·오류만
+./safe_arm.sh logs --alive            # 10초마다 관절 신호 Hz (서비스 답이 없을 때 드라이버가 살아 있는지 구분)
+./safe_arm.sh logs --nodes            # 지금 보이는 노드(드라이버·스크립트)만 보고 끝냄
+./safe_arm.sh logs --server=172.24.0.149:11811   # config.env와 다른 서버로
+./safe_arm.sh logs --node=dsr_controller2 --grep="timeout|fail"
+```
+- 보는 쪽은 **구독만** 한다. 드라이버에 서비스 요청을 하나도 보내지 않으므로 로봇 요청 줄에 끼어들지 않는다. `--alive`의 관절 신호도 BEST_EFFORT·depth 1이라 드라이버가 기다리지 않는다(기본은 안 받음).
+- 스크립트 쪽(`cutter/logic/log_relay.py`): `dsr_guard.install`이 불리는 모든 스크립트(cut, home, auto_process, jig_tour 등. 웹이 실행한 것도)가 터미널 출력은 그대로 두고 같은 줄을 `/rosout`에 이름 `safe_arm.<노드>`로 낸다. print는 큐에 넣기만 하고 발행은 따로 도는 스레드가 해서 끌기 루프가 늦어지지 않는다. 큐가 차면 줄을 버린다. 끄기: `LOG_RELAY=0`.
+- 수준은 글로 정한다: `중단`·`GUARD_STOP`·`Traceback` 등 = ERROR, `답 없음`·`다시 보냄`·`재연결`·`ANOMALY`·`실패` 등 = WARN, 나머지 INFO. 끝 요약 `DSR_GUARD 요청 N번, 다시 보냄 M번…`은 다시 보냄·재연결이 0이면 INFO.
+- 본 줄은 `arm/src/cutter/logs/rosout_YYYYMMDD.log`에 덧붙인다(`--no-save`로 끔). 노드가 사라지면(드라이버가 죽으면) 한 줄 알린다. Ctrl+C로 끝내면 이름별 줄 수와 다시 보냄·재연결·중단 횟수를 요약한다.
+- ROS 명령으로도 볼 수 있다: `ros2 topic echo /rosout --no-daemon` (디스커버리 서버를 쓰면 `ROS_SUPER_CLIENT=TRUE`).
+- 못 받는 것: 스크립트가 dsr_guard를 걸기 전에 찍은 처음 몇 줄(소재·인자 확인), 이미 끝난 스크립트의 줄(→ 웹 로그 파일이나 `rosout_*.log`). 드라이버 로그는 드라이버가 `/rosout`에 내는 만큼만 보인다.
 
 ---
 

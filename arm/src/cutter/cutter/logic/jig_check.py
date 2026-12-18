@@ -10,9 +10,64 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from positions import JIG_KEEPOUT, JIG_MARGIN, MATERIAL, PLUNGE_STOP, PLUNGE_BACK
+from positions import JIG_KEEPOUT, JIG_MARGIN, MATERIAL, PLUNGE_STOP, PLUNGE_BACK, INNER_END
+import edge
 
 PLUNGE_MIN = PLUNGE_STOP + PLUNGE_BACK + 5.0   # line_cut --plunge가 받는 가장 짧은 선 mm (line_cut.py와 같은 값)
+END_RUN_MAX = PLUNGE_STOP + PLUNGE_BACK         # 12-18: 선 자체가 지그 여유 구역에 들어가도 되는 길이(끝에서부터). 이보다 길면 칼이 지그 옆을 따라감
+
+
+def _blocked_at(px, py, keepout, margin, mat_w, mat_h):
+    for a, b, c, d in keepout:
+        if b == d:
+            lo, hi = min(a, c), max(a, c)
+            if ((lo <= 0 or px >= lo - margin) and (hi >= mat_w or px <= hi + margin)
+                    and (py >= -margin if b == 0 else py <= b + margin)):
+                return (a, b, c, d)
+        else:
+            lo, hi = min(b, d), max(b, d)
+            if ((lo <= -mat_h or py >= lo - margin) and (hi >= 0 or py <= hi + margin)
+                    and (px <= margin if a == 0 else px >= a - margin)):
+                return (a, b, c, d)
+    return None
+
+
+def body_runs(x1, y1, x2, y2, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None, margin=None):
+    """선 자체(앞당김·연장 빼고)가 지그 여유 구역에 드는 구간들 [(시작 s, 끝 s)] mm (12-18, 0.5mm 간격)."""
+    keepout = JIG_KEEPOUT if keepout is None else keepout
+    margin = JIG_MARGIN if margin is None else margin
+    L = math.hypot(x2 - x1, y2 - y1)
+    n = max(1, int(L / 0.5))
+    runs, cur = [], None
+    for i in range(n + 1):
+        s = L * i / n
+        inside = _blocked_at(x1 + (x2 - x1) * s / L, y1 + (y2 - y1) * s / L, keepout, margin, mat_w, mat_h) is not None
+        if inside and cur is None:
+            cur = [s, s]
+        elif inside:
+            cur[1] = s
+        elif cur is not None:
+            runs.append(tuple(cur)); cur = None
+    if cur is not None:
+        runs.append(tuple(cur))
+    return runs, L
+
+
+def why_blocked(x1, y1, x2, y2, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None, margin=None):
+    """양쪽 수직 내리기로도 못 자르는 이유(12-18), 자를 수 있으면 None.
+    - 선이 짧아 수직 내리기(끝점 PLUNGE_STOP 앞 멈춤 + PLUNGE_BACK 겹침)를 못 함
+    - 선 자체가 지그 여유 구역에 끝이 아닌 곳에서 들어감(칼이 지그를 지나감)
+    - 끝에서 들어간 구간이 END_RUN_MAX보다 김(지그 옆을 따라 긋게 됨)"""
+    runs, L = body_runs(x1, y1, x2, y2, mat_w, mat_h, keepout, margin)
+    if L <= PLUNGE_MIN:
+        return f"선 길이 {L:.1f}mm가 지그 쪽 수직 내리기에 너무 짧음(최소 {PLUNGE_MIN:g}mm)"
+    for a, b in runs:
+        at_end = a <= 0.5 or b >= L - 0.5
+        if not at_end:
+            return f"선 가운데({a:.0f}~{b:.0f}mm)가 지그 여유 구역을 지나감"
+        if b - a > END_RUN_MAX:
+            return f"선이 지그 옆을 {b - a:.0f}mm 따라감(끝에서 {END_RUN_MAX:g}mm까지만 됨)"
+    return None
 
 
 def hit(x1, y1, x2, y2, lead, over, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None, margin=None):
@@ -23,6 +78,11 @@ def hit(x1, y1, x2, y2, lead, over, mat_w=MATERIAL, mat_h=MATERIAL, keepout=None
     if L <= 0:
         return ("길이 0", x1, y1, None)
     ux, uy = (x2 - x1) / L, (y2 - y1) / L
+    if INNER_END == "auto" and keepout is JIG_KEEPOUT and margin == JIG_MARGIN:   # 안쪽 끝 예외(12-18, edge.py): line_cut이 연장하지 않을 끝은 그 구간을 보지 않는다
+        if lead > 0 and edge.end_reason(x2, y2, x1, y1, lead, mat_w, mat_h):
+            lead = 0.0
+        if over > 0 and edge.end_reason(x1, y1, x2, y2, over, mat_w, mat_h):
+            over = 0.0
     n1, n2, n3 = int(lead / 0.5) + 1, int(over / 0.5) + 1, int(L / 0.5) + 1
     pts = ([(0.0, "시작점"), (L, "끝점")]
            + [(-lead * i / n1, f"시작점 앞당김 {lead:g}mm 구간") for i in range(1, n1 + 1)]
@@ -49,8 +109,19 @@ def decide(x1, y1, x2, y2, lead, over, mat_w=MATERIAL, mat_h=MATERIAL, keepout=N
     양쪽 수직 내리기는 앞당김·연장 없이 선 위에서만 움직이므로 지그 검사를 하지 않는다(2026-12-17 사용자 결정, line_cut과 같음)"""
     if hit(x1, y1, x2, y2, lead, over, mat_w, mat_h, keepout, margin) is None:
         return "normal"
-    return "plunge" if math.hypot(x2 - x1, y2 - y1) > PLUNGE_MIN else "blocked"
+    # 12-18: 예전엔 길이만 봤다 → 지그 옆을 따라가는 선도 "plunge"가 되어 line_cut이 지그 검사 없이 그었다. 이제 선 자체도 본다
+    return "blocked" if why_blocked(x1, y1, x2, y2, mat_w, mat_h, keepout, margin) else "plunge"
 
+
+if __name__ == "__main__" and "--json" in sys.argv:   # 웹이 부름(12-18): stdin [[x1,y1,x2,y2], ...] 화면 좌표 → [{decision, why}]
+    import json
+    from positions import OVERRUN
+    out = []
+    for x1, y1, x2, y2 in json.load(sys.stdin):
+        d = decide(x1, -y1, x2, -y2, OVERRUN, OVERRUN)
+        out.append({"decision": d, "why": why_blocked(x1, -y1, x2, -y2) if d == "blocked" else None})
+    print(json.dumps(out, ensure_ascii=False))
+    sys.exit(0)
 
 if __name__ == "__main__":   # 확인용: jig_check.py x1 y1 x2 y2 [--hmi]  (앞당김·연장 = positions.OVERRUN)
     from positions import OVERRUN

@@ -6,8 +6,11 @@ DSR_ROBOT2 함수만 사용, def/class 없음. raw 서비스는 승인된 move_s
 
 사용: python3 auto_process.py --lines="x1,y1,x2,y2[,line_id];..." [--material=이름] [--batch=묶음] [--cut-vel=mm/s] [--check]
       [--cut-vel=mm/s]                     끌기 속도만 바꿔 line_cut.py에 그대로 넘김(웹 조건 튜닝 적용, 12-18). 범위는 params.CUT_VEL_RANGE
-      [--auto-plunge | --no-auto-plunge]   지그에 걸리는 선을 양쪽 수직 내리기로 자를지(기본 params.AUTO_PLUNGE). 끄면 걸리는 선이 있을 때 움직이기 전 중단
       [--no-supply]                        자재를 사람이 올려 둠(공급소 집기·지그 놓기 뺌)
+      [--tool-skip]                        (12-18, 기본 꺼짐) 선마다 line_cut이 공구 무게가 이미 맞으면 모드 전환을 건너뜀. 환경 변수 TOOL_SKIP=1도 같음
+      [--stop-on-fail]                     (12-18 저녁) 선·자재 단계가 실패하면 남은 작업을 그만둠(예전). 기본은 그 선을 LINE_RETRY(1)번 다시 한 뒤 건너뛰고 이어 감. FAIL_POLICY=abort도 같음
+      [--no-auto-plunge] [--no-order] [--no-abort-cleanup]  (12-18 오후 기본 켬, 환경 변수 AUTO_PLUNGE·CUT_ORDER·ABORT_CLEANUP=0으로도 끔)
+                                           지그에 걸리는 선 수직 내리기 / 재단 순서·방향 최적화 / 실패 뒤 공구 정리·홈
       python3 auto_process.py --probe-knife  커터칼 집는 자리 확인: (흡착 그리퍼를 쥐고 있으면 내려놓고) 빈 손으로 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
       python3 auto_process.py --grab-knife 커터칼 집기만: 빈 손일 때 커터칼 TCP로 바꾸고 보관 자리에서 집는다(흡착 그리퍼 자리로는 가지 않음). 무엇을 쥐고 있으면 움직이지 않음
       python3 auto_process.py --change     공구 바꾸기만: 쥔 공구를 그 자리에 놓고 다른 공구를 집는다(TCP도 바뀜). 빈 손이면 흡착 그리퍼를 집는다
@@ -39,7 +42,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGIC = os.path.join(HERE, "..", "cutter", "logic")
 LOGS = os.path.join(HERE, "..", "logs")
 sys.path.insert(0, LOGIC)
-from params import AUTO_PLUNGE as AUTO_PLUNGE_DEFAULT
+from params import AUTO_PLUNGE as AUTO_PLUNGE_DEFAULT   # 팀 7ea7fbd: params.AUTO_PLUNGE = False면 끔(--auto-plunge로 다시 켬)
 from params import (CUT_VEL_RANGE, PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_MIN_Z,
                     PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PAD_HOLD_S, PLACE_STACK_HOLD_S, PLACE_STACK_ABOVE,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, TOOL_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
@@ -63,13 +66,23 @@ except ValueError:
 PROBE = "probe-knife" in OPT            # 커터칼 집는 자리 확인: 빈 손으로 찍은 좌표까지 힘을 보며 내려가 그 자리에 멈춰 둔다(그리퍼는 건드리지 않음)
 PUT_ONLY = "put-tool" in OPT            # 쥔 공구를 제자리에 놓기만(사용자 12-17): 다른 공구는 집지 않는다
 GRAB_KNIFE = "grab-knife" in OPT        # 커터칼 집기만(사용자 12-17 19:4x "나이프 집기 코드 실행"): 빈 손 → 커터칼 TCP → 보관 자리에서 집기
+TOOL_SKIP = "tool-skip" in OPT or os.environ.get("TOOL_SKIP") == "1"
+# 12-18 오후 기본 켬(사용자 "옵튜나·RLS·이상탐지·예외처리 다 적용"). 끄려면 --no-… 옵션 또는 환경 변수 =0 (웹으로 돌릴 때는 웹을 그 환경 변수로 띄움)
+_on = lambda opt, env: "no-" + opt not in OPT and (opt in OPT or os.environ.get(env, "1") == "1")
+AUTO_PLUNGE = _on("auto-plunge", "AUTO_PLUNGE") and (AUTO_PLUNGE_DEFAULT or "auto-plunge" in OPT)       # 지그에 걸리는 선을 양쪽 수직 내리기로 자름 (끄면 그런 선이 있으면 시작 전 거부)
+CUT_ORDER = _on("order", "CUT_ORDER")                 # 재단 순서·방향 최적화 (끄면 받은 순서 그대로)
+ABORT_CLEANUP = _on("abort-cleanup", "ABORT_CLEANUP") # 절단·자재 단계 실패 뒤 공구 정리·홈 (끄면 올린 자리에서 멈춤). 킥백 잠금·정지 실패면 켜져 있어도 움직이지 않음
+# 12-18 저녁(사용자 "무조건 움직이게"): 선 하나가 실패해도 공정 전체를 끝내지 않는다.
+#   선 실패(재단 중 멈춤·밖에서 멈춤·드라이버 무응답) → 로봇이 대기 상태면 올려서 그 선을 LINE_RETRY번 다시 → 그래도 안 되면 건너뛰고 다음 단계.
+#   자재 단계 실패도 건너뛰고 다음으로. 멈추는 것: 킥백·힘 한계·정지 실패·로봇 대기 상태 아님(보호 정지 등)·신호(웹 비상정지)·공구/홈 단계 실패·그리퍼 상태 모름
+#   예전(실패하면 남은 작업 그만두고 공구 정리·홈)으로: --stop-on-fail 또는 FAIL_POLICY=abort
+FAIL_POLICY = "abort" if "stop-on-fail" in OPT or os.environ.get("FAIL_POLICY") == "abort" else "continue"
+LINE_RETRY = max(0, int(os.environ.get("LINE_RETRY", "1") or 0))
+DANGER = ("kickback", "side_force_limit", "z_force_limit", "stop_failed")   # line_cut 패스 결과 중 이것이면 다시 하지도 이어 가지도 않음
 CHANGE_ONLY = "change" in OPT or PROBE or PUT_ONLY or GRAB_KNIFE
 if not LINES and not CHANGE_ONLY:   # 선을 안 주면 고정 선(positions.AUTO_LINES, 사용자 12-17)
     LINES = [list(map(float, l)) for l in AUTO_LINES]
 SUPPLY = not CHANGE_ONLY and "no-supply" not in OPT
-AUTO_PLUNGE = AUTO_PLUNGE_DEFAULT or "auto-plunge" in OPT   # 지그에 걸리는 선을 양쪽 수직 내리기로 자름(12-18 옮김, 기본 params.AUTO_PLUNGE). --no-auto-plunge면 끔
-if "no-auto-plunge" in OPT:
-    AUTO_PLUNGE = False
 CUT_VEL_OPT = []                        # --cut-vel: 움직이기 전에 범위를 보고 line_cut.py에 그대로 넘긴다(12-18)
 if "cut-vel" in OPT:
     try:
@@ -143,30 +156,77 @@ for i0 in range(NX):
             PIECES[-1][2] = "skip"
 # 집는 순서(12-17 사용자): 지그 없는 쪽 조각부터 = 지그 블록에 닿는 변이 짧은 조각 먼저 (같으면 조각 번호 순)
 KEEP = [p for _, _, p in sorted((p[5], n, p) for n, p in enumerate(PIECES) if p[2] != "skip")]
+# 12-18 사용자 "데코타일은 바닥 종이를 자르지 않으니 중심점을 잡고 옮기게": 소재에 whole_move가 있으면(데코타일) 조각마다 집지 않고
+#   판 전체를 한 번 집어 통째로 쓸 부분 자리(KEEP_PLACE_XY)로 옮긴다. 집는 점 = 판 중심에서 가장 가까운, 칼 자국·가장자리에서 PAD_RADIUS 이상 떨어진 칸
+#   (흡착판이 칼 자국 위에 걸리면 공기가 새므로). 그런 칸이 없으면 칼 자국에서 가장 먼 칸. --pieces = 조각마다(예전), --whole-move = 어느 소재든 통째로
+WHOLE_MOVE = "pieces" not in OPT and ("whole-move" in OPT or bool(materials.MATERIALS[MAT_NAME].get("whole_move")))
+if WHOLE_MOVE and PIECES:
+    CX, CY = MAT_W / 2, MAT_H / 2
+    ok = [(math.hypot(i + 0.5 - CX, j + 0.5 - CY), i, j) for i in range(NX) for j in range(NY) if not CUT[i][j] and D[i][j] >= PAD_RADIUS]
+    if ok:
+        _, wi, wj = min(ok)
+    else:
+        _, wi, wj = max((D[i][j], i, j) for i in range(NX) for j in range(NY) if not CUT[i][j])
+    print(f"통째로 옮기기(소재 {MAT_NAME}): 조각 {len(PIECES)}개가 밑면 종이로 붙어 있음 → 판 중심 ({CX:g},{CY:g})에 가장 가까운 집는 점 화면 ({wi + 0.5:g},{wj + 0.5:g}),"
+          f" 중심에서 {math.hypot(wi + 0.5 - CX, wj + 0.5 - CY):.1f}mm, 칼 자국·가장자리까지 {D[wi][wj]:.1f}mm"
+          + ("" if ok else f" (흡착판 반지름 {PAD_RADIUS:g}mm보다 가까움 — 공기가 샐 수 있음)"), flush=True)
+    PIECES = [[wi + 0.5, wj + 0.5, "keep", float(MAT_W * MAT_H), D[wi][wj], 0]]
+    KEEP = list(PIECES)
 print("커터칼 집기만" if GRAB_KNIFE else "쥔 공구 제자리에 놓기만" if PUT_ONLY else "커터칼 집는 자리 확인" if PROBE else "공구 바꾸기만" if CHANGE_ONLY else f"자동 공정: 소재 {MAT_NAME}, 선 {len(LINES)}개 → 조각 {len(PIECES)}개 (집을 것 {len(KEEP)}, 부스러기 {len(PIECES) - len(KEEP)})")
 for k, (px, py, kind, area, clr, jig_len) in enumerate(PIECES):
     print(f"  조각 {k + 1}: 넓이 {area:.0f}mm², 집는 점 화면 ({px:g},{py:g}), 가장자리까지 {clr:.1f}mm, 지그에 닿는 변 {jig_len}mm"
           + (" → 부스러기, 안 집음" if kind == "skip" else (f" (흡착판 반지름 {PAD_RADIUS:g}mm보다 좁음 — 놓칠 수 있음)" if clr < PAD_RADIUS else "")))
 if KEEP:
     print("  집는 순서(지그 없는 쪽부터): " + " → ".join(f"조각 {PIECES.index(p) + 1}" for p in KEEP))
-# 지그 간섭 분기 (시연 묶음 12-17에서 옮김 12-18, 사용자 "지그 간섭 일어나면 분기 나누는 코드 실제 동작에 반영"):
-#   선마다 jig_check.decide → normal(그대로) | plunge(양쪽 수직 내리기, line_cut에 --auto-plunge를 넘김) | blocked(너무 짧아 못 자름 → 움직이기 전 중단).
-#   양쪽 수직 내리기 선은 같은 묶음 앞 선의 매트 높이를 다시 써야 하므로(폼보드는 칼로 윗면을 안 찾음) 첫 선은 지그에 안 걸리는 선으로 바꾼다
+# 재단 순서·방향 최적화 (2026-12-17 시연 준비): order.py(GTSP: OR-Tools 또는 최근접+2-opt)로 공중 이동·칼날 회전 시간이 가장 짧은 순서를 실제로 쓴다.
+#   선을 뒤집으면 앞당김 쪽이 바뀌므로, 뒤집은 선이 지그에 걸리는데 원래 방향은 안 걸리면 원래 방향으로 둔다. --no-order면 입력 순서 그대로
 import jig_check
+import grip_memory   # 12-18: 그리퍼 마지막 명령 기억 (팀 웹 1초 펄스 대응)
 from positions import OVERRUN
+if LINES and len(LINES) > 1 and CUT_ORDER and "no-order" not in OPT:
+    try:
+        import order as _order
+        _res = _order.plan([[l[0], -l[1], l[2], -l[3]] for l in LINES], limit=1.0)   # 화면 → 자재 좌표
+        _new = []
+        for o in _res["order"]:
+            src = LINES[o["line"] - 1]
+            x1, y1, x2, y2 = o["x1"], -o["y1"] + 0.0, o["x2"], -o["y2"] + 0.0
+            if o["reverse"] and jig_check.decide(x1, -y1, x2, -y2, OVERRUN, OVERRUN) != "normal" \
+                    and jig_check.decide(src[0], -src[1], src[2], -src[3], OVERRUN, OVERRUN) == "normal":
+                x1, y1, x2, y2 = src[:4]
+            _new.append([x1, y1, x2, y2] + src[4:])
+        _c = _res["compare"]
+        print(f"재단 순서 최적화({_res['method']}): 이동·회전 예상 {_c['input']['time_s']:.1f}초 → {_c[_res['method']]['time_s']:.1f}초, 순서 "
+              + " → ".join(f"{o['line']}{'(역)' if o['reverse'] else ''}" for o in _res["order"]))
+        LINES = _new
+    except Exception as e:   # 계산이 안 되면 입력 순서 그대로 자른다
+        print(f"재단 순서 최적화 건너뜀 (입력 순서 그대로): {e!r}")
+# 첫 선은 지그에 안 걸리는 선으로 (12-18): 양쪽 수직 내리기는 같은 묶음의 앞 선 매트 높이가 있어야 한다
+#   (팀 9cd9c4d: 폼보드는 칼로 윗면을 찾지 않음 → --mat-z·같은 --batch 없는 --plunge 거부). 모든 선이 걸리면 움직이기 전 중단
 _dec = [jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN) for l in LINES]
 if AUTO_PLUNGE and LINES and not CHANGE_ONLY and _dec[0] == "plunge" and not materials.MATERIALS[MAT_NAME].get("top_contact") and "mat-z" not in OPT:
     if "normal" not in _dec:
-        print(f"중단: 모든 선이 지그에 걸려 매트 높이를 먼저 찾을 선이 없음 ({MAT_NAME}은 칼로 윗면을 찾지 않음) → 지그에 안 걸리는 선을 하나 넣거나 --mat-z"); sys.exit(1)
-    _i = _dec.index("normal")
-    LINES.insert(0, LINES.pop(_i)); _dec.insert(0, _dec.pop(_i))
-    print(f"  첫 선을 {_i + 1}번째 선으로 바꿈: 양쪽 수직 내리기 선은 앞 선의 매트 높이를 다시 써야 해서")
-for l, _jd in zip(LINES, _dec):
+        # 12-18 사용자 "지그 쪽에서도 폼보드가 잘리게": 모든 선이 지그에 걸린 타일(예: KT-06)은 먼저 높이를 찾을 선이 없어 멈췄다
+        #   → 오늘 정상으로 끝난 선의 매트 높이(logs/mat_state.json, MAT_Z_MAX_AGE_H시간 안)를 쓴다. 없으면 예전처럼 움직이기 전 중단
+        import mat_state
+        MAT_Z_MAX_AGE_H = 8
+        _z = mat_state.last_ok(MAT_Z_MAX_AGE_H * 3600)
+        if _z is None:
+            print(f"중단: 모든 선이 지그에 걸려 매트 높이를 먼저 찾을 선이 없음 ({MAT_NAME}은 칼로 윗면을 찾지 않음), {MAT_Z_MAX_AGE_H}시간 안에 잰 매트 높이도 없음"
+                  " → 지그에 안 걸리는 선을 하나 넣거나 --mat-z"); sys.exit(1)
+        OPT["mat-z"] = f"{_z:.3f}"
+        print(f"  모든 선이 지그에 걸림 → 최근 정상 재단의 매트 높이 {_z:.2f}(지그 z, {MAT_Z_MAX_AGE_H}시간 안)를 써서 양쪽 수직 내리기로 자름")
+    else:
+        _i = _dec.index("normal")
+        LINES.insert(0, LINES.pop(_i))
+        print(f"  첫 선을 {_i + 1}번째 선으로 바꿈: 양쪽 수직 내리기 선은 앞 선의 매트 높이를 다시 써야 해서")
+for l in LINES:
+    _jd = jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN)
     if _jd != "normal":
         print(f"  선 ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}): 지그 간섭 → " + ("양쪽 수직 내리기(--plunge)로 자름" if _jd == "plunge" else "너무 짧아 자를 수 없음"))
-if not CHANGE_ONLY and not AUTO_PLUNGE and "plunge" in _dec:
-    print("중단: 지그에 걸리는 선이 있음 (움직이지 않음). 양쪽 수직 내리기로 자르려면 --auto-plunge 또는 params.AUTO_PLUNGE = True"); sys.exit(1)
-if not CHANGE_ONLY and "blocked" in _dec:
+if not CHANGE_ONLY and not AUTO_PLUNGE and any(jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN) == "plunge" for l in LINES):
+    print("중단: 지그에 걸리는 선이 있음 (움직이지 않음). 양쪽 수직 내리기가 꺼져 있음(--no-auto-plunge 또는 AUTO_PLUNGE=0)"); sys.exit(1)
+if not CHANGE_ONLY and any(jig_check.decide(l[0], -l[1], l[2], -l[3], OVERRUN, OVERRUN) == "blocked" for l in LINES):
     print("중단: 지그에 걸리고 양쪽 수직 내리기에도 짧은 선이 있음 (움직이지 않음)"); sys.exit(1)
 MISSING = [n for n, v in (("TOOL_KNIFE_STORE(커터칼 보관)", TOOL_KNIFE_STORE), ("TOOL_PAD_STORE(흡착 그리퍼 보관)", TOOL_PAD_STORE),
                           ("KEEP_PLACE_XY(쓸 부분 자리)", KEEP_PLACE_XY), ("MATERIAL_PICK_TOP(자재 집기)", MATERIAL_PICK_TOP))
@@ -201,12 +261,17 @@ TCP0 = get_tcp()
 DO_C, DO_O = get_digital_output(DO_CLOSE), get_digital_output(DO_OPEN)
 # 쥔 공구 판단 (사용자 12-17 "두 분기"): 닫기 출력만 켜짐 = 공구를 쥠 → TCP 이름으로 어느 공구인지(knife_tmp = 커터칼, GripperDA_v2 = 흡착 그리퍼).
 # 그 밖(열림, 둘 다 꺼짐 등) = 아무것도 안 쥠 → 집을 공구의 TCP로 바꾸고 집는다(자동 공정·공구 바꾸기 = 흡착 그리퍼 먼저: 자재부터 지그에 놓아야 자름)
-if DO_C == 1 and DO_O == 0:
+GRIP, GRIP_WHY = grip_memory.decide(DO_C, DO_O)   # 12-18 통합본 수정: 출력 0/0(팀 웹 1초 펄스 뒤)이면 마지막 그리퍼 명령 기록으로 판단
+print(f"그리퍼 판단: {GRIP_WHY} → {'닫힘(공구를 쥠)' if GRIP == 'close' else '열림(빈 손)' if GRIP == 'open' else '모름'}", flush=True)
+if GRIP == "close":
     if TCP0 not in (TCP_NAME, PAD_TCP_NAME):
         print(f"중단: 그리퍼는 닫힘(공구를 쥠)인데 TCP {TCP0!r}로는 어느 공구인지 모름 → TP에서 {TCP_NAME}(커터칼) 또는 {PAD_TCP_NAME}(흡착 그리퍼)를 고른 뒤 다시"); rclpy.shutdown(); sys.exit(1)
     HOLD = "pad" if TCP0 == PAD_TCP_NAME else "knife"
-else:
+elif GRIP == "open":   # 빈 손
     HOLD = "none"
+else:   # 12-18 예외 처리: 모르면 빈 손으로 보고 그리퍼를 열면 쥔 공구가 떨어진다 → 움직이지 않는다
+    print(f"중단: 공구를 쥐었는지 모름({GRIP_WHY}) → 화면이나 TP에서 그리퍼를 한 번 열거나 닫아 상태를 정한 뒤 다시 (움직이지 않음)")
+    rclpy.shutdown(); sys.exit(1)
 jig = frame.register_jig()
 if jig is None:
     rclpy.shutdown(); sys.exit(1)
@@ -272,6 +337,9 @@ print(f"STAGE 준비: 쥔 공구 {HOLD}(그리퍼 출력 닫기 {DO_C}/열기 {D
 
 # 5) 실행
 result, STAY = "ok", False
+HELD = HOLD    # 지금 쥔 공구 (공구 단계가 끝날 때마다 바뀜) → 중단 뒤 공구 정리에 쓴다
+ABORT = None   # 절단·자재 집기/놓기 실패로 남은 작업을 그만둔 단계 (2026-12-17 시연 준비)
+KICK_LOCK = os.path.join(LOGS, "kickback_lock.json")
 STACK_Z = {}   # 놓는 자리별 지난번 닿은 베이스 z (사용자 12-18: 다음 조각은 그 z + 두께 + PLACE_STACK_ABOVE에서 순응 제어로). 이번 실행 안에서만 기억
 SKIPPED = []   # 건너뛴 단계 [(이름, 결과)] (사용자 12-17 18:2x "마지막 작업까지 무조건 이어지게")
 i = 0
@@ -324,18 +392,33 @@ while i < len(STEPS):
             print(f"STAGE {NAME}: ({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g})", flush=True)
             os.makedirs(LOGS, exist_ok=True)
             lpath = os.path.join(LOGS, f"auto_line_{os.getpid()}_{lid if lid is not None else NAME.split()[1].replace('/', 'of')}.log")
-            cmd = [sys.executable, "-u", os.path.join(LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={MAT_NAME}"] + CUT_VEL_OPT + (["--auto-plunge"] if AUTO_PLUNGE else []) \
+            cmd = [sys.executable, "-u", os.path.join(LOGIC, "line_cut.py")] + [str(v) for v in l[:4]] + ["--hmi", f"--material={MAT_NAME}"] + CUT_VEL_OPT + (["--auto-plunge"] if AUTO_PLUNGE else []) + (["--tool-skip"] if TOOL_SKIP else []) \
+                + ([f"--mat-z={OPT['mat-z']}"] if "mat-z" in OPT else []) \
                 + [f"--batch={OPT.get('batch') or 'auto_' + str(os.getpid())}"]   # 묶음 이름이 없으면 실행마다 스스로 만든다 → 둘째 선부터 앞 선 매트 높이를 다시 씀(접촉 다시 안 찾음)
-            print(f"LINE_START {lid}", flush=True)
-            with open(lpath, "w") as lf:
-                child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                for out in child.stdout:
-                    lf.write(out); lf.flush()
-                    print(out, end="", flush=True)
-                rc = child.wait()
-            print(f"LINE_RESULT {lid} {rc} {child.pid} {lpath}", flush=True)   # 웹 기록용: 선 번호, 종료 코드, line_cut PID(CSV 찾기), 선 로그
+            DANGER_HIT = None
+            for attempt in range(LINE_RETRY + 1):
+                print(f"LINE_START {lid}", flush=True)
+                with open(lpath, "a" if attempt else "w") as lf:
+                    child = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    for out in child.stdout:
+                        lf.write(out); lf.flush()
+                        print(out, end="", flush=True)
+                        if out.startswith(("STAGE 패스", "KICKBACK")) and any(f": {d}" in out for d in DANGER):
+                            DANGER_HIT = next(d for d in DANGER if f": {d}" in out)
+                    rc = child.wait()
+                print(f"LINE_RESULT {lid} {rc} {child.pid} {lpath}", flush=True)   # 웹 기록용: 선 번호, 종료 코드, line_cut PID(CSV 찾기), 선 로그
+                if rc == 0 or attempt >= LINE_RETRY or DANGER_HIT or rc not in (2, 3, 6) or os.path.exists(KICK_LOCK):
+                    break
+                st_ = get_robot_state()
+                if st_ != 1:
+                    print(f"  선 다시 하지 않음: 로봇 상태 {st_} (대기 상태 아님)", flush=True)
+                    break
+                rl_ = safety.lift_to_air()
+                if rl_ != 0:
+                    break
+                print(f"RETRY {NAME}: 종료 {rc} → 올림, 같은 선 다시 ({attempt + 1}/{LINE_RETRY})", flush=True)
             if rc != 0:
-                result = f"cut_{rc}"; break
+                result = f"cut_{rc}" + (f"_{DANGER_HIT}" if DANGER_HIT else ""); break
         elif kind == "grip":   # material_grip.py를 따로 실행(빈 손 확인·TCP·지그 좌표계는 그 스크립트가 함). 로그는 logs/auto_grip_<PID>.log
             print(f"STAGE {NAME}: {os.path.basename(step[2])}", flush=True)
             os.makedirs(LOGS, exist_ok=True)
@@ -350,16 +433,24 @@ while i < len(STEPS):
             if rc != 0:
                 result = f"grip_{rc}"; break
         elif kind == "tcp":
+            t_tcp = time.monotonic()
             if get_tcp() != step[2]:
                 if get_robot_state() != 1:
                     result = f"tcp_state_{get_robot_state()}"; break
-                set_robot_mode(ROBOT_MODE_MANUAL)   # TCP·공구 설정은 수동 모드에서 (자동 모드에서 −1, 12-17 확인)
-                wait(0.5)
-                set_tool(TOOL_NAME)
-                r = set_tcp(step[2])
-                set_robot_mode(ROBOT_MODE_AUTONOMOUS)
-                wait(0.5)
-                print(f"  {NAME}: set_tcp({step[2]!r}) {r}, 지금 TCP {get_tcp()!r}, 공구 {get_tool()!r}, robot_mode {get_robot_mode()}")
+                for k_try in range(max(1, int(os.environ.get("TCP_RETRY", "3")))):   # 12-18 오후: 기본 3번(안 될 때 1초 쉬고 다시). TCP_RETRY=1이면 예전처럼 한 번
+                    set_robot_mode(ROBOT_MODE_MANUAL)   # TCP·공구 설정은 수동 모드에서 (자동 모드에서 −1, 12-17 확인)
+                    wait(0.5)
+                    set_tool(TOOL_NAME)
+                    r = set_tcp(step[2])
+                    set_robot_mode(ROBOT_MODE_AUTONOMOUS)
+                    wait(0.5)
+                    print(f"  {NAME} ({k_try + 1}번째): set_tcp({step[2]!r}) {r}, 지금 TCP {get_tcp()!r}, 공구 {get_tool()!r}, robot_mode {get_robot_mode()}", flush=True)
+                    if get_tcp() == step[2] and get_robot_mode() == ROBOT_MODE_AUTONOMOUS:
+                        break
+                    if get_robot_state() != 1:
+                        break
+                    wait(1.0)
+            print(f"  {NAME}: {time.monotonic() - t_tcp:.1f}초", flush=True)
             if get_tcp() != step[2] or get_robot_mode() != ROBOT_MODE_AUTONOMOUS:
                 result = f"tcp_{step[2]}"; break
         elif kind == "tool":
@@ -383,6 +474,7 @@ while i < len(STEPS):
                 r = movel(posx(above), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
             if r == 0 and DO == DO_CLOSE:   # 집기 전에 그리퍼를 연다(출력이 꺼져 있어 실제로 닫혀 있을 수 있음) — 공구 위 50mm에서
                 o1, o2 = set_digital_output(DO_CLOSE, OFF), set_digital_output(DO_OPEN, ON)
+                grip_memory.save("open", "auto_process 집기 전 열기")
                 wait(GRIP_PULSE_S)
                 print(f"  집기 전 그리퍼 열기: 출력 {DO_CLOSE}번 OFF {o1}, {DO_OPEN}번 ON {o2} → 읽은 값 {get_digital_output(DO_CLOSE)}/{get_digital_output(DO_OPEN)}")
             COMP = False   # 순응 제어를 켰는지
@@ -407,11 +499,14 @@ while i < len(STEPS):
             OTHER = DO_OPEN if DO == DO_CLOSE else DO_CLOSE
             r1 = set_digital_output(OTHER, OFF)   # 출력은 켠 채로 둔다(팀 예제 rokey1/grip_test.py와 같은 방식) → 다음 실행이 열림·닫힘을 읽는다
             r2 = set_digital_output(DO, ON)
+            grip_memory.save("open" if DO == DO_OPEN else "close", f"auto_process {NAME}")
             wait(GRIP_PULSE_S)
             wait(TOOL_SETTLE_S)
             if COMP:   # 그리퍼를 연 뒤 순응 제어를 끄고(위치 제어로) 올린다
                 print(f"  순응 해제 {release_compliance_ctrl()}")
             g1, g2 = get_digital_output(DO), get_digital_output(OTHER)
+            if g1 == 1 and g2 == 0:
+                HELD = "none" if DO == DO_OPEN else "pad" if get_tcp() == PAD_TCP_NAME else "knife"
             print(f"  그리퍼 {'열기' if DO == DO_OPEN else '닫기'}: 출력 {OTHER}번 OFF {r1}, {DO}번 ON {r2} → 읽은 값 {DO}번 {g1}, {OTHER}번 {g2}")
             if g1 != 1 or g2 != 0:
                 result = f"{NAME}_grip_output"; break
@@ -524,21 +619,46 @@ while i < len(STEPS):
     if STEPS[i][0] == "touch" and STEPS[i][5].get("stack") and result != "stop_failed":   # 조각 놓기에서 실패 → 순응 제어를 풀고 올린다
         print(f"  순응 해제 {release_compliance_ctrl()}", flush=True)
     st = get_robot_state()
-    if STEPS[i][0] not in ("touch", "cut") or result in ("stop_failed", "cut_4") or st != 1:
+    # 12-18: 재단 스크립트가 1(움직이기 전 거부)·2(재단 중 멈춤) 말고 끝났으면(3 밖에서 멈춤·4 정지 실패·6 드라이버 무응답·신호) 더 움직이지 않는다
+    # 12-18 저녁: 이어 가지 않는 것 = 정지 실패, 킥백·힘 한계(DANGER), line_cut 정지 실패(4)·신호(음수·130·143). 1·2·3·6(드라이버 무응답, 위에서 다시 해 봄)은 이어 감
+    _hard = result == "stop_failed" or any(d in result for d in DANGER) or (result.startswith("cut_") and result[4:].lstrip("-").isdigit() and int(result[4:]) not in (1, 2, 3, 6))
+    if STEPS[i][0] not in ("touch", "cut") or _hard or st != 1:
         print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 로봇 상태 {st}", flush=True)
         break
     rl = safety.lift_to_air()
-    print(f"SKIP {STEPS[i][1]}: {result} → 올림 {rl}, 다음 단계로 이어감", flush=True)
     if rl != 0:
         result = f"{STEPS[i][1]}_skip_lift_{rl}"; break
+    # 2026-12-17 시연 준비: 절단이 실패했거나 자재 집기·놓기가 실패하면 남은 절단·옮기기는 하지 않는다
+    #   (안 잘린 판을 조각으로 집어 옮기거나, 판 없이 빈 지그를 자르는 것을 막음). 공구만 제자리에 놓고 홈으로.
+    #   킥백 잠금이 생겼으면 사람이 칼·자재를 볼 때까지 더 움직이지 않는다
+    if os.path.exists(KICK_LOCK):
+        print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 킥백 잠금 → 칼·자재 확인 뒤 ./safe_arm.sh kick-ack", flush=True)
+        break
+    if FAIL_POLICY == "abort" and (STEPS[i][0] == "cut" or STEPS[i][1].startswith("자재 ")):
+        if os.path.exists(KICK_LOCK):
+            print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 킥백 잠금 → 칼·자재 확인 뒤 ./safe_arm.sh kick-ack", flush=True)
+            break
+        if not ABORT_CLEANUP:   # 12-18 오후 기본 켬(공구 정리·홈). --no-abort-cleanup / ABORT_CLEANUP=0이면 올린 자리에서 멈춤
+            print(f"ABORT {STEPS[i][1]}: {result} → 남은 절단·옮기기를 하지 않고 올린 자리에서 멈춤 (쥔 공구 {HELD})", flush=True)
+            result = f"{STEPS[i][1]}_{result}"; break
+        ABORT = (STEPS[i][1], result)
+        CLEAN = (CHANGE[HELD][:2] if HELD in CHANGE else []) + [("home", "홈으로", list(HOME_POSJ))]
+        print(f"ABORT {STEPS[i][1]}: {result} → 남은 절단·옮기기를 하지 않음. 쥔 공구({HELD}) 정리 후 홈으로 ({len(CLEAN)}단계)", flush=True)
+        STEPS = STEPS[:i + 1] + CLEAN
+        result, i = "ok", i + 1
+        continue
+    print(f"SKIP {STEPS[i][1]}: {result} → 올림 {rl}, 다음 단계로 이어감", flush=True)
     SKIPPED.append((STEPS[i][1], result))
     result, i = "ok", i + 1
 
+if result == "ok" and ABORT:   # 공구 정리·홈은 끝났지만 작업은 중단
+    result = f"{ABORT[0]}_{ABORT[1]}"
+    print(f"중단 이유: {ABORT[0]} 실패({ABORT[1]})로 남은 작업을 하지 않음", flush=True)
 # 6) 상승 (정지가 실패했으면 움직이지 않는다)
 r2 = None if result == "stop_failed" or (result == "ok" and STAY) else safety.lift_to_air()
 if result == "ok" and not STAY and r2 != 0:
     result = "lift_failed"
-CODE = (2 if SKIPPED else 0) if result == "ok" else 4 if result == "stop_failed" else (int(result[4:]) if result.startswith("cut_") else 2)
+CODE = (2 if SKIPPED else 0) if result == "ok" else 4 if result == "stop_failed" else (int(result[4:]) if result.startswith("cut_") and result[4:].isdigit() else 2)
 print(f"TCP {get_tcp()!r}, 공구 {get_tool()!r}. 전체 {time.monotonic() - T0:.1f}초, " + ("끝" if result == "ok" else f"중단 ({result}, 상승 {r2})") + (f", 건너뛴 단계 {len(SKIPPED)}개: " + "; ".join(r for n, r in SKIPPED) if SKIPPED else ""))
 rclpy.shutdown()
 sys.exit(CODE)

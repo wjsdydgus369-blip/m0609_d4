@@ -31,6 +31,10 @@ from DSR_ROBOT2 import (wait, get_tcp, get_tool, get_robot_state, get_current_po
 from dsr_msgs2.srv import MoveStop
 from DR_common2 import posx, posj
 import DSR_ROBOT2 as dr
+import os as _os, sys as _sys   # 12-18 통합: 드라이버 요청 시간 제한·종료 시 멈춤(dsr_guard) — 답 하나가 사라져도 끝없이 멈추지 않게
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "cutter", "logic"))
+import safety as _safety
+_safety.attach(node)
 stop_cli = node.create_client(MoveStop, "dsr_controller2/motion/move_stop")   # DRL 함수 없음 (승인됨)
 # 서비스 연결 대기 (연결 전에 보낸 요청은 유실되어 영원히 멈춘다)
 for cli in (dr._ros2_get_current_tool, dr._ros2_get_current_tcp, dr._ros2_get_robot_state, dr._ros2_get_current_posx,

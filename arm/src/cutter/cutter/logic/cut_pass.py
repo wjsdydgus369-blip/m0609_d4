@@ -4,13 +4,17 @@ DSR_ROBOT2를 불러오므로 DR_init.__dsr__node를 정한 뒤 import 한다.""
 import math
 import time
 from DSR_ROBOT2 import (get_current_posx, get_tool_force, change_operation_speed, movel, amovel, check_motion,
-                        check_force_condition, wait, DR_BASE, DR_AXIS_Z)
+                        wait, get_robot_state, DR_BASE)
 from DR_common2 import posx
 from params import (LIFT, SIDE_LIMIT, Z_LIMIT, MOVE_SPEED, CUT_OP_SPEED, MOVE_VEL, MOVE_ACC, DOWN_VEL, DOWN_ACC, END_TOL,
-                    KICKBACK, KICK_DFDT, KICK_DT_MIN, KICK_BACK)
+                    KICKBACK, KICK_DFDT, KICK_DT_MIN, KICK_BACK, GUARD_PASS_RESUME)
+import dsr_guard
 import frame
 import record
 import safety
+
+
+LAST = []   # 마지막 패스의 (끈 거리 mm, 진행 방향 힘 N) — line_cut이 RLS 계산에 쓴다 (2026-12-17)
 
 
 def depth(zc, k, passes, thick, mat_clear):
@@ -43,46 +47,57 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
     un = math.hypot(ux, uy)
     ux, uy = ux / un, uy / un   # 베이스 기준 진행 방향 단위벡터 (힘 나누기용)
     fal = []
+    LAST.clear()
     fmax = [0.0, 0.0, 0.0]
     result = "ok"
     tp, fap, fsp, smax, seen = None, 0.0, 0.0, 0.0, False   # 킥백 감지용: 앞 줄 시각·진행 힘·옆 힘, 가장 멀리 간 거리 mm, 이번 패스에서 알렸는지
-    amovel(posx([bc[0], bc[1], bc[2]] + ori), vel=cut_vel, acc=cut_vel * 4, ref=DR_BASE)
-    wait(0.05)
-    while check_motion() != 0:
-        p, _ = get_current_posx(DR_BASE)
-        fo = get_tool_force(DR_BASE)
-        fa, fs = fo[0] * ux + fo[1] * uy, -fo[0] * uy + fo[1] * ux   # 진행 방향 성분(+ = 진행 방향), 옆 성분
-        fal.append(fa)
-        tn = time.monotonic()   # 킥백 감지(계산만, 로봇 호출 없음): 수평 힘 변화율 N/s, 진행 방향으로 간 거리 mm
-        s = (p[0] - pc0[0]) * ux + (p[1] - pc0[1]) * uy
-        rate = math.hypot(fa - fap, fs - fsp) / max(tn - tp, KICK_DT_MIN) if tp is not None else 0.0
-        kick = KICKBACK != "off" and (rate >= KICK_DFDT or smax - s >= KICK_BACK)
-        if kick and not seen:
-            seen = True
-            print(f"KICKBACK 패스 {k}: 수평 힘 변화율 {rate:.0f}N/s (기준 {KICK_DFDT:g}), 뒤로 밀림 {max(smax - s, 0.0):.2f}mm (기준 {KICK_BACK:g}), "
-                  f"힘 진행·옆 {fap:.1f}·{fsp:.1f} → {fa:.1f}·{fs:.1f}N, {'정지' if KICKBACK == 'stop' else '기록만'}")
-        record.row(w, "cut", t0, p, fo, round(fa, 3), round(fs, 3), event="kick_watch" if kick and KICKBACK == "log" else "", k=k)
-        fmax = [max(fmax[0], abs(fa)), max(fmax[1], abs(fs)), max(fmax[2], abs(fo[2]))]
-        if kick and KICKBACK == "stop":
-            result = "kickback"
-        elif math.hypot(fo[0], fo[1]) >= SIDE_LIMIT:   # 수평 힘 크기 (대각선이면 축별 검사는 약 56N까지 못 잡음)
-            result = "side_force_limit"
-        elif check_force_condition(DR_AXIS_Z, min=Z_LIMIT, ref=DR_BASE) == 0:
-            result = "z_force_limit"
-        tp, fap, fsp, smax = tn, fa, fs, max(smax, s)
-        if result != "ok":
-            if not safety.quick_stop():
-                return "stop_failed", None   # 정지 실패: 기다리지 않고 바로 끝낸다
-            break
-    while check_motion() != 0:
-        wait(0.01)
-    p, _ = get_current_posx(DR_BASE)
-    q = frame.base_to_mat(jig, p)
+    resumed = 0
+    while True:   # 12-18 "무조건 움직이게": 감시 읽기 답이 끊겨 dsr_guard가 칼을 세웠으면 답이 돌아온 뒤 그 자리에서 연장 끝점까지 이어 끈다
+      amovel(posx([bc[0], bc[1], bc[2]] + ori), vel=cut_vel, acc=cut_vel * 4, ref=DR_BASE)
+      wait(0.05)
+      while check_motion() != 0:
+          p, _ = get_current_posx(DR_BASE)
+          fo = get_tool_force(DR_BASE)
+          fa, fs = fo[0] * ux + fo[1] * uy, -fo[0] * uy + fo[1] * ux   # 진행 방향 성분(+ = 진행 방향), 옆 성분
+          fal.append(fa)
+          LAST.append(((p[0] - pc0[0]) * ux + (p[1] - pc0[1]) * uy, fa))
+          tn = time.monotonic()   # 킥백 감지(계산만, 로봇 호출 없음): 수평 힘 변화율 N/s, 진행 방향으로 간 거리 mm
+          s = (p[0] - pc0[0]) * ux + (p[1] - pc0[1]) * uy
+          rate = math.hypot(fa - fap, fs - fsp) / max(tn - tp, KICK_DT_MIN) if tp is not None else 0.0
+          kick = KICKBACK != "off" and (rate >= KICK_DFDT or smax - s >= KICK_BACK)
+          if kick and not seen:
+              seen = True
+              print(f"KICKBACK 패스 {k}: 수평 힘 변화율 {rate:.0f}N/s (기준 {KICK_DFDT:g}), 뒤로 밀림 {max(smax - s, 0.0):.2f}mm (기준 {KICK_BACK:g}), "
+                    f"힘 진행·옆 {fap:.1f}·{fsp:.1f} → {fa:.1f}·{fs:.1f}N, {'정지' if KICKBACK == 'stop' else '기록만'}")
+          record.row(w, "cut", t0, p, fo, round(fa, 3), round(fs, 3), event="kick_watch" if kick and KICKBACK == "log" else "", k=k)
+          fmax = [max(fmax[0], abs(fa)), max(fmax[1], abs(fs)), max(fmax[2], abs(fo[2]))]
+          if kick and KICKBACK == "stop":
+              result = "kickback"
+          elif math.hypot(fo[0], fo[1]) >= SIDE_LIMIT:   # 수평 힘 크기 (대각선이면 축별 검사는 약 56N까지 못 잡음)
+              result = "side_force_limit"
+          elif abs(fo[2]) >= Z_LIMIT:   # 12-18: 방금 읽은 힘으로 판정(전 check_force_condition 요청 하나 더 → 감시 한 바퀴 요청 4→3개, 드라이버 부하 25% 줄임)
+              result = "z_force_limit"
+          tp, fap, fsp, smax = tn, fa, fs, max(smax, s)
+          if result != "ok":
+              if not safety.quick_stop():
+                  return "stop_failed", None   # 정지 실패: 기다리지 않고 바로 끝낸다
+              break
+      while check_motion() != 0:
+          wait(0.01)
+      p, _ = get_current_posx(DR_BASE)
+      q = frame.base_to_mat(jig, p)
+      if result == "ok" and math.hypot(q[0] - xe, q[1] - ye) > END_TOL and dsr_guard.take_interrupted() \
+              and resumed < GUARD_PASS_RESUME and get_robot_state() == 1:
+          resumed += 1
+          print(f"  패스 {k}: 드라이버 답이 끊겨 세운 자리 자재 {[round(v, 2) for v in q[:2]]}에서 이어 끎 ({resumed}/{GUARD_PASS_RESUME})", flush=True)
+          continue
+      break
     if result == "ok" and math.hypot(q[0] - xe, q[1] - ye) > END_TOL:   # 연장 끝점 전에 멈춤 = 밖에서 멈춤(웹 비상정지 등)
         result = "stopped_early"
     record.row(w, "cut", t0, p, get_tool_force(DR_BASE), event="cut_end" if result == "ok" else result, k=k)
     print(f"STAGE 패스 {k}/{passes}: {result}, 지그 z {zk:.2f} (윗면에서 {zt - zk:.2f}mm), 끈 거리 {math.dist(pc0[:3], p[:3]):.2f}mm (목표 {target_len:.2f}), 도착 자재 {[round(v, 2) for v in q]}, 연장 끝점과 차이 {math.hypot(q[0] - xe, q[1] - ye):.2f}mm, 진행 방향 힘 평균 {(sum(fal) / len(fal) if fal else 0):.1f} 최대 |{fmax[0]:.1f}|, 옆 최대 |{fmax[1]:.1f}|, |fz| 최대 {fmax[2]:.1f} N, {time.monotonic() - tk:.1f}초")
-    if result == "ok" and k < passes:   # 끝점에서 바로 위로
+    if result == "ok" and k % passes != 0:   # 끝점에서 바로 위로 (반대편 패스 k = passes + 1 … 2 × passes도 마지막 빼고 올린다.
+        #                                   12-18 전 k < passes: 반대편 패스가 칼을 안 들고 다음 시작점으로 거꾸로 끌림)
         change_operation_speed(MOVE_SPEED)
         be = frame.mat_to_base(jig, xe, ye, zt + LIFT)
         r = movel(posx([be[0], be[1], be[2]] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)

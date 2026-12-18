@@ -12,7 +12,14 @@
 #   order 파일|check [--hmi] [--start=x,y,각] [--json]  여러 선의 재단 순서·방향 계산 (cutter/logic/order.py, GTSP·OR-Tools, 로봇은 안 움직임. check = 계산 확인)
 #   stop                로봇 정지 (move_stop만 보냄)
 #   home                홈 후퇴: 지금 자세 그대로 z를 AIR_Z까지 천천히 든 뒤 홈 자세(positions.HOME_POSJ)로 천천히 (cutter/logic/home.py, 종료 0 = 도착)
+#   tune [옵션]         Optuna 재단 조건 찾기 (cutter/logic/tune.py, 로봇은 안 움직임. 예: tune --material=폼보드 --depth=3 --web-db=../web/instance/cutting.db)
+#   rls [reset]         RLS 소재 확인 상태(소재별 k 추정) 보기 / 기준값으로 되돌리기 (cutter/logic/rls.py)
+#   blade [new]         칼날 수명(누적 거리·마모·남은 거리) 보기 / 칼 바꾼 뒤 새 칼로 시작 (cutter/logic/blade_life.py)
+#   jig x1 y1 x2 y2 [--hmi]  지그 간섭 확인: normal | plunge(양쪽 수직 내리기로 자름) | blocked (cutter/logic/jig_check.py)
 #   kick-ack            킥백으로 멈춘 뒤 칼·자재·고정을 확인했다는 표시: 잠금(logs/kickback_lock.json)을 푼다 (로봇은 안 움직임)
+#   logs [옵션]         디스커버리 서버로 로그 보기: 드라이버 /rosout + safe_arm 스크립트 출력 + 로봇 알람 (cutter/logic/log_view.py, 서비스 요청 없음.
+#                       예: logs / logs --guard / logs --level=warn / logs --alive / logs --nodes / logs --server=172.24.0.149:11811)
+#   sim-test            가짜 로봇 시험 15가지 (로봇·ROS 없이, arm/sim/README.md)
 #   web [웹 폴더] [포트] 팀 웹 서버(HMI)를 이 PC의 ROS 설정으로 실행하고 태블릿 주소를 알려 줌
 # PC가 바뀌어도 바로 실행되게: ROS·드라이버·웹 폴더 경로가 이 PC에 없으면 자동으로 찾아 config.env에 넣는다.
 #   그래도 못 찾으면 터미널에서는 setup 입력을 바로 띄운다.
@@ -50,7 +57,7 @@ else
   unset ROS_DISCOVERY_SERVER ROS_SUPER_CLIENT
 fi
 export ROS_DOMAIN_ID RMW_IMPLEMENTATION
-NEED_ROS=1; case "$CMD" in setup|help|-h|order|kick-ack) NEED_ROS=0;; esac
+NEED_ROS=1; case "$CMD" in setup|help|-h|order|kick-ack|tune|rls|blade|jig|sim-test) NEED_ROS=0;; esac
 if [ "$NEED_ROS" = 1 ]; then
   if [ ! -f "$ROS_SETUP" ] || [ ! -f "$WS_DSR/install/setup.bash" ]; then
     echo "이 PC에서 ROS2($ROS_SETUP) 또는 두산 드라이버 빌드($WS_DSR/install)를 찾지 못함"
@@ -131,6 +138,27 @@ PY
     PY="$HERE/.venv_order/bin/python"; [ -x "$PY" ] || PY=python3   # OR-Tools는 가상환경에만 있음(시스템 numpy를 안 건드리려고). 없으면 최근접 이웃+2-opt만 씀
     if [ "${1:-}" = "check" ]; then exec env -u PYTHONPATH "$PY" -u "$TESTS/order_check.py"; fi
     exec env -u PYTHONPATH "$PY" -u "$LOGIC/order.py" "$@" ;;
+  tune)
+    # Optuna 재단 조건 찾기 (2026-12-17): 측정 기록(logs/cut_log.db)만 읽음. optuna가 .venv_order 또는 시스템에 있으면 씀, 없으면 격자 계산
+    PY="$HERE/.venv_order/bin/python"; [ -x "$PY" ] && "$PY" -c "import optuna" 2>/dev/null || PY=python3
+    exec env -u PYTHONPATH "$PY" -u "$LOGIC/tune.py" "$@" ;;
+  rls)
+    # RLS 소재 확인 상태 보기 / 기준값으로 되돌리기: ./safe_arm.sh rls [reset]
+    exec python3 -u "$LOGIC/rls.py" "$@" ;;
+  blade)
+    # 칼날 수명 보기 / 칼 교체: ./safe_arm.sh blade [new]   (기록으로 다시 계산: blade replay <cut_log.db>)
+    exec python3 -u "$LOGIC/blade_life.py" "$@" ;;
+  jig)
+    # 지그 간섭 확인: ./safe_arm.sh jig x1 y1 x2 y2 [--hmi] → normal | plunge(양쪽 수직 내리기) | blocked
+    exec python3 -u "$LOGIC/jig_check.py" "$@" ;;
+  logs)
+    # 로그 보기 (2026-12-18): 구독만 하고 서비스 요청은 안 보냄 → 로봇 요청 줄에 끼어들지 않음. 다른 PC에서도 config.env의 서버로 봄
+    A=(); for X in "$@"; do case "$X" in --server=*) export ROS_DISCOVERY_SERVER="${X#--server=}" ROS_SUPER_CLIENT=TRUE;; *) A+=("$X");; esac; done
+    cd "$LOGS" 2>/dev/null || true
+    exec python3 -u "$LOGIC/log_view.py" "${A[@]}" ;;
+  sim-test)
+    # 가짜 로봇 시험 (2026-12-18): 로봇·ROS 없이 스크립트 흐름·요청 시간 제한·예외 처리 확인 (arm/sim/README.md)
+    exec bash "$HERE/arm/sim/run_tests.sh" ;;
   kick-ack)
     F="${LOGS:?}/kickback_lock.json"
     if [ -f "$F" ]; then echo "킥백 잠금 해제: $(cat "$F")"; rm -f "$F"; else echo "킥백 잠금 없음"; fi ;;
