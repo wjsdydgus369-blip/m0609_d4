@@ -6,11 +6,12 @@
 #   cut x1 y1 x2 y2 [패스] [연장] [--thick=]  두 점 실제 재단 (cutter/logic/line_cut.py, 예: cut 70 0 150 -70 2 --thick=5)
 #   force [옵션]        힘 측정 시험 (test/cut_force_dsr.py, 옛 좌표 주의)
 #   pad  [옵션]         흡착판 집기·옮기기 시험 (test/place_pad.py)
-#   tour [지그 1|2] [높이]  지그 좌표계 등록 + 자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5)
+#   tour [지그 1|2] [높이] [origin|material] [멈춤 초]  지그 좌표계 등록 + 지그 원점·자재 네 모서리 확인 (test/jig_tour.py, 예: tour 1 5 / 지그 원점만: tour 1 2.28 origin 20 / 자재 점 둘만: tour 1 2.28 material 20)
 #   follow x1 y1 x2 y2 [높이] [연장]  HMI 화면 좌표(y 아래 +)로 공중 따라가기 (test/line_follow.py, y는 자재 좌표로 바꿔 넘김, 예: follow 50 0 0 100)
 #   test <이름> [인자]  test 폴더의 시험 스크립트를 같은 ROS 설정(디스커버리 서버)으로 실행 (예: test rz_turn_test -30 30). 이름 없으면 목록
 #   order 파일|check [--hmi] [--start=x,y,각] [--json]  여러 선의 재단 순서·방향 계산 (cutter/logic/order.py, GTSP·OR-Tools, 로봇은 안 움직임. check = 계산 확인)
 #   stop                로봇 정지 (move_stop만 보냄)
+#   home                홈 후퇴: 지금 자세 그대로 z를 AIR_Z까지 천천히 든 뒤 홈 자세(positions.HOME_POSJ)로 천천히 (cutter/logic/home.py, 종료 0 = 도착)
 #   kick-ack            킥백으로 멈춘 뒤 칼·자재·고정을 확인했다는 표시: 잠금(logs/kickback_lock.json)을 푼다 (로봇은 안 움직임)
 #   web [웹 폴더] [포트] 팀 웹 서버(HMI)를 이 PC의 ROS 설정으로 실행하고 태블릿 주소를 알려 줌
 # PC가 바뀌어도 바로 실행되게: ROS·드라이버·웹 폴더 경로가 이 PC에 없으면 자동으로 찾아 config.env에 넣는다.
@@ -113,6 +114,7 @@ PY
     if [ "$MODE" = "real" ]; then H="$ROBOT_IP"; else H="127.0.0.1"; fi
     exec ros2 launch m0609_rg2_bringup bringup.launch.py mode:="$MODE" host:="$H" port:="$ROBOT_PORT" model:="$ROBOT_MODEL" ;;
   cut)  cd "$LOGS"; exec python3 -u "$LOGIC/line_cut.py" "$@" ;;
+  home) cd "$LOGS"; exec python3 -u "$LOGIC/home.py" "$@" ;;
   force) cd "$LOGS"; exec python3 -u "$TESTS/cut_force_dsr.py" "$@" ;;
   pad)  cd "$LOGS"; exec python3 -u "$TESTS/place_pad.py" "$@" ;;
   tour) cd "$LOGS"; exec python3 -u "$TESTS/jig_tour.py" "$@" ;;
@@ -143,7 +145,7 @@ print("move_stop:", f.result())
 PY
     ;;
   web)
-    WD="${1:-${WEB_DIR:-}}"; WD="${WD/#\$HOME/$HOME}"; PORT="${2:-${WEB_PORT:-5055}}"
+    WD="${1:-${WEB_DIR:-}}"; WD="${WD/#\$HOME/$HOME}"; PORT="${2:-${WEB_PORT:-5000}}"
     if [ ! -f "$WD/safe_arm_link.py" ]; then
       WD=$(dirname "$(find "$HOME" -maxdepth 6 -name safe_arm_link.py -not -path "*/.cache/*" 2>/dev/null | head -1)" 2>/dev/null)
       [ -f "$WD/safe_arm_link.py" ] || { echo "웹 폴더(safe_arm_link.py)를 못 찾음 → ./safe_arm.sh web <폴더>"; exit 1; }

@@ -3,9 +3,9 @@ DSR_ROBOT2를 불러오므로 DR_init.__dsr__node를 정한 뒤 import 한다.""
 import rclpy
 from dsr_msgs2.srv import MoveStop
 import DSR_ROBOT2 as dr
-from DSR_ROBOT2 import get_tcp, get_current_posx, change_operation_speed, movel, DR_BASE, DR_MV_MOD_REL
+from DSR_ROBOT2 import get_tcp, get_current_posx, change_operation_speed, movel, wait, DR_BASE, DR_MV_MOD_REL
 from DR_common2 import posx
-from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, STOP_TRIES, STOP_WAIT
+from params import TCP_NAME, DR_QSTOP, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, STOP_TRIES, STOP_WAIT, FIRST_CALL_WAIT_S
 
 _node = None
 _stop_cli = None
@@ -21,6 +21,8 @@ def connect(node):
                 dr._ros2_check_motion, dr._ros2_check_force_condition, dr._ros2_get_tool_force, _stop_cli):
         while not cli.wait_for_service(timeout_sec=2.0):
             print("waiting for", cli.srv_name)
+    # 서비스가 보여도 바로 보낸 첫 요청의 답이 가끔 안 온다(12-17 측정) → 드라이버 쪽이 이 프로그램을 알 때까지 기다린 뒤 첫 요청
+    wait(FIRST_CALL_WAIT_S)
 
 
 def tcp_ok():

@@ -18,8 +18,9 @@ def depth(zc, k, passes, thick, mat_clear):
     return zc + mat_clear + (thick - mat_clear) * (passes - k) / passes
 
 
-def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
-    """k번째 패스. path = (시작 x, y, 연장 끝 x, y) 자재 좌표, zt = 자재 윗면 지그 z
+def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=False):
+    """k번째 패스. path = (시작 x, y, 연장 끝 x, y) 자재 좌표, zt = 자재 윗면 지그 z.
+    here=True: 이어 자르기 — 칼이 이미 이 패스 깊이로 선 위에 꽂혀 있다 → 시작점으로 가지 않고 지금 자리에서 연장 끝점까지 끈다
     → (결과("ok" 또는 중단 이유), 멈춘 곳 높이 - 목표 깊이 mm. 끌기 전에 끝났으면 None)"""
     xs, ys, xe, ye = path
     tk = time.monotonic()
@@ -27,10 +28,12 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0):
     bc = frame.mat_to_base(jig, xe, ye, zk)   # 이번 패스 끝 (연장 끝점, 깊이 zk)
     change_operation_speed(MOVE_SPEED)
     r = 0
-    if k > 1:   # 앞 패스 끝에서 올라온 뒤 공중으로 시작 위치 위로 돌아옴 (칼날 회전 없음)
+    if here:
+        pass
+    elif k > 1:   # 앞 패스 끝에서 올라온 뒤 공중으로 시작 위치 위로 돌아옴 (칼날 회전 없음)
         bu = frame.mat_to_base(jig, xs, ys, zt + LIFT)
         r = movel(posx([bu[0], bu[1], bu[2]] + ori), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
-    if r == 0:
+    if r == 0 and not here:
         r = movel(posx([bs[0], bs[1], bs[2]] + ori), vel=DOWN_VEL, acc=DOWN_ACC, ref=DR_BASE)   # 자재 밖에서 이번 깊이로
     if r != 0:
         return f"pass{k}_move_{r}", None
