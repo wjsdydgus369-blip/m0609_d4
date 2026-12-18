@@ -14,6 +14,11 @@
   --force=N       : 끌기 중 수평 힘(끌며 자르는 힘) 한계를 이 값으로 낮춘다(Z 한계는 그대로, params 값보다 크게는 못 함)
   --speed=%       : 공중 이동·끌기 속도 비율을 이 값 이하로 낮춘다(10~100)
   --kickback=stop|log|off : 킥백 감지 방식(없으면 params.KICKBACK). stop = 정지 후 상승 + 다음 실행 잠금, log = 기록만, off = 끔
+  --resume-pass=k : 이어 자르기(비상정지 뒤 그 자리에서 마저). 매트 높이(--mat-z 또는 같은 --batch)가 있어야 한다.
+                    칼이 자재 안에 꽂혀 있으면: 높이가 k패스 깊이와 RESUME_Z_TOL, 선에서 RESUME_SIDE_TOL, 칼날 방향이 ROT_TOL 안일 때만
+                    지금 자리에서 연장 끝점까지 끌고 남은 패스를 한다(칼을 들거나 돌리지 않음, 아니면 움직이지 않고 종료 1).
+                    칼이 자재 윗면보다 위면: 보통 순서(공중 이동·회전·내리기)로 k패스부터. 힘 한계·킥백은 그대로
+  --resume-at=x,y : (선택) 웹이 기억한 멈춘 지점(--hmi면 화면 좌표). 지금 칼끝과 RESUME_AT_TOL 넘게 다르면 중단
   --kick-ack      : 지난 실행이 킥백으로 멈춘 뒤, 칼·자재·고정을 확인했다는 표시. 잠금(logs/kickback_lock.json)을 풀고 실행한다
 
 순서
@@ -45,6 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # 같은 logic 
 from positions import MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0
 from materials import CURRENT, MATERIALS
 from params import H, APPROACH_H, MAX_DESCENT, CONTACT_N, AIR_Z, MOVE_VEL, MOVE_ACC, TCP_NAME, TOOL_NAME, TOP_TOL, DEPTH_TOL
+from params import RESUME_Z_TOL, RESUME_SIDE_TOL, RESUME_AT_TOL, ROT_TOL, END_TOL
 import mat_state
 import db_log
 
@@ -99,6 +105,22 @@ if not 1 <= PASSES <= 5:
     print(f"중단: 패스 수 {PASSES}가 1~5 밖"); sys.exit(1)
 if MAT_HINT is None and TOP_Z is None:
     MAT_HINT = mat_state.load_hint(BATCH, MAT_NAME)
+RESUME_K = int(OPT["resume-pass"]) if OPT.get("resume-pass", "").isdigit() else None   # 이어 자르기 (2026-12-17 사용자 승인)
+RESUME_AT = None
+if "resume-pass" in OPT:
+    if RESUME_K is None or not 1 <= RESUME_K <= PASSES:
+        print(f"중단: --resume-pass는 1~{PASSES} 사이 정수"); sys.exit(1)
+    if MAT_HINT is None or "plunge" in OPT or "air" in OPT or TOP_Z is not None:
+        print("중단: 이어 자르기는 매트 높이(--mat-z 또는 같은 --batch)가 있어야 하고 --plunge·--air·--top-contact와 같이 못 씀"); sys.exit(1)
+    if OPT.get("resume-at"):
+        try:
+            RESUME_AT = [float(v) for v in OPT["resume-at"].split(",")]
+        except ValueError:
+            RESUME_AT = []
+        if len(RESUME_AT) != 2:
+            print("중단: --resume-at=x,y"); sys.exit(1)
+        if "hmi" in OPT:
+            RESUME_AT[1] = -RESUME_AT[1]
 if TOP_Z is not None and not MAT.get("top_contact"):   # 12-17: 폼보드는 칼이 윗면에 파고든 뒤에야 접촉으로 판정 → 윗면 높이를 믿을 수 없음
     print(f"중단: 소재 {MAT_NAME}은 칼로 윗면 찾기(--top-contact)를 쓰지 않는다(materials.py top_contact) → 시작점을 자재 밖에 두거나 --mat-z"); sys.exit(1)
 KICK_LOCK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "kickback_lock.json")   # 킥백으로 멈추면 생긴다
@@ -206,22 +228,58 @@ target = blade.line_angle(*frame.fix(X1, Y1), *frame.fix(X2, Y2))   # 칼날 방
 print(f"STAGE 준비: 자재 ({X1:g},{Y1:g})→({X2:g},{Y2:g}) [지그 원점 기준 +({MAT_X0:.2f},{MAT_Y0:.2f})] 접촉 하강(z {APPROACH_H:g}에서 최대 {MAX_DESCENT:g}mm, {CONTACT_N:g}N), 좌표계 ID {jig}, 목표 칼날 방향 {target:.1f}도(↓=0, 시계 +)")
 print(f"  시작점 앞당김 {LEAD_IN:g}mm: 처음 내리는 위치 자재 ({XS:.2f},{YS:.2f}), 지그 ({MAT_X0 + frame.fix(XS, YS)[0]:.2f},{MAT_Y0 + frame.fix(XS, YS)[1]:.2f}), 베이스 {[round(v, 2) for v in b1[:3]]}")
 print(f"  끝점 연장 {OV:g}mm: 선 길이 {L:.2f} → {L + OV:.2f}, 연장 끝점 자재 ({XE:.2f},{YE:.2f}), 베이스 {[round(v, 2) for v in b2[:3]]}")
-r = safety.lift_to_air()
-if r == 0:
-    cur, _ = get_current_posx(DR_BASE)
-    r = movel(posx([b1[0], b1[1], AIR_Z] + list(cur[3:])), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)   # 자세는 그대로 두고 시작점 위로
-if r != 0:
-    print("중단: 시작점 위 이동 실패", r); rclpy.shutdown(); sys.exit(1)
-ori = blade.rotate_to(target, h_yaw)
-if ori is None:
-    rclpy.shutdown(); sys.exit(1)
-DIR_ERR = blade.wrap180(target - blade.blade_angle([0, 0, 0] + ori, h_yaw))   # 회전 뒤 칼날 방향 오차 도 (목표 - 실제)
+RESUME_HERE, RESUME_LEN = False, None   # 이어 자르기: 칼이 자재 안에 꽂혀 있어 지금 자리에서 시작하는지, 그때 남은 끌 거리 mm
+if RESUME_K is not None:
+    p0, _ = get_current_posx(DR_BASE)
+    q0 = frame.base_to_mat(jig, p0)
+    zk0 = cut_pass.depth(MAT_HINT, RESUME_K, PASSES, THICK, MAT_CLEAR)
+    if q0[2] >= MAT_HINT + THICK + 0.5:   # 칼이 자재 위 공중 → 보통 순서로 RESUME_K 패스부터
+        print(f"STAGE 이어 자르기: 칼이 자재 위(지그 z {q0[2]:.2f}) → 공중 이동·회전 뒤 패스 {RESUME_K}/{PASSES}부터")
+    else:
+        _ux, _uy = (XE - XS) / (L + LEAD_IN + OV), (YE - YS) / (L + LEAD_IN + OV)
+        s0 = (q0[0] - XS) * _ux + (q0[1] - YS) * _uy        # 앞당긴 시작점에서 선을 따라 간 거리
+        side0 = -(q0[0] - XS) * _uy + (q0[1] - YS) * _ux    # 선에서 옆으로 벗어난 거리
+        ang0 = blade.blade_angle(p0, h_yaw)
+        dang0 = None if ang0 is None else blade.wrap180(target - ang0)
+        bad = []
+        if abs(q0[2] - zk0) > RESUME_Z_TOL:
+            bad.append(f"높이 {q0[2]:.2f}가 패스 {RESUME_K} 깊이 {zk0:.2f}와 {RESUME_Z_TOL:g}mm 넘게 다름")
+        if abs(side0) > RESUME_SIDE_TOL:
+            bad.append(f"칼끝이 선에서 {side0:+.2f}mm 벗어남(허용 {RESUME_SIDE_TOL:g})")
+        if not 0.0 <= s0 < L + LEAD_IN + OV - END_TOL:
+            bad.append(f"칼끝이 선 구간 밖(시작에서 {s0:.1f}mm, 끝 {L + LEAD_IN + OV:.1f})")
+        if dang0 is None or abs(dang0) > ROT_TOL:
+            bad.append("칼날 방향을 모름(칼이 누움)" if dang0 is None else f"칼날 방향이 목표와 {dang0:+.2f}도 다름(허용 {ROT_TOL:g}, 꽂힌 채로는 돌리지 않음)")
+        if RESUME_AT is not None and math.hypot(q0[0] - RESUME_AT[0], q0[1] - RESUME_AT[1]) > RESUME_AT_TOL:
+            bad.append(f"멈춘 지점({RESUME_AT[0]:g},{RESUME_AT[1]:g})과 지금 칼끝({q0[0]:.2f},{q0[1]:.2f})이 {RESUME_AT_TOL:g}mm 넘게 다름")
+        if bad:
+            print("중단: 이어 자르기 조건이 맞지 않아 움직이지 않음 — " + "; ".join(bad) + " → 홈 후퇴 뒤 처음부터"); rclpy.shutdown(); sys.exit(1)
+        RESUME_HERE, RESUME_LEN = True, L + LEAD_IN + OV - s0
+        print(f"STAGE 이어 자르기: 칼이 자재 안(지그 z {q0[2]:.2f}, 자재 ({q0[0]:.2f},{q0[1]:.2f}), 선에서 {side0:+.2f}mm, 방향 차이 {dang0:+.2f}도) "
+              f"→ 그 자리에서 패스 {RESUME_K}/{PASSES} 남은 {RESUME_LEN:.2f}mm부터")
+if RESUME_HERE:   # 칼을 들거나 돌리지 않는다
+    ori = list(p0[3:])
+    DIR_ERR = dang0
+else:
+    r = safety.lift_to_air()
+    if r == 0:
+        cur, _ = get_current_posx(DR_BASE)
+        r = movel(posx([b1[0], b1[1], AIR_Z] + list(cur[3:])), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)   # 자세는 그대로 두고 시작점 위로
+    if r != 0:
+        print("중단: 시작점 위 이동 실패", r); rclpy.shutdown(); sys.exit(1)
+    ori = blade.rotate_to(target, h_yaw)
+    if ori is None:
+        rclpy.shutdown(); sys.exit(1)
+    DIR_ERR = blade.wrap180(target - blade.blade_angle([0, 0, 0] + ori, h_yaw))   # 회전 뒤 칼날 방향 오차 도 (목표 - 실제)
 print(f"DIR_ERR {round(DIR_ERR, 2) + 0.0:.2f}")   # + 0.0: -0.00으로 찍히지 않게
 print(f"  준비·이동·회전 {time.monotonic() - T0:.1f}초")
 
 # 4) 매트 높이: 접촉을 찾거나(첫 선) 앞 선 높이를 다시 쓴다
 f, w, out = record.open_log()
-if AIR_H is not None:   # 공중 확인: 모든 패스를 AIR_H 한 높이로 (두께·띄움 0, 1패스)
+if RESUME_HERE:   # 칼이 이미 패스 깊이에 있음 → 매트 높이는 받은 값, 접촉 찾기·내리기 없음
+    zc, result = MAT_HINT, "ok"
+    print(f"MAT_Z {zc:.2f} reused")
+elif AIR_H is not None:   # 공중 확인: 모든 패스를 AIR_H 한 높이로 (두께·띄움 0, 1패스)
     THICK, MAT_CLEAR, PASSES, zc, result = 0.0, 0.0, 1, AIR_H, "ok"
     print(f"STAGE 공중 확인: 접촉 없이 지그 z {AIR_H:g} 높이로 같은 경로만 지나감")
 elif MAT_HINT is None:
@@ -243,11 +301,12 @@ else:
 t2 = time.monotonic()
 zt = zc + THICK if result == "ok" else 0.0   # 자재 윗면 = 매트 접촉 높이 + 두께
 dz = None                                   # 마지막으로 끈 패스가 멈춘 곳 높이 - 목표 깊이 mm
-for k in range(1, PASSES + 1):
+for k in range(RESUME_K or 1, PASSES + 1):   # 이어 자르기면 멈춘 패스부터
     if result != "ok":
         break
+    _here = RESUME_HERE and k == RESUME_K
     result, dz = cut_pass.run(jig, k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (XS, YS, XE, YE), ori,
-                              CUT_VEL, L + LEAD_IN + OV, w, T0)
+                              CUT_VEL, RESUME_LEN if _here else L + LEAD_IN + OV, w, T0, here=_here)
 if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼을 180도 돌려 B에서 수직으로 내려 A 쪽으로 겹쳐 자른다
     (PAx, PAy), (PBx, PBy) = PLUNGE
     LP = math.hypot(PAx - PBx, PAy - PBy)
@@ -287,7 +346,7 @@ if result == "kickback":         # 킥백으로 멈춤 → 잠금을 남겨 사�
 CODE = 0 if result == "ok" and r2 == 0 else 3 if result == "stopped_early" else 4 if result == "stop_failed" else 2   # 위 종료 코드
 if AIR_H is None: db_log.save_run({"x1": X1, "y1": Y1, "x2": X2, "y2": Y2, "hmi": "hmi" in OPT, "material": MAT_NAME, "thick": THICK, "passes": PASSES,
                  "cut_vel": CUT_VEL * params.CUT_OP_SPEED / 100, "mat_clear": MAT_CLEAR,   # 실제 끌기 속도(--speed 반영)
-                 "rls_k_ref": MAT.get("rls_k"), "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
+                 "rls_k_ref": MAT.get("rls_k"), "resume_pass": RESUME_K if RESUME_HERE else None, "lead_in": LEAD_IN, "overrun": OV, "line_len": L, "batch": BATCH, "jig_id": jig,
                  "tcp_name": TCP_NAME, "mat_z": zc, "mat_z_reused": MAT_HINT is not None, "rot_target": target,
                  "rot_err": DIR_ERR,
                  "depths": [cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR) for k in range(1, PASSES + 1)] if zc is not None else [],

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""자동 공정 — 타일 한 장 (2026-12-17 사용자): 공급소에서 자재 집어 지그 정중앙에 놓기 → 커터칼로 → 절단 → 흡착 그리퍼로 → 조각을 쓸/버릴 자리로.
+"""자동 공정 — 타일 한 장 (2026-12-17 사용자): 자재 집어 지그에 놓기 → 커터칼로 → 절단 → 흡착 그리퍼로 → 조각을 쓸/버릴 자리로.
+자재 집어 지그에 놓기(12-18 사용자): 흡착 그리퍼 대신 RG2 그리퍼로 세워 둔 자재를 집어 Ry 기울여 지그에 놓고 홈 = test/material_grip.py를 그대로 실행(빈 손에서, 쥔 공구는 먼저 내려놓음).
 --no-supply면 자재 놓기를 빼고(사람이 지그에 올림) 절단부터. 끝날 때 쥐는 공구 = params.END_TOOL(12-17 기본 none → 흡착 그리퍼까지 내려놓고 홈으로).
 DSR_ROBOT2 함수만 사용, def/class 없음. raw 서비스는 승인된 move_stop만(safety.quick_stop).
 
@@ -36,14 +37,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGIC = os.path.join(HERE, "..", "cutter", "logic")
 LOGS = os.path.join(HERE, "..", "logs")
 sys.path.insert(0, LOGIC)
-from params import (AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_SEARCH_Z, PAD_MIN_Z, PAD_CHUNK,
-                    PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PAD_HOLD_S, PAD_RELEASE_S,
+from params import (PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_MIN_Z, PAD_CHUNK,
+                    PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PAD_HOLD_S, PLACE_STACK_HOLD_S, PLACE_STACK_ABOVE,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, TOOL_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
                     PIECE_GAP, PIECE_MIN_AREA, PAD_RADIUS, END_TOOL, SUPPLY_ABOVE, APPROACH_ABOVE, PAD_SURFACE_Z,
-                    JIG_PLACE_ABOVE, JIG_PLACE_HOLD_S, PAD_PUT_SOFT_Z, PAD_PUT_VEL, PAD_PUT_ACC, PAD_PUT_STX,
-                    J6_RANGE, J6_MARGIN, J6_TURN_VEL, J6_TURN_ACC, PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, HOME_J, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
-from positions import (TOOL_KNIFE_STORE, TOOL_PAD_STORE, KEEP_PLACE_XY, DISCARD_PLACE_XY, SUPPLY_PICK, AUTO_LINES, MATERIAL,
-                       PAD_STORE_SIDE, PAD_JIG_TOUCH_Z, JIG_KEEPOUT, HOME_POSJ)
+                    PAD_PUT_SOFT_Z, PAD_PUT_VEL, PAD_PUT_ACC, PAD_PUT_STX,
+                    J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC, PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
+from positions import (TOOL_KNIFE_STORE, TOOL_PAD_STORE, KEEP_PLACE_XY, DISCARD_PLACE_XY, AUTO_LINES, MATERIAL,
+                       PAD_STORE_SIDE, JIG_KEEPOUT, HOME_POSJ, MATERIAL_PICK_TOP)
 import materials
 
 # 1) 인자 읽기·검사 (로봇 연결 전)
@@ -57,10 +58,9 @@ try:
 except ValueError:
     print(__doc__); sys.exit(1)
 PROBE = "probe-knife" in OPT            # 커터칼 집는 자리 확인: 빈 손으로 찍은 좌표까지 힘을 보며 내려가 그 자리에 멈춰 둔다(그리퍼는 건드리지 않음)
-HOVER = "jig-hover" in OPT              # 지그 위 대기만 따로 확인(사용자 12-17): 흡착 그리퍼를 쥐고(빈 손이면 먼저 집고) 지그 정중앙 위 멈출 높이까지 내려가 기다렸다 올린다
 PUT_ONLY = "put-tool" in OPT            # 쥔 공구를 제자리에 놓기만(사용자 12-17): 다른 공구는 집지 않는다
 GRAB_KNIFE = "grab-knife" in OPT        # 커터칼 집기만(사용자 12-17 19:4x "나이프 집기 코드 실행"): 빈 손 → 커터칼 TCP → 보관 자리에서 집기
-CHANGE_ONLY = "change" in OPT or PROBE or HOVER or PUT_ONLY or GRAB_KNIFE
+CHANGE_ONLY = "change" in OPT or PROBE or PUT_ONLY or GRAB_KNIFE
 if not LINES and not CHANGE_ONLY:   # 선을 안 주면 고정 선(positions.AUTO_LINES, 사용자 12-17)
     LINES = [list(map(float, l)) for l in AUTO_LINES]
 SUPPLY = not CHANGE_ONLY and "no-supply" not in OPT
@@ -128,15 +128,15 @@ for i0 in range(NX):
             PIECES[-1][2] = "skip"
 # 집는 순서(12-17 사용자): 지그 없는 쪽 조각부터 = 지그 블록에 닿는 변이 짧은 조각 먼저 (같으면 조각 번호 순)
 KEEP = [p for _, _, p in sorted((p[5], n, p) for n, p in enumerate(PIECES) if p[2] != "skip")]
-print("커터칼 집기만" if GRAB_KNIFE else "쥔 공구 제자리에 놓기만" if PUT_ONLY else "커터칼 집는 자리 확인" if PROBE else "지그 위 대기만 확인" if HOVER else "공구 바꾸기만" if CHANGE_ONLY else f"자동 공정: 소재 {MAT_NAME}, 선 {len(LINES)}개 → 조각 {len(PIECES)}개 (집을 것 {len(KEEP)}, 부스러기 {len(PIECES) - len(KEEP)})")
+print("커터칼 집기만" if GRAB_KNIFE else "쥔 공구 제자리에 놓기만" if PUT_ONLY else "커터칼 집는 자리 확인" if PROBE else "공구 바꾸기만" if CHANGE_ONLY else f"자동 공정: 소재 {MAT_NAME}, 선 {len(LINES)}개 → 조각 {len(PIECES)}개 (집을 것 {len(KEEP)}, 부스러기 {len(PIECES) - len(KEEP)})")
 for k, (px, py, kind, area, clr, jig_len) in enumerate(PIECES):
     print(f"  조각 {k + 1}: 넓이 {area:.0f}mm², 집는 점 화면 ({px:g},{py:g}), 가장자리까지 {clr:.1f}mm, 지그에 닿는 변 {jig_len}mm"
           + (" → 부스러기, 안 집음" if kind == "skip" else (f" (흡착판 반지름 {PAD_RADIUS:g}mm보다 좁음 — 놓칠 수 있음)" if clr < PAD_RADIUS else "")))
 if KEEP:
     print("  집는 순서(지그 없는 쪽부터): " + " → ".join(f"조각 {PIECES.index(p) + 1}" for p in KEEP))
 MISSING = [n for n, v in (("TOOL_KNIFE_STORE(커터칼 보관)", TOOL_KNIFE_STORE), ("TOOL_PAD_STORE(흡착 그리퍼 보관)", TOOL_PAD_STORE),
-                          ("KEEP_PLACE_XY(쓸 부분 자리)", KEEP_PLACE_XY), ("SUPPLY_PICK(공급소 집기)", SUPPLY_PICK))
-           if v is None and not (CHANGE_ONLY and ("KEEP" in n or "SUPPLY" in n)) and not (not SUPPLY and "SUPPLY" in n)]
+                          ("KEEP_PLACE_XY(쓸 부분 자리)", KEEP_PLACE_XY), ("MATERIAL_PICK_TOP(자재 집기)", MATERIAL_PICK_TOP))
+           if v is None and not (CHANGE_ONLY and ("KEEP" in n or "MATERIAL_PICK" in n)) and not (not SUPPLY and "MATERIAL_PICK" in n)]
 print(f"  빠진 좌표: {MISSING or '없음'}")
 if "check" in OPT:
     sys.exit(0)
@@ -178,6 +178,14 @@ if jig is None:
     rclpy.shutdown(); sys.exit(1)
 
 # 4) 순서 만들기: (종류, 이름, 값...)
+# --tool-air=mm (12-18 사용자 "공중 100mm에서 테스트"): 공구 보관 자리 좌표의 z를 그만큼 올려 같은 경로를 공중에서 돈다(그리퍼는 공중에서 열고 닫음). 공구 단계만 도는 옵션에서만
+TOOL_AIR = float(OPT["tool-air"]) if OPT.get("tool-air") else 0.0
+if TOOL_AIR:
+    if not CHANGE_ONLY or not 0.0 < TOOL_AIR <= 200.0:
+        print("중단: --tool-air는 0 초과 200 이하, --change·--put-tool·--grab-knife와만 같이 씀"); rclpy.shutdown(); sys.exit(1)
+    TOOL_KNIFE_STORE = list(TOOL_KNIFE_STORE[:2]) + [TOOL_KNIFE_STORE[2] + TOOL_AIR] + list(TOOL_KNIFE_STORE[3:])
+    TOOL_PAD_STORE = list(TOOL_PAD_STORE[:2]) + [TOOL_PAD_STORE[2] + TOOL_AIR] + list(TOOL_PAD_STORE[3:])
+    print(f"공중 시험: 공구 보관 자리 z를 {TOOL_AIR:g}mm 올림 → 커터칼 z {TOOL_KNIFE_STORE[2]:.2f}, 흡착 그리퍼 z {TOOL_PAD_STORE[2]:.2f}", flush=True)
 STEPS = []
 CHANGE = {"knife": [("tcp", "커터칼 TCP", TCP_NAME), ("tool", "커터칼 보관", TOOL_KNIFE_STORE, DO_OPEN),
                     ("tcp", "흡착 그리퍼 TCP", PAD_TCP_NAME), ("tool", "흡착 그리퍼 집기", TOOL_PAD_STORE, DO_CLOSE, PAD_STORE_SIDE)],
@@ -185,18 +193,7 @@ CHANGE = {"knife": [("tcp", "커터칼 TCP", TCP_NAME), ("tool", "커터칼 보�
                   ("tcp", "커터칼 TCP", TCP_NAME), ("tool", "커터칼 집기", TOOL_KNIFE_STORE, DO_CLOSE)]}
 # 쥔 공구 → 다른 공구. 보관 자리는 그 자리 공구의 TCP로 찍은 좌표라 그 TCP로 바꾼 뒤 간다(빈 그리퍼로 집으러 갈 때도 같은 플랜지 위치)
 GRAB = {"pad": CHANGE["knife"][2:], "knife": CHANGE["pad"][2:]}   # 빈 손 → 그 공구 집기: TCP를 그 공구로 바꾸고 보관 자리에서 닫는다
-# 자재 놓기(지그 정중앙, 자재 좌표 가운데): 지그에 닿는 높이보다 JIG_PLACE_ABOVE 위까지 위치 제어로만 내려 JIG_PLACE_HOLD_S 멈춤 → 사람이 손으로 지그 안에 넣는다(사용자 12-17)
-cp = frame.mat_to_base(jig, MAT_W / 2.0, -MAT_H / 2.0, 0.0)
-JIG_STEP = ("touch", "자재 놓기(지그 정중앙)", cp[0], cp[1], JIG_PLACE_HOLD_S,
-            {"ori": SUPPLY_PICK[3:], "surf": PAD_JIG_TOUCH_Z, "start": SUPPLY_ABOVE, "floor": PAD_JIG_TOUCH_Z + JIG_PLACE_ABOVE, "nosense": True})
-if HOVER:
-    if HOLD == "knife":
-        print("중단: 커터칼을 쥐고 있어 지그 위 대기를 확인할 수 없음"); rclpy.shutdown(); sys.exit(1)
-    # --no-grab(사용자 12-17): 빈 손이어도 흡착 그리퍼를 집으러 가지 않고 흡착 그리퍼 TCP만 맞춘 뒤 높이까지만 움직인다
-    #   --stay: 기다린 뒤 올리지 않고 그 높이에 둔다(눈으로 높이 확인)
-    STEPS += ([] if HOLD != "none" else GRAB["pad"][:1] if "no-grab" in OPT else GRAB["pad"]) \
-        + [JIG_STEP[:5] + (dict(JIG_STEP[5], stay=True),) if "stay" in OPT else JIG_STEP]
-elif PROBE:   # 흡착 그리퍼를 쥐고 있으면 먼저 내려놓고, 빈 손으로 커터칼 TCP → 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
+if PROBE:   # 흡착 그리퍼를 쥐고 있으면 먼저 내려놓고, 빈 손으로 커터칼 TCP → 찍은 좌표까지 힘을 보며 내려가 멈춰 둔다
     if HOLD == "knife":
         print("중단: 커터칼을 쥐고 있어 집는 자리를 확인할 수 없음"); rclpy.shutdown(); sys.exit(1)
     STEPS += (CHANGE["pad"][:2] if HOLD == "pad" else []) + [("tcp", "커터칼 TCP", TCP_NAME),
@@ -212,11 +209,10 @@ elif GRAB_KNIFE:   # 빈 손 → 커터칼 TCP → 보관 자리 위 50mm → �
     STEPS += GRAB["knife"]
 elif CHANGE_ONLY:
     STEPS += GRAB["pad"] if HOLD == "none" else CHANGE[HOLD]   # 빈 손이면 흡착 그리퍼를 집는다(자동 공정의 첫 공구)
-if SUPPLY:   # 공급소에서 자재를 집어 지그 정중앙(자재 좌표 가운데)에 놓는다. 찍은 자세 그대로(공급소 판이 지그와 같은 방향이라고 봄, 미확인)
-    STEPS += GRAB["pad"] if HOLD == "none" else CHANGE["knife"] if HOLD == "knife" else []
-    STEPS += [("touch", "자재 집기(공급소)", SUPPLY_PICK[0], SUPPLY_PICK[1], PAD_HOLD_S, {"ori": SUPPLY_PICK[3:], "surf": SUPPLY_PICK[2], "start": SUPPLY_ABOVE}),
-              JIG_STEP]
-    STEPS += CHANGE["pad"]
+if SUPPLY:   # 자재 집어 지그에 놓기(사용자 12-18 "흡착 그리퍼로 집어 옮기던 것을 집어서 옮기는 것으로 대체"): 빈 손이어야 하므로 쥔 공구를 먼저 내려놓는다
+    STEPS += CHANGE[HOLD][:2] if HOLD != "none" else []
+    STEPS += [("grip", "자재 집어 지그에 놓기", os.path.join(HERE, "material_grip.py"))]   # 12-18 실제 로봇에서 확인한 시험 코드 그대로 (집기 → Ry 기울여 놓기 → 홈)
+    STEPS += GRAB["knife"]
 elif not CHANGE_ONLY:   # 자재를 사람이 올려 둠 → 커터칼이 있어야 함
     STEPS += GRAB["knife"] if HOLD == "none" else CHANGE["pad"] if HOLD == "pad" else []
 STEPS += [] if CHANGE_ONLY else [("cut", f"절단 {k + 1}/{len(LINES)}", l) for k, l in enumerate(LINES)]
@@ -226,8 +222,8 @@ if KEEP and not CHANGE_ONLY:
         bp = frame.mat_to_base(jig, px, -py, 0.0)   # 화면 → 자재(y 부호) → 베이스
         dst = KEEP_PLACE_XY if kind == "keep" else DISCARD_PLACE_XY
         STEPS += [("touch", f"옮기기 {k + 1}/{len(KEEP)} 집기", bp[0], bp[1], PAD_HOLD_S, {"surf": PAD_SURFACE_Z, "start": SUPPLY_ABOVE}),
-                  ("touch", f"옮기기 {k + 1}/{len(KEEP)} 놓기({'쓸' if kind == 'keep' else '버릴'} 부분)", dst[0], dst[1], PAD_RELEASE_S,
-                   {"surf": PAD_SURFACE_Z, "start": APPROACH_ABOVE})]   # 놓는 자리는 조각이 쌓이므로 50mm 위부터 접촉 찾기
+                  ("touch", f"옮기기 {k + 1}/{len(KEEP)} 놓기({'쓸' if kind == 'keep' else '버릴'} 부분)", dst[0], dst[1], PLACE_STACK_HOLD_S,
+                   {"surf": PAD_SURFACE_Z, "start": APPROACH_ABOVE, "stack": "keep" if kind == "keep" else "discard"})]   # 놓는 자리는 조각이 쌓이므로 50mm 위부터 접촉 찾기
     if END_TOOL == "knife":
         STEPS += CHANGE["pad"]
     elif END_TOOL == "none":
@@ -237,11 +233,12 @@ elif not CHANGE_ONLY and END_TOOL == "pad":
 elif not CHANGE_ONLY and END_TOOL == "none":
     STEPS += CHANGE["knife"][:2]     # 옮길 조각이 없으면 커터칼을 내려놓는다
 if not CHANGE_ONLY and END_TOOL == "none":   # 공구 정리 뒤 홈으로 (사용자 12-17 18:1x)
-    STEPS += [("home", "홈으로", list(HOME_POSJ) if HOME_POSJ else list(HOME_J))]
+    STEPS += [("home", "홈으로", list(HOME_POSJ))]
 print(f"STAGE 준비: 쥔 공구 {HOLD}(그리퍼 출력 닫기 {DO_C}/열기 {DO_O}, TCP {TCP0!r}), 단계 {len(STEPS)}개, 좌표계 ID {jig}", flush=True)
 
 # 5) 실행
 result, STAY = "ok", False
+STACK_Z = {}   # 놓는 자리별 지난번 닿은 베이스 z (사용자 12-18: 다음 조각은 그 z + 두께 + PLACE_STACK_ABOVE에서 순응 제어로). 이번 실행 안에서만 기억
 SKIPPED = []   # 건너뛴 단계 [(이름, 결과)] (사용자 12-17 18:2x "마지막 작업까지 무조건 이어지게")
 i = 0
 while i < len(STEPS):
@@ -251,7 +248,7 @@ while i < len(STEPS):
         if kind in ("tool", "touch", "cut"):
             # 6축 범위(사용자 12-17): movel은 자세를 가까운 쪽으로 돌리고, 자세가 같아도 1축이 돌면 6축이 같이 돈다 → 이 단계 좌표로 가면 J6가 얼마가 될지 먼저 계산한다.
             #   공구가 아래를 볼 때(B ≈ ±180) J1 − J6 ≈ A − C (12-17 실측 3곳 1도 안). J1 ≈ atan2(y, x).
-            #   ±(J6_RANGE − J6_MARGIN)을 넘으면 공중(AIR_Z)에서 6축만 반대 방향으로 먼저 돌려 목표 자세를 맞춘다 → 뒤의 movel은 자세 변화 없이 J6가 범위 안에 남는다
+            #   ±J6_LIMIT을 넘으면 공중(AIR_Z)에서 6축만 반대 방향으로 먼저 돌려 목표 자세를 맞춘다 → 뒤의 movel은 자세 변화 없이 J6가 범위 안에 남는다
             if kind == "tool":
                 TO = list(step[2][3:])
                 PTS = [step[2][:2]] + ([[step[2][0] + step[4][0], step[2][1] + step[4][1]]] if len(step) > 4 and step[4] else [])
@@ -266,9 +263,9 @@ while i < len(STEPS):
             d_ori = ((TO[0] - TO[2]) - (p[3] - p[5]) + 180.0) % 360.0 - 180.0
             J6S = [j[5] + (math.degrees(math.atan2(ty, tx) - math.atan2(p[1], p[0])) + 180.0) % 360.0 - 180.0 - d_ori for tx, ty in PTS]
             j6 = max(J6S, key=abs)
-            if r == 0 and abs(j6) > J6_RANGE - J6_MARGIN:
+            if r == 0 and abs(j6) > J6_LIMIT:
                 turn = -d_ori - (360.0 if j6 > 0 else -360.0)   # 가까운 쪽 대신 반대쪽으로 돈다
-                print(f"  6축 범위: 지금 J6 {j[5]:.1f}, 이 단계로 가면 J6 {j6:.1f} → ±{J6_RANGE - J6_MARGIN:g} 밖. 공중에서 6축 {turn:+.1f}도 먼저 돌림 → 단계 뒤 J6 약 {j6 - (360.0 if j6 > 0 else -360.0):.1f}", flush=True)
+                print(f"  6축 범위: 지금 J6 {j[5]:.1f}, 이 단계로 가면 J6 {j6:.1f} → ±{J6_LIMIT:g} 밖. 공중에서 6축 {turn:+.1f}도 먼저 돌림 → 단계 뒤 J6 약 {j6 - (360.0 if j6 > 0 else -360.0):.1f}", flush=True)
                 r = movej(posj(j[:5] + [j[5] + turn]), vel=J6_TURN_VEL, acc=J6_TURN_ACC)
                 jn = get_current_posj()
                 if r != 0 or abs(jn[5] - (j[5] + turn)) > 1.0:
@@ -277,7 +274,7 @@ while i < len(STEPS):
             elif r != 0:
                 result = f"{NAME}_lift_{r}"; break
         if kind == "home":   # 공중으로 올린 뒤 관절 이동으로 천천히 홈 (home.py와 같은 값)
-            print(f"STAGE {NAME}: 관절 {step[2]} ({'positions.HOME_POSJ' if HOME_POSJ else 'params.HOME_J'}), {HOME_J_VEL}도/s", flush=True)
+            print(f"STAGE {NAME}: 관절 {step[2]} (positions.HOME_POSJ), {HOME_J_VEL}도/s", flush=True)
             r = safety.lift_to_air()
             if r == 0:
                 r = movej(posj(step[2]), vel=HOME_J_VEL, acc=HOME_J_ACC)
@@ -305,6 +302,19 @@ while i < len(STEPS):
             print(f"LINE_RESULT {lid} {rc} {child.pid} {lpath}", flush=True)   # 웹 기록용: 선 번호, 종료 코드, line_cut PID(CSV 찾기), 선 로그
             if rc != 0:
                 result = f"cut_{rc}"; break
+        elif kind == "grip":   # material_grip.py를 따로 실행(빈 손 확인·TCP·지그 좌표계는 그 스크립트가 함). 로그는 logs/auto_grip_<PID>.log
+            print(f"STAGE {NAME}: {os.path.basename(step[2])}", flush=True)
+            os.makedirs(LOGS, exist_ok=True)
+            gpath = os.path.join(LOGS, f"auto_grip_{os.getpid()}.log")
+            with open(gpath, "w") as gf:
+                child = subprocess.Popen([sys.executable, "-u", step[2]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=LOGS)
+                for out in child.stdout:
+                    gf.write(out); gf.flush()
+                    print(out, end="", flush=True)
+                rc = child.wait()
+            print(f"  {NAME} 종료 {rc}, 로그 {gpath}", flush=True)
+            if rc != 0:
+                result = f"grip_{rc}"; break
         elif kind == "tcp":
             if get_tcp() != step[2]:
                 if get_robot_state() != 1:
@@ -325,7 +335,7 @@ while i < len(STEPS):
             above = list(STORE[:2]) + [STORE[2] + TOOL_ABOVE] + list(STORE[3:])
             via = [STORE[0] + SIDE[0], STORE[1] + SIDE[1], above[2]] + list(STORE[3:]) if SIDE else None
             r = safety.lift_to_air()
-            # 들어올 때 분기(사용자 12-17 16:0x): 흡착 그리퍼를 쥐고 있을 때(놓기)만 거치는 점(x −80)으로 들어와 x를 맞춘 뒤 내린다.
+            # 들어올 때 분기(사용자 12-17 16:0x): 흡착 그리퍼를 쥐고 있을 때(놓기)만 거치는 점(positions.PAD_STORE_SIDE, 12-18부터 x +80)으로 들어와 x를 맞춘 뒤 내린다.
             #   손이 비었을 때(집기)는 거치지 않고 바로 좌표 위로 가서 내려가 집는다. 집어서 나갈 때는 아래에서 그대로 50mm 올린 뒤 x −80을 거친다
             if r == 0 and via and DO == DO_OPEN:
                 r = movel(posx(via[:2] + [max(AIR_Z, above[2])] + via[3:]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
@@ -374,6 +384,9 @@ while i < len(STEPS):
             r = movel(posx(above), vel=TOOL_VEL, acc=TOOL_ACC, ref=DR_BASE)
             if r == 0 and via and DO == DO_CLOSE:   # 쥔 채 나감(집기): 50mm 올린 뒤 거치는 점(x −80)으로 → 그 다음에 다른 좌표로 (사용자 12-17)
                 r = movel(posx(via), vel=TOOL_VEL, acc=TOOL_ACC, ref=DR_BASE)
+            if r == 0 and SIDE and DO == DO_CLOSE:   # 12-18 사용자: 흡착 그리퍼를 집은 뒤 z로 50mm 더 올렸다가 재단한 조각을 집으러 간다
+                r = movel(posx(list(above[:2]) + [above[2] + PAD_GRAB_EXTRA_LIFT] + list(above[3:])), vel=TOOL_VEL, acc=TOOL_ACC, ref=DR_BASE)
+                print(f"  흡착 그리퍼 쥐고 {PAD_GRAB_EXTRA_LIFT:g}mm 더 올림 {r}: z {get_current_posx(DR_BASE)[0][2]:.2f}", flush=True)
             if r != 0:
                 result = f"{NAME}_lift_{r}"; break
         elif kind == "touch":   # 접촉 찾기로 내려 닿고 기다린 뒤 올림 (pick_place.py와 같은 방식)
@@ -384,6 +397,11 @@ while i < len(STEPS):
             z_start = min(surf + O["start"], z_above)            # 여기까지는 빠르게, 아래는 접촉 찾기
             FLOOR = O.get("floor")                               # 멈출 높이: 있으면 거기까지만 내리고 안 닿아도 정상, 없으면 PAD_MIN_Z까지 안 닿으면 중단
             z_low = PAD_MIN_Z if FLOOR is None else FLOOR
+            STK = O.get("stack")                                 # 조각 놓는 자리(쌓임, 사용자 12-18): 순응 제어로 내려가 닿은 z를 기억
+            if STK and STK in STACK_Z:   # 앞 조각이 닿은 z + 소재 두께(그만큼 쌓임) + PLACE_STACK_ABOVE에서 시작
+                z_start = STACK_Z[STK] + materials.MATERIALS[MAT_NAME]["thick"] + PLACE_STACK_ABOVE
+                z_above = max(z_above, z_start)
+                print(f"  쌓인 자리: 지난번 닿은 z {STACK_Z[STK]:.2f} + 두께 {materials.MATERIALS[MAT_NAME]['thick']:g} + {PLACE_STACK_ABOVE:g} → z {z_start:.2f}부터 순응 제어로 내림", flush=True)
             if O.get("nosense"):   # 멈출 높이가 접근 높이보다 높으면 더 내려갔다가 올라오지 않게 맞춘다
                 z_above, z_start = max(z_above, FLOOR), max(z_start, FLOOR)
             ts = time.monotonic()
@@ -394,13 +412,19 @@ while i < len(STEPS):
             ORI = list(ori_set) if ori_set else list(p[3:])
             r = safety.lift_to_air()
             if r == 0:
-                r = movel(posx([bx, by, max(AIR_Z, z_above)] + ORI), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+                # 지금 높이가 더 높으면(흡착 그리퍼를 집고 더 올린 뒤) 그 높이 그대로 조각 위로 간다 (12-18)
+                r = movel(posx([bx, by, max(AIR_Z, z_above, get_current_posx(DR_BASE)[0][2])] + ORI), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
             if r == 0:
                 r = movel(posx([bx, by, z_above] + ORI), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
             if r == 0 and z_start < z_above:
                 r = movel(posx([bx, by, z_start] + ORI), vel=TOOL_VEL, acc=TOOL_ACC, ref=DR_BASE)
             if r != 0:
                 result = f"{NAME}_move_{r}"; break
+            if STK:   # 순응 제어를 켠 뒤 공중 힘을 잰다 (켤 때 힘 값이 바뀔 수 있음)
+                rc = task_compliance_ctrl(stx=PAD_PUT_STX, time=0)
+                print(f"  순응 제어 켬 {rc} (강성 {PAD_PUT_STX}), 닿을 때까지 {PAD_DOWN_VEL}mm/s로 {PAD_CHUNK:g}mm씩", flush=True)
+                if rc != 0:
+                    release_compliance_ctrl(); result = f"{NAME}_compliance_{rc}"; break
             wait(0.3)
             base = [0.0, 0.0, 0.0]   # 공중 힘 평균 (기준)
             for _ in range(5):
@@ -446,8 +470,11 @@ while i < len(STEPS):
                 while check_motion() != 0:
                     wait(0.01)
             if touched == "stop_failed":
-                result = "stop_failed"; break
+                result = "stop_failed"; break   # 정지 실패면 순응 제어도 건드리지 않고 그대로 (아래에서 움직이지 않음)
             q, _ = get_current_posx(DR_BASE)
+            if STK and touched == "touched":
+                STACK_Z[STK] = q[2]
+                print(f"  닿은 z 기억: {STK} 자리 {q[2]:.2f} → 다음 조각은 z {q[2] + materials.MATERIALS[MAT_NAME]['thick'] + PLACE_STACK_ABOVE:.2f}부터", flush=True)
             f = get_tool_force(DR_BASE)
             reached = touched == "none" and FLOOR is not None    # 닿지 않고 멈출 높이까지 옴
             print(f"  {'접촉' if touched == 'touched' else '중단 ' + touched if touched != 'none' else '멈출 높이까지 옴(안 닿음)' if reached else '안 닿음'}, "
@@ -456,7 +483,9 @@ while i < len(STEPS):
                 result = f"{NAME}_touched_z{q[2]:.2f}"; break   # 닿으면 안 되는 자리(공구 자리 확인)에서 닿음 → 올리고 끝
             if touched != "touched" and not reached:
                 result = f"{NAME}_{'no_contact' if touched == 'none' else touched}"; break
-            wait(hold)   # 흡착 켬·끔 자리 / 지그 위 멈춤 (기다리기만, 그리퍼 출력은 건드리지 않음)
+            wait(hold)   # 흡착 켬·끔 자리 / 지그 위 멈춤 / 조각 놓기 3초 (기다리기만, 그리퍼 출력은 건드리지 않음)
+            if STK:
+                print(f"  순응 해제 {release_compliance_ctrl()}", flush=True)
             if O.get("stay"):
                 STAY = True   # 그 자리에 둔다(올리지 않음) → 사람이 눈으로 확인
                 print(f"  이 자리에 멈춰 둠: 베이스 {[round(v, 2) for v in q]}")
@@ -468,6 +497,8 @@ while i < len(STEPS):
         break   # 모든 단계 끝
     # 단계가 실패해 멈춤. 접촉(집기·놓기·지그)·절단 단계는 공중으로 올린 뒤 다음 단계로 이어간다.
     #   그대로 멈추는 경우: 정지 실패(로봇이 아직 움직일 수 있음), 로봇이 대기 상태가 아님(보호 정지 등), 공구·TCP·홈 단계(쥔 공구가 틀어지면 다음 공구 자리에서 부딪힘), 올리기 실패
+    if STEPS[i][0] == "touch" and STEPS[i][5].get("stack") and result != "stop_failed":   # 조각 놓기에서 실패 → 순응 제어를 풀고 올린다
+        print(f"  순응 해제 {release_compliance_ctrl()}", flush=True)
     st = get_robot_state()
     if STEPS[i][0] not in ("touch", "cut") or result in ("stop_failed", "cut_4") or st != 1:
         print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 로봇 상태 {st}", flush=True)

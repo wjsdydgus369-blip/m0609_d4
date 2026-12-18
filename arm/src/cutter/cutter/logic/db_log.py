@@ -107,6 +107,8 @@ def save_run(info, csv_path):
         rls = {}
         if info.get("mat_z") is not None and info["lead_in"] >= 8.0 and info["line_len"] >= 40.0:   # 공중값 구간·판 안 구간이 있을 때만
             for p in prow:
+                if p[0] == info.get("resume_pass"):   # 이어 자른 패스: 공중값 구간이 없다 → 건너뜀
+                    continue
                 rs = [r for r in cut if r["pass"] == str(p[0]) and f(r, "f_along") is not None]
                 if len(rs) < 10:
                     continue
