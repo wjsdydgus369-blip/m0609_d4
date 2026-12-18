@@ -410,10 +410,22 @@ button:disabled { cursor: not-allowed; }
 .pick-empty[hidden] { display: none; }
 a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .material-box { display: grid; gap: 6px; }
+.order-past { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }   /* 12-18 지난 주문 다시 열기 */
+.order-past select { min-width: 0; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 13px; padding: 0 8px; }
+.order-past .order-btn { height: 40px; font-size: 15px; padding: 0 14px; }
 .order-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
-.order-list li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--bg); }
+.order-list li { display: grid; grid-template-columns: 22px 34px 1fr auto auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--bg); }
 .order-list li .order-tile { width: 34px; height: 34px; }
 .order-list .n { font-size: 19px; font-weight: 900; color: var(--amber); }
+.order-list .rm, .run-list .rm { width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--panel); color: var(--red); font-size: 16px; font-weight: 900; }   /* 12-18 조각 빼기 */
+.order-list .rm:disabled, .run-list .rm:disabled { opacity: .3; }
+.order-btn.del:disabled { opacity: .4; }
+.order-list .draft-chk, .draft-all input, .plan-chk, #plan-chk-all { width: 20px; height: 20px; accent-color: var(--amber); }   /* 12-18 골라 지우기·골라 보내기 */
+.draft-all { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); margin: 0 0 6px 10px; }
+.draft-del .order-btn.del { margin-top: 8px; font-size: 16px; }
+.plan-send-one { grid-column: 1 / -1; width: 100%; height: 46px; margin-top: 4px; font-size: 16px; }   /* 12-18 고른 조각 하나만 보내기 */
+.plan-send-one[hidden] { display: none; }
+.plan-table .chk { width: 28px; text-align: center; }
 .order-list .empty { display: block; background: none; color: var(--muted); font-size: 14px; }
 .order-sums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 .order-sums div { padding: 6px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
@@ -425,6 +437,7 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .order-btn.make { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 2px var(--amber); }
 .order-btn.ok { background: var(--green); color: #04140a; box-shadow: 0 3px 0 var(--green-dark); }
 .order-btn:disabled { opacity: .4; }
+.order-btn.del { background: var(--panel); color: var(--red); box-shadow: inset 0 0 0 2px var(--red); margin-top: 8px; }   /* 12-18 주문 삭제 */
 
 /* ② 주문서 */
 .pane-sheet { grid-template-columns: minmax(0, 1fr) 260px; }

@@ -19,7 +19,7 @@ const TYPE = { line: "직선", diag: "사선", hole: "따내기", poly: "다각 
 const KEY_DRAFT = "hmi-order-draft", KEY_TAB = "hmi-order-tab", KEY_PLAN = "hmi-plan";
 const SVG = "http://www.w3.org/2000/svg";
 const byId = (id) => document.getElementById(id);
-const P = { cat: "전체", room: null, origin: "corner", pattern: "grid", plan: null, sel: null };
+const P = { cat: "전체", room: null, origin: "corner", pattern: "grid", plan: null, sel: null, chk: new Set() };   // chk: 주문서로 보낼 조각(12-18 사용자 "선택한 것만 보낼 수 있게", 미리보기하면 전부 고름)
 let rooms = [];
 
 const num = (v, d = 0) => Number(v).toLocaleString("ko-KR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -168,9 +168,13 @@ function renderSide() {
   byId("plan-count").textContent = pl ? `${pl.pieces.length}개` : "";
   const body = byId("plan-list");
   body.replaceChildren();
-  if (!pl) el("td", { colspan: 4, class: "none" }, el("tr", {}, body), "미리보기 전이에요.");
+  if (!pl) el("td", { colspan: 5, class: "none" }, el("tr", {}, body), "미리보기 전이에요.");
   for (const p of pl ? pl.pieces : []) {
     const tr = el("tr", { "data-p": p.id, class: p.id === P.sel ? "on" : "" }, body);
+    const box = el("input", { type: "checkbox", class: "plan-chk", "aria-label": `${p.id} 보내기` }, el("td", { class: "chk" }, tr));
+    box.checked = P.chk.has(p.id);
+    box.disabled = !cutsOf(p).length;   // 선이 없는 조각은 원래 안 보냄
+    box.addEventListener("click", (e) => { e.stopPropagation(); box.checked ? P.chk.add(p.id) : P.chk.delete(p.id); renderSendState(); });
     el("td", { class: "id" }, tr, p.id);
     const type = el("td", {}, tr);
     el("i", { class: `sw ${p.type}` }, type);
@@ -183,7 +187,29 @@ function renderSide() {
   byId("plan-tile-text").textContent = sel
     ? `${sel.id} · ${TYPE[sel.type]} · 선 ${cutsOf(sel).length}개 (빨간 선이 자르는 곳, 밝은 곳이 남는 조각)`
     : "조각을 누르면 150 × 150 판에서 자를 선이 보여요.";
-  byId("plan-send").disabled = !pl || !pl.pieces.length;
+  // 12-18 사용자 "주황색 선택한 거 한 개만 보내기": 눌러서 고른(주황) 조각 하나만 체크와 상관없이 바로 보낸다
+  let one = byId("plan-send-one");
+  if (!one) {
+    one = el("button", { id: "plan-send-one", type: "button", class: "order-btn ok plan-send-one" }, byId("plan-tile-text").parentNode);
+    one.addEventListener("click", () => { const p = P.plan && P.plan.pieces.find((q) => q.id === P.sel); if (p) send([p]); });
+  }
+  one.hidden = !sel;
+  one.disabled = !sel || !cutsOf(sel).length;
+  one.textContent = sel ? (cutsOf(sel).length ? `${sel.id}만 주문서로 보내기` : `${sel.id}는 자를 선이 없어요`) : "";
+  renderSendState();
+}
+
+// 보낼 조각 수 → 버튼 글자·전체 체크 상태
+const sendable = () => (P.plan ? P.plan.pieces.filter((p) => P.chk.has(p.id) && cutsOf(p).length) : []);
+function renderSendState() {
+  const pl = P.plan, n = sendable().length, all = pl ? pl.pieces.filter((p) => cutsOf(p).length).length : 0;
+  const send = byId("plan-send");
+  send.disabled = !n;
+  send.textContent = pl && n < all ? `고른 ${n}개 주문서로 보내기` : "주문서로 보내기";
+  const head = byId("plan-chk-all");
+  head.disabled = !all;
+  head.checked = all > 0 && n === all;
+  head.indeterminate = n > 0 && n < all;
 }
 
 function renderAll() { renderRooms(); renderOptions(); renderStage(); renderSide(); }
@@ -191,6 +217,7 @@ function renderAll() { renderRooms(); renderOptions(); renderStage(); renderSide
 function compute() {
   P.plan = Planner.compute(room(), opts(), S);
   P.sel = null;
+  P.chk = new Set(P.plan.pieces.map((p) => p.id));
   renderStage();
   renderSide();
 }
@@ -206,12 +233,24 @@ function select(id, scroll) {
 function save() { sessionStorage.setItem(KEY_PLAN, JSON.stringify({ room: P.room, cat: P.cat, origin: P.origin, pattern: P.pattern })); }
 
 // 주문서로: 주문서 ①의 "아직 확인 전" 주문으로 넣고 이동. 소재 고르기 · 확인은 주문서에서.
-function send() {
+function send(only) {
   const pl = P.plan, r = room();
   if (!pl || !pl.pieces.length) return;
-  const pieces = pl.pieces.map((p) => ({ name: p.id, cuts: cutsOf(p) })).filter((p) => p.cuts.length);
+  const pieces = (Array.isArray(only) ? only : sendable()).map((p) => ({ name: p.id, cuts: cutsOf(p) })).filter((p) => p.cuts.length);
+  if (!pieces.length) return;
   const note = `시공 계획 · ${r.name} (${r.size}) · 600×600 1:4 · ${P.pattern === "half" ? "반칸 엇갈림" : "정렬"} · ${P.origin === "center" ? "중앙" : "모서리"} 시작`;
-  const draft = { plan: true, pieces, total: pieces.length, made_at: new Date().toISOString(), material: null, note };
+  let draft = { plan: true, pieces, total: pieces.length, made_at: new Date().toISOString(), material: null, note };
+  // 12-18: 이미 넣어 둔(확인 전) 주문 내용이 있으면 이어 붙일지 묻는다. 같은 조각 번호는 한 번만(서버가 겹치는 이름을 거절함)
+  let old = null;
+  try { old = JSON.parse(sessionStorage.getItem(KEY_DRAFT)); } catch { old = null; }
+  const confirmedAt = (() => { try { return (JSON.parse(sessionStorage.getItem("hmi-order")) || {}).made_at; } catch { return null; } })();
+  if (old && Array.isArray(old.pieces) && old.pieces.length && old.made_at !== confirmedAt
+      && confirm(`주문 내용에 이미 ${old.pieces.length}장이 있어요.\n확인 = 이어 붙이기, 취소 = 새로 바꾸기`)) {
+    const have = new Set(old.pieces.map((p) => p.name));
+    const add = pieces.filter((p) => !have.has(p.name));
+    draft = { ...old, pieces: [...old.pieces, ...add], note: old.note && old.note !== note ? `${old.note} + ${r.name}` : note };
+    draft.total = draft.pieces.length;
+  }
   sessionStorage.setItem(KEY_DRAFT, JSON.stringify(draft));
   sessionStorage.setItem(KEY_TAB, "pick");
   location.href = "/hmi/order";
@@ -243,7 +282,11 @@ async function start() {
     });
   }
   byId("plan-preview").addEventListener("click", compute);
-  byId("plan-send").addEventListener("click", send);
+  byId("plan-send").addEventListener("click", () => send());
+  byId("plan-chk-all").addEventListener("change", (e) => {
+    P.chk = e.target.checked && P.plan ? new Set(P.plan.pieces.map((p) => p.id)) : new Set();
+    renderSide();
+  });
   byId("plan-canvas").addEventListener("click", (e) => { const t = e.target.closest("[data-p]"); if (t) select(t.dataset.p, true); });
   byId("plan-list").addEventListener("click", (e) => { const t = e.target.closest("[data-p]"); if (t) select(t.dataset.p, false); });
   renderAll();

@@ -212,12 +212,15 @@ def order_sequence(connection, order_id):
     return [(row["item_no"], row["name"], json.loads(row["cuts_json"]), copy) for row in rows for copy in range(1, row["qty"] + 1)]
 
 
-def make_sheets(connection, order_id):
-    """주문의 판(sheets)과 사람 입력 자리(parts, 판마다 1줄)를 만든다. 예상 시간은 주문 소재로 계산."""
+def make_sheets(connection, order_id, from_sheet=1):
+    """주문의 판(sheets)과 사람 입력 자리(parts, 판마다 1줄)를 만든다. 예상 시간은 주문 소재로 계산.
+    from_sheet: 이 번호부터만 만든다(12-18 타일 빼기: 뺀 타일 뒤의 판을 다시 번호 매김)."""
     row = connection.execute("SELECT material_key FROM orders WHERE order_id = ?", (order_id,)).fetchone()
     values = read_values()
     square = json.dumps([[0, 0], [TILE_MM, 0], [TILE_MM, -TILE_MM], [0, -TILE_MM]])
     for sheet_no, (item_no, _name, cuts, copy) in enumerate(order_sequence(connection, order_id), 1):
+        if sheet_no < from_sheet:
+            continue
         plans = [plan_stroke(row["material_key"], *cut["from"], *cut["to"], values=values) if row["material_key"] else None
                  for cut in cuts]
         est_total = sum(p["est_time_s"] for p in plans) if plans and all(p and p["est_time_s"] for p in plans) else None

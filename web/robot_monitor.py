@@ -47,7 +47,31 @@ DO_POLL_S = 1.0          # 그리퍼 출력 읽기 주기(초). 12-17 로컬 시
 REQUEST_TIMEOUT_S = 2.0   # 읽기 서비스 답을 이만큼 못 받으면 버리고 다시 보냄
 SIGNAL_LOST_S = 1.0       # 관절값이 이만큼 안 오면 신호 끊김(events signal_lost). 웹의 "로봇 미연결" 기준과 같음
 RATE_WINDOW_S = 2.0      # 수신 주기(Hz) 계산 구간
+# 12-18 태스크 간섭 줄이기 (사용자 "타스크에서 간섭 있는 거 니가 생각하는 방법으로"):
+#   로봇 태스크 노드(아래 이름, 네임스페이스 /dsr01)가 ROS 그래프에 보이면 = 이 PC든 다른 PC든 로봇 작업 중.
+#   그동안 이 웹의 읽기 요청(위치·힘·그리퍼 출력)을 BUSY_POLL_S마다로 줄여 드라이버를 태스크에 양보하고, 웹에서 새 작업 시작을 막는다.
+TASK_NODES = {"line_cut", "auto_process", "pick_place", "material_grip", "home", "line_follow", "cut150_page",
+              "place_pad", "jig_tour", "mat_frame", "rz_turn_test", "frame_x3_probe", "height_probe"}
+TASK_NS = "/dsr01"
+GRAPH_POLL_S = 1.0       # ROS 그래프(노드 목록) 보는 주기. 드라이버 요청이 아님(디스커버리 정보)
+BUSY_POLL_S = 5.0        # 작업 중 읽기 주기(초). 평소 POSE_POLL_S·DO_POLL_S(1초)
 
+
+
+def _remember_grip(action, source):
+    """12-18 통합본 수정: 마지막 그리퍼 명령을 safe_arm logs/gripper_last.json에 적는다(cutter/logic/grip_memory.py와 같은 형식).
+    팀 웹 버튼은 출력을 1초만 켜서 누른 뒤 출력이 0/0 → 로봇 태스크(auto_process·material_grip)가 이 기록으로 쥠·빈 손을 판단한다."""
+    try:
+        import json
+        base = os.environ.get("SAFE_ARM_DIR") or os.path.join(os.path.expanduser("~"), "ws_cobot_pjt", "safe_arm")
+        path = os.path.join(base, "arm", "src", "cutter", "logs", "gripper_last.json")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w") as f:
+            json.dump({"action": action, "source": source, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "epoch": time.time()}, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except Exception:
+        pass   # 기록 실패가 그리퍼 버튼을 막지 않게. 기록이 없으면 태스크는 출력 0/0에서 움직이지 않는다
 
 class RobotMonitor:
     def __init__(self):
@@ -74,6 +98,9 @@ class RobotMonitor:
         self.alarms = deque(maxlen=ALARMS_KEPT)   # 최근 알람·연결 끊김 [{at, kind, level, group, code, text}]
         self.on_event = None          # app.py가 넣는 함수(kind, reason, detail): events 표에 남긴다
         self._lost_at = None          # 관절 신호가 끊긴 것으로 기록한 때(마지막으로 받은 시각, monotonic). None = 정상
+        self.task_nodes = []          # 지금 ROS 그래프에 보이는 로봇 태스크 노드 이름 (12-18)
+        self.local_busy = lambda: False   # app.py가 넣는 함수: 이 웹이 띄운 작업이 도는 중인지
+        self._last_read = {}          # 읽기 종류별 마지막 요청 시각 (작업 중 줄이기용)
 
     def ensure_started(self):
         with self._lock:
@@ -111,7 +138,28 @@ class RobotMonitor:
                 cli.remove_pending_request(future)
                 return False
 
+            def quiet(kind):
+                """작업 중이면 BUSY_POLL_S마다 한 번만 읽는다 (True = 이번엔 건너뜀)."""
+                now = time.monotonic()
+                if self.busy() and now - self._last_read.get(kind, 0.0) < BUSY_POLL_S:
+                    return True
+                self._last_read[kind] = now
+                return False
+
+            def poll_graph():
+                try:
+                    names = node.get_node_names_and_namespaces()
+                except Exception:
+                    return
+                found = sorted({n for n, ns in names if ns == TASK_NS and n in TASK_NODES})
+                with self._lock:
+                    self.task_nodes = found
+
+            node.create_timer(GRAPH_POLL_S, poll_graph)
+
             def poll_posx():
+                if quiet("posx"):
+                    return
                 self.service_ready = client.service_is_ready()
                 if not self.service_ready or stuck(client, pending["future"], pending["at"]):
                     return
@@ -127,6 +175,8 @@ class RobotMonitor:
             busy = {"force": None, "force_at": 0.0, "do": [], "do_at": 0.0}
 
             def poll_force():
+                if quiet("force"):
+                    return
                 self.force_ready = force_client.service_is_ready()
                 if not self.force_ready or stuck(force_client, busy["force"], busy["force_at"]):
                     return
@@ -134,6 +184,8 @@ class RobotMonitor:
                 busy["force"].add_done_callback(self._on_force)
 
             def poll_outputs():
+                if quiet("do"):
+                    return
                 self.outputs_ready = do_client.service_is_ready()
                 if not self.outputs_ready or any([stuck(do_client, f, busy["do_at"]) for f in busy["do"]]):
                     return
@@ -155,6 +207,14 @@ class RobotMonitor:
             executor.spin()
         except Exception as error:  # ROS 쪽 오류가 웹 서버를 멈추지 않게 한다
             self.error = f"ROS 노드 오류: {error}"
+
+    def busy(self):
+        """로봇 작업 중인지: 이 웹이 띄운 작업이 돌거나, ROS 그래프에 태스크 노드가 보이면(다른 PC·터미널 포함)."""
+        try:
+            local = bool(self.local_busy())
+        except Exception:
+            local = False
+        return local or bool(self.task_nodes)
 
     def move_stop(self, timeout_s=2.0):
         """로봇에 정지(move_stop, Quick stop)를 보낸다. (성공 여부, 실패 이유)를 돌려준다. 다른 스레드(Flask)에서 부른다."""
@@ -206,7 +266,14 @@ class RobotMonitor:
         if not self._gripper_lock.acquire(blocking=False):
             return False, "그리퍼 신호를 보내는 중이에요. 잠시 뒤 다시 누르세요.", True
         try:
+            # 12-18 통합본 수정: 반대쪽 출력을 먼저 끈다. 로봇 태스크는 출력을 켠 채로 두므로, 안 끄면 펄스 뒤에도 반대쪽이 켜져 있어 태스크가 거꾸로 읽는다
+            other = GRIPPER_PULSE["open" if action == "close" else "close"]
+            o_ok, o_why = self._set_output(other, 0, timeout_s)
+            if not o_ok:   # 두 출력이 같이 켜지지 않게, 반대쪽을 못 껐으면 켜지 않는다
+                return False, f"출력 {other}번 끄기 실패: {o_why}", False
             ok, why = self._set_output(index, 1, timeout_s)
+            if ok:
+                _remember_grip(action, "팀 5055 웹 버튼")
             time.sleep(GRIPPER_ON_S if ok else 0)
             off_ok, off_why = self._set_output(index, 0, timeout_s)   # ON이 실패해도 OFF는 항상 보낸다
             if not ok:
@@ -338,6 +405,7 @@ class RobotMonitor:
                 "gripper_outputs_age_s": None if self.outputs_at is None else now - self.outputs_at,
                 "alarm_topics": [ERROR_TOPIC, DISCONNECT_TOPIC],
                 "alarms": list(self.alarms),
+                "task_nodes": list(self.task_nodes),   # 12-18: 지금 보이는 로봇 태스크 노드(다른 PC 포함)
             }
 
 

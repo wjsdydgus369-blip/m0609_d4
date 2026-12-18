@@ -89,6 +89,63 @@ run = {"process": None, "log": None, "line": None, "line_id": None, "stopped": F
 _start_lock = threading.Lock()
 
 
+def jig_decisions(lines):
+    """12-18 지그 쪽까지 자르기: 선마다 arm 쪽 jig_check.py로 판단 → [{decision: normal|plunge|blocked, why}] (화면 좌표).
+    normal = 앞당김·연장 그대로, plunge = 지그 쪽 끝을 수직으로 내려 자름(line_cut --auto-plunge), blocked = 못 자름(why).
+    로봇 코드와 같은 판단을 쓰려고 그 파일을 그대로 부른다(positions.py를 고치면 바로 반영). 실패하면 None."""
+    if not lines:
+        return []
+    try:
+        done = subprocess.run([sys.executable, "-I", str(LOGIC_DIR / "jig_check.py"), "--json"], input=json.dumps([l[:4] for l in lines]),
+                              capture_output=True, text=True, timeout=10, cwd=str(LOGIC_DIR))
+        return json.loads(done.stdout.strip().splitlines()[-1])
+    except Exception:
+        return None
+
+
+def jig_refusal(lines):
+    """자를 수 없는 선이 있으면 그 설명(첫 번째), 없으면 None. 판단을 못 하면 예전 식(jig_hit: 걸리면 막음)으로."""
+    decisions = jig_decisions(lines)
+    if decisions is None:
+        for l in lines:
+            if jig_hit(*l[:4]):
+                return f"({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}) 선: {jig_hit(*l[:4])}"
+        return None
+    for l, d in zip(lines, decisions):
+        if d["decision"] == "blocked":   # "skip"(지그 옆 아주 짧은 선)은 막지 않는다 → 건너뜀으로 남긴다
+            return f"({l[0]:g},{l[1]:g})→({l[2]:g},{l[3]:g}) 선은 지그 때문에 못 잘라요: {d['why']}"
+    return None
+
+
+@bp.post("/api/robot/jig-check")
+def jig_check_api():
+    """화면이 대기열에 넣기 전에 묻는다 (12-18). {lines: [{x1,y1,x2,y2}]} → {decisions: [...]}. 로봇을 부르지 않는다."""
+    data = request.get_json(silent=True) or {}
+    try:
+        lines = [[float(l[k]) for k in ("x1", "y1", "x2", "y2")] for l in (data.get("lines") or [])]
+    except (KeyError, TypeError, ValueError):
+        abort(400, description="선 좌표는 숫자여야 해요.")
+    decisions = jig_decisions(lines)
+    if decisions is None:
+        abort(503, description="지그 판단(jig_check.py)을 부르지 못했어요.")
+    return {"decisions": decisions}
+
+
+def refuse_if_other_task():
+    """12-18 태스크 간섭: 이 웹이 띄우지 않은 로봇 작업(다른 PC의 웹·터미널의 safe_arm.sh)이 ROS 그래프에 보이면 409.
+    이 웹의 작업은 각 시작 함수가 run["process"]로 따로 막는다. 노드가 막 끝난 직후 몇 초는 남아 보일 수 있다."""
+    if is_running():
+        return
+    try:
+        from robot_monitor import monitor
+        others = list(monitor.task_nodes)
+    except Exception:
+        return
+    if others:
+        abort(409, description=f"다른 곳(다른 PC나 터미널)에서 로봇 작업이 돌고 있어요: {', '.join(others)}. 끝난 뒤 다시 누르세요.")
+
+
+
 @bp.post("/api/robot/follow-line")
 def follow_line():
     data = request.get_json(silent=True) or {}
@@ -122,9 +179,23 @@ def follow_line():
             abort(400, description=f"소재 '{data['material']}'가 materials.py에 없어요.")
         material = data["material"]
     work_line = line_id is None or row["order_id"] is None   # 작업 페이지 선(주문서 선 아님)
-    if work_line and jig_hit(x1, y1, x2, y2):
-        abort(400, description=jig_hit(x1, y1, x2, y2))
     air = (AIR_ONLY_WORK_PAGE or data.get("air") is True) and work_line   # 공중 테스트 탭(12-17)이거나 임시 공중 전용. 작업 페이지 선만
+    if air and jig_hit(x1, y1, x2, y2):   # 공중 따라가기는 앞당김·연장 그대로 가므로 예전처럼 막는다
+        abort(400, description=jig_hit(x1, y1, x2, y2))
+    if not air:   # 12-18 지그 쪽까지 자르기: 걸리는 끝은 line_cut --auto-plunge가 수직으로 내려 자른다. 못 자르는 선만 막는다
+        decision = (jig_decisions([[x1, y1, x2, y2]]) or [{}])[0]
+        if decision.get("decision") == "skip":   # 12-18: 지그 옆 아주 짧은 선 → 로봇을 안 움직이고 완료(건너뜀)로 남긴다
+            if line_id is not None:
+                with records.connect(db_path) as connection:
+                    connection.execute("UPDATE strokes SET result = 'skipped' WHERE stroke_pk = ?", (line_id,))
+                    records.finish_line(connection, line_id, "completed", "건너뜀: " + decision["why"])
+            return {"skipped": True, "why": decision["why"]}
+        refusal = jig_refusal([[x1, y1, x2, y2]])
+        if refusal:
+            if line_id is not None:
+                records.fail_batch_of_line(db_path, line_id, refusal)
+            abort(400, description=refusal)
+    refuse_if_other_task()
     _start_lock.acquire()
     try:
         return _start(x1, y1, x2, y2, line_id, batch_id, db_path, material, air)
@@ -189,10 +260,15 @@ def run_task():
     for x1, y1, x2, y2, *_ in lines:
         if not all(0 <= v <= TILE_MM for v in (x1, y1, x2, y2)) or (x1, y1) == (x2, y2):
             refuse = "선 좌표가 타일 밖이거나 두 점이 같아요."
-        elif jig_hit(x1, y1, x2, y2):
-            refuse = f"({x1:g},{y1:g})→({x2:g},{y2:g}) 선: {jig_hit(x1, y1, x2, y2)}"
         if refuse:
             break
+    skipped = []
+    if refuse is None and not change:   # 12-18: 지그에 걸리는 끝은 자동 공정이 수직 내리기로 자른다. 못 자르는 선만 막는다
+        refuse = jig_refusal([l[:4] for l in lines])
+        decisions = jig_decisions([l[:4] for l in lines]) or []
+        skipped = [(l, d["why"]) for l, d in zip(lines, decisions) if d["decision"] == "skip"]   # 지그 옆 아주 짧은 선은 건너뜀
+        if refuse is None and skipped and len(skipped) == len(lines):
+            refuse = "자를 선이 모두 지그 옆 아주 짧은 선이라 건너뛸 것뿐이에요."
     if refuse is None and material is not None and material not in (cutcell.read_values()[0].get("MATERIALS") or {}):
         refuse = f"소재 '{material}'가 materials.py에 없어요."
     missing = [m for m in task_missing() if not (change and m in ("쓸 부분 자리", "공급소 집기"))]
@@ -204,6 +280,7 @@ def run_task():
         if ids and data.get("confirm") is True:   # 주문서가 만든 묶음을 남겨 두지 않게 실패로 닫는다
             records.fail_batch_of_line(db_path, ids[0], f"자동 공정 시작 안 함: {refuse}")
         abort(400, description=refuse)
+    refuse_if_other_task()
     _start_lock.acquire()
     try:
         if run["process"] is not None and run["process"].poll() is None:
@@ -232,9 +309,17 @@ def run_task():
             # 새 프로세스 묶음으로 띄운다 → 비상정지 때 자식 line_cut까지 같이 끝낸다(stop_script)
             run["process"] = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR),
                                               start_new_session=True)
+        if skipped and ids:   # 건너뛴 선은 시작할 때 완료(건너뜀)로 남긴다. auto_process도 같은 판단으로 그 선을 뺀다
+            with records.connect(db_path) as connection:
+                for l, why in skipped:
+                    if len(l) > 4:
+                        connection.execute("UPDATE strokes SET result = 'skipped' WHERE stroke_pk = ?", (l[4],))
+                        records.finish_line(connection, l[4], "completed", "건너뜀: " + why)
+            ids = [i for i in ids if i not in {l[4] for l, _ in skipped if len(l) > 4}]
+        run["skipped"] = [why for _, why in skipped]
         if ids:
             threading.Thread(target=_record_auto_when_done, args=(run["process"], run["log"], ids, db_path), daemon=True).start()
-        return {"started": True, "lines": len(lines), "batch_id": batch_id, "material": material}
+        return {"started": True, "lines": len(lines), "batch_id": batch_id, "material": material, "skipped": run["skipped"]}
     finally:
         _start_lock.release()
 
@@ -278,6 +363,7 @@ def pick_place():
         abort(400, description="집을 자리가 타일 밖이에요.")
     if data.get("confirm") is not True:
         abort(400, description="집어 옮기기는 확인을 한 번 더 눌러야 시작해요.")
+    refuse_if_other_task()
     _start_lock.acquire()
     try:
         if run["process"] is not None and run["process"].poll() is None:
@@ -296,6 +382,7 @@ def pick_place():
         run["air"] = False
         run["pick"] = True
         run["task"] = False
+        run["skipped"] = []
         with open(run["log"], "w") as log:
             run["process"] = subprocess.Popen([sys.executable, "-u", str(PICK_SCRIPT), str(x), str(y), "--hmi"],
                                               stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR))
@@ -309,6 +396,7 @@ def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None, air=False)
         abort(409, description="로봇이 이미 움직이는 중이에요.")
     run["pick"] = False
     run["task"] = False
+    run["skipped"] = []
     script = AIR_SCRIPT if air else SCRIPT
     if not script.is_file():
         if line_id is not None:
@@ -328,7 +416,7 @@ def _start(x1, y1, x2, y2, line_id, batch_id, db_path, material=None, air=False)
     if air:   # line_follow.py는 자재 좌표(y -)만 받는다 → safe_arm.sh follow처럼 y 부호를 바꿔 넘김
         command = [sys.executable, "-u", str(script), str(x1), str(y1), str(x2), str(y2), "--hmi", f"--air={AIR_HEIGHT_MM:g}"]
     else:
-        command = ([sys.executable, "-u", str(script), str(x1), str(y1), str(x2), str(y2), "--hmi"]
+        command = ([sys.executable, "-u", str(script), str(x1), str(y1), str(x2), str(y2), "--hmi", "--auto-plunge"]   # 12-18 지그 쪽 끝은 수직 내리기
                    + ([f"--batch={batch_id}"] if batch_id is not None else []))
     command += [f"--material={material}"] if material else []
     with open(run["log"], "w") as log:
@@ -434,7 +522,7 @@ def follow_line_status():
     lines = read_log(run["log"])
     state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
     return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:], "air": run.get("air", False),
-            "pick": run.get("pick", False), "task": run.get("task", False),
+            "pick": run.get("pick", False), "task": run.get("task", False), "skipped": run.get("skipped") or [],
             "stage": current_stage(lines), "exit_code": code}
 
 
