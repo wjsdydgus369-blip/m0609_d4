@@ -74,12 +74,14 @@
       </section>
 
       {% if air_only %}<p class="air-note">임시: 공중 경로만 확인해요 (자르지 않음 · 지그 윗면 위 {{ air_height }} mm). 지그 위에 판을 올리지 마세요.</p>{% endif %}
-      <div class="mat-row"><span class="mat-label">동작</span><span id="run-tabs" class="mat-tabs" role="group" aria-label="동작"><button type="button" class="mat-tab" data-run="cut" aria-pressed="true">재단</button><button type="button" class="mat-tab" data-run="air" aria-pressed="false">공중 테스트</button></span></div>
-      <p id="air-note" class="air-note" hidden></p>
-      <div class="mat-row"><span class="mat-label">옮기기</span><button id="pick-go" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>점 1에서 집어 옮기기</button></div>
-      <p id="pick-note" class="mat-note"></p>
-      <div class="mat-row"><span class="mat-label">자동 공정</span><button id="task-go" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>자동 공정 (고정 선 2개)</button></div>
-      <p id="task-note" class="mat-note"></p>
+      <!-- 12-19 배포판: 시험용(공중 테스트·점 1 옮기기·고정 선 자동 공정)은 숨김. JS가 찾으므로 요소는 남겨 둔다 -->
+      <div class="mat-row" hidden><span class="mat-label">동작</span><span id="run-tabs" class="mat-tabs" role="group" aria-label="동작"><button type="button" class="mat-tab" data-run="cut" aria-pressed="true">재단</button><button type="button" class="mat-tab" data-run="air" aria-pressed="false">공중 테스트</button></span></div>
+      <p id="air-note" class="air-note test-only" hidden></p>
+      <div class="mat-row" hidden><span class="mat-label">옮기기</span><button id="pick-go" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>점 1에서 집어 옮기기</button></div>
+      <p id="pick-note" class="mat-note" hidden></p>
+      <!-- 12-19 사용자: 자동 공정(고정 선) 대기열 추가 버튼 없앰. JS가 찾으므로 요소는 숨겨 둔다 -->
+      <div class="mat-row" hidden><span class="mat-label">자동 공정</span><button id="task-go" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>자동 공정 (고정 선 2개)</button></div>
+      <p id="task-note" class="mat-note" hidden></p>
       <!-- 12-18 공구 제자리: 쥔 커터칼·흡착 홀더를 보관 자리에 내려놓기만 (auto_process --put-tool) -->
       <div class="mat-row"><span class="mat-label">공구</span><button id="tool-put" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>쥔 공구 제자리에 놓기</button></div>
       <p id="tool-note" class="mat-note">쥔 공구 확인 중…</p>
@@ -92,7 +94,7 @@
       <ol class="stages" aria-label="진행 과정">
         <li data-stage="ready">준비</li>
         <li data-stage="cutting">재단</li>
-        <li data-stage="moving" class="pending" title="옮기기 기능은 준비 중이에요">옮기기 <small>준비 중</small></li>
+        <li data-stage="moving" class="pending" >옮기기</li>
         <li data-stage="done">완료</li>
         <li data-stage="aborted" class="abort">중단</li>
       </ol>

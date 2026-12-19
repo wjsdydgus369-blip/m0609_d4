@@ -589,7 +589,8 @@ async function loadMaterials() {
 
 // 동작 탭 (12-17 로컬 환경): 재단 / 공중 테스트. 공중 테스트는 자르지 않고 같은 경로를 지그 윗면 위 airHeight mm로만 지나간다.
 // 고른 값은 이 탭에만 기억하고, 새로 열면 재단이다. 대기열이 도는 동안에는 못 바꾼다.
-let runAir = sessionStorage.getItem("hmi-run") === "air";
+let runAir = false;   // 12-19 사용자 "배포한다고 생각하고 테스트 하는것들 다 제거": 공중 테스트 탭을 숨겼으니 예전 탭 기억(sessionStorage)도 쓰지 않는다
+sessionStorage.removeItem("hmi-run");
 let airHeight = null;
 function drawRunTabs() {
   byId("run-tabs").querySelectorAll(".mat-tab").forEach((b) => {

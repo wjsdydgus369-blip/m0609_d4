@@ -622,3 +622,23 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 
 /* 작업 순서 (12-17 로컬 환경) */
 .mat-row-tabs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* 12-19 사용자 "UI부분 옆에 정리, 자동 공정을 대기열에 추가 없애고 겹친거 다 수정":
+   오른쪽 칸 내용이 화면보다 길어 대기열이 0 높이로 눌리고(머리 줄이 아래 줄에 겹침) 작업 시작이 비상정지 줄로 밀려났다.
+   → 칸 안에서만 스크롤, 항목은 눌리지 않게, 대기열은 최소 높이를 둔다. 자동 공정(고정 선) 줄은 숨긴다(작업 시작이 대기열 선으로 자동 공정을 함) */
+.controls { overflow-y: auto; overflow-x: hidden; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.controls > * { flex-shrink: 0; }
+.controls > .queue { flex: 1 0 150px; min-height: 150px; }
+.queue-head { align-items: center; gap: 6px; flex-wrap: wrap; }
+.queue-head h2 { white-space: nowrap; }
+.screen-reset-btn { height: 28px; padding: 0 10px; white-space: nowrap; }
+.mat-row:has(#task-go), #task-note { display: none; }
+.controls .mat-row { margin-top: 2px; flex-wrap: wrap; }
+.controls .mat-label { flex: 0 0 64px; white-space: nowrap; }
+.controls .mat-note { margin: 0 0 2px; font-size: 12px; line-height: 1.35; }
+.controls .mat-note:empty { display: none; }
+.controls .start { margin-top: 6px; position: sticky; bottom: 0; flex-shrink: 0; }
+/* 12-19 배포판: 시험용 기능 숨김 (공중 테스트 탭·임시 안내, 점 1에서 집어 옮기기, 고정 선 자동 공정) */
+.mat-row:has(#run-tabs), .mat-row:has(#pick-go), #pick-note, #air-note, .air-note { display: none !important; }
+.stages li.pending { border-style: solid; opacity: 1; }
+.stages li.pending small { display: none; }
