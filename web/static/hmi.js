@@ -431,6 +431,8 @@ async function runJobs() {
         await wait(1000);
         result = await api("/api/robot/follow-line");
         setPaused(result.state === "running" && result.paused, result.state === "running" && result.task && !result.home);
+        if (result.paused && result.pause_reason && result.pause_reason !== shownPauseReason) { shownPauseReason = result.pause_reason; showMessage(`⚠ ${result.pause_reason}`, "warn"); }
+        if (!result.paused) shownPauseReason = null;
         if (result.air) airRun = true;
         const stage = result.stage ? result.stage.text : null;
         if (stage !== job.stage) { for (const member of unit.members) member.stage = stage; render(); }
@@ -569,7 +571,8 @@ for (const button of document.querySelectorAll(".point-pick")) {
 }
 byId("board").addEventListener("pointerdown", boardTap);
 // 12-19 작업 시작 ↔ 취소: 작업 중에 누르면 취소 = 비상정지와 같이 로봇을 멈추고 칼을 곧게 들어 홈으로. 홈에 가면 다시 "작업 시작"
-var cancelling = false;   // var: render()가 이 줄보다 먼저 불려도 되게
+var cancelling = false;
+var shownPauseReason = null;   // 12-19 힘 한계로 멈춘 이유를 한 번만 띄운다   // var: render()가 이 줄보다 먼저 불려도 되게
 async function startOrCancel() {
   if (!state.working) return startJobs();
   if (cancelling) return;

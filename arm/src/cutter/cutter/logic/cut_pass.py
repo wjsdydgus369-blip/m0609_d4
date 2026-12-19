@@ -15,6 +15,8 @@ import safety
 
 
 import os
+FORCE_PAUSE = True      # 12-19: 끌기 중 힘 한계(수평·수직)면 끝내지 않고 칼을 들고 정지 → 재개하면 그 자리에서 이어 끎. False면 예전처럼 그 선을 끝냄
+FORCE_PAUSE_MAX = 3     # 한 패스에서 이만큼 걸리면 더 기다리지 않고 끝냄
 PAUSE_FLAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "pause.flag")   # 12-19 웹 정지 버튼(재개 = 파일 지움)
 LAST = []   # 마지막 패스의 (끈 거리 mm, 진행 방향 힘 N) — line_cut이 RLS 계산에 쓴다 (2026-12-17)
 
@@ -54,6 +56,7 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
     result = "ok"
     tp, fap, fsp, smax, seen = None, 0.0, 0.0, 0.0, False   # 킥백 감지용: 앞 줄 시각·진행 힘·옆 힘, 가장 멀리 간 거리 mm, 이번 패스에서 알렸는지
     resumed = 0
+    forced, forced_n = None, 0   # 힘 한계로 세움: (이유, 수평 힘, |fz|)
     paused = False   # 12-19 사용자 "선 긋는 도중 바로 정지": 끄는 중 정지를 누르면 그 자리에서 세우고(칼은 자국 안, 같은 깊이) 재개하면 그 자리에서 이어 끈다
     while True:   # 12-18 "무조건 움직이게": 감시 읽기 답이 끊겨 dsr_guard가 칼을 세웠으면 답이 돌아온 뒤 그 자리에서 연장 끝점까지 이어 끈다
       amovel(posx([bc[0], bc[1], bc[2]] + ori), vel=cut_vel, acc=cut_vel * 4, ref=DR_BASE)
@@ -81,6 +84,13 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
           elif abs(fo[2]) >= Z_LIMIT:   # 12-18: 방금 읽은 힘으로 판정(전 check_force_condition 요청 하나 더 → 감시 한 바퀴 요청 4→3개, 드라이버 부하 25% 줄임)
               result = "z_force_limit"
           tp, fap, fsp, smax = tn, fa, fs, max(smax, s)
+          if result in ("side_force_limit", "z_force_limit") and FORCE_PAUSE:
+              # 12-19 사용자 "불순물이나 강한 막대에 걸리면 멈추고 다시 재개": 힘 한계면 끝내지 않고 세운 뒤 칼을 들고 정지 상태로 기다린다(킥백은 그대로 끝냄)
+              if not safety.quick_stop():
+                  return "stop_failed", None
+              forced = (result, round(math.hypot(fo[0], fo[1]), 1), round(abs(fo[2]), 1))
+              result = "ok"
+              break
           if result == "ok" and os.path.exists(PAUSE_FLAG):
               if not safety.quick_stop():
                   return "stop_failed", None
@@ -94,6 +104,43 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
           wait(0.01)
       p, _ = get_current_posx(DR_BASE)
       q = frame.base_to_mat(jig, p)
+      if forced:
+          why, f_side, f_z = forced
+          forced = None
+          if forced_n >= FORCE_PAUSE_MAX:
+              print(f"  힘 한계 {why}가 이 패스에서 {forced_n}번째 → 더 기다리지 않고 끝냄", flush=True)
+              result = why
+              break
+          forced_n += 1
+          change_operation_speed(MOVE_SPEED)
+          import params as _pm
+          bl = frame.mat_to_base(jig, q[0], q[1], zt + LIFT)
+          r = movel(posx([bl[0], bl[1], bl[2]] + ori), vel=_pm.EXIT_VEL, acc=_pm.EXIT_ACC, ref=DR_BASE)   # 곧게 위로 천천히
+          if r != 0:
+              result = f"force_pause_lift_{r}"
+              break
+          with open(PAUSE_FLAG, "w") as pf:
+              pf.write('{"why": "%s"}' % why)
+          print(f"PAUSE_REASON 힘 한계({'수평' if why == 'side_force_limit' else '수직'} {f_side if why == 'side_force_limit' else f_z}N): 칼이 단단한 것에 걸림 → 칼을 들고 멈춤. 걸린 것을 치운 뒤 재개를 누르세요", flush=True)
+          print(f"STAGE 일시정지: 패스 {k} 자재 {[round(v, 2) for v in q[:2]]}에서 힘 한계 → 칼 들고 재개를 기다림", flush=True)
+          _t = time.monotonic()
+          while os.path.exists(PAUSE_FLAG):
+              time.sleep(0.3)
+          st = get_robot_state()
+          if st != 1:
+              print(f"  재개 못 함: 로봇 상태 {st} (대기 상태 아님)", flush=True)
+              result = why
+              break
+          from positions import TURN_PLUNGE_VEL as _pv
+          bd = frame.mat_to_base(jig, q[0], q[1], zk)
+          print(f"STAGE 재개: 패스 {k} 멈춘 자리에서 깊이 {zk:.2f}까지 {_pv:g}mm/s로 곧게 내린 뒤 이어 끎 ({time.monotonic() - _t:.0f}초 멈춤)", flush=True)
+          r = movel(posx([bd[0], bd[1], bd[2]] + ori), vel=_pv, acc=_pv * 4, ref=DR_BASE)
+          if r != 0:
+              result = f"force_pause_down_{r}"
+              break
+          tp = None
+          change_operation_speed(CUT_OP_SPEED)
+          continue
       if paused:
           paused = False
           print(f"STAGE 일시정지: 패스 {k} 끄는 중 자재 {[round(v, 2) for v in q[:2]]}에서 멈춤(칼은 자국 안) → 재개를 기다림", flush=True)
