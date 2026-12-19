@@ -5,9 +5,9 @@ digraph G {
   edge  [fontname="Noto Sans CJK KR", fontsize=11, color="#5B6B7F", penwidth=1.4];
 
   subgraph cluster_user {
-    label="사용자 장치"; style="rounded,filled"; fillcolor="#EEF3FA"; color="#2F6FCF"; fontsize=15;
-    tablet [label="작업자 태블릿 (갤럭시 탭 S7+)\n웹 브라우저\n작업 페이지 · 주문서 · 시공 계획 · 로봇 상태"];
-    laptop [label="개발자 노트북\n웹 브라우저\n개발자 페이지 (/analysis)"];
+    label="사용자 장치 — 웹 브라우저 (재단 설정 · 작업 지시)"; style="rounded,filled"; fillcolor="#EEF3FA"; color="#2F6FCF"; fontsize=15;
+    tablet [label="태블릿 (갤럭시 탭 S7+)\n재단선 · 소재 설정, 시공 계획 · 주문서\n작업 시작 · 정지 · 재개 · 비상정지"];
+    laptop [label="PC (노트북)\n태블릿과 같은 작업 화면\n+ 개발자 페이지 (재단 기록 · 분석)"];
   }
 
   subgraph cluster_pc {
@@ -20,9 +20,9 @@ digraph G {
     }
     subgraph cluster_arm {
       label="safe_arm/ (로봇 제어 코드, ./safe_arm.sh)"; style="rounded,filled"; fillcolor="#FFFFFF"; color="#2F6FCF"; fontsize=13;
-      auto  [label="auto_process.py\n자동 공정: 자재 놓기 → 절단 → 공구 교체 → 조각 옮기기"];
+      auto  [label="auto_process.py\n자동 공정: 자재 집어 지그에 놓기 → 재단 → 조각 옮기기\n(공구 무게 · TCP도 스크립트가 설정)"];
       cut   [label="line_cut.py · cut_pass.py\n선 하나 재단 (힘 감시 · 정지/재개)"];
-      tools [label="home.py · material_grip.py\njig_check.py · order.py"];
+      tools [label="material_grip.py (빈손 RG2로 자재 집기)\nhome.py · jig_check.py · order.py"];
       logs  [label="logs/\n재단 CSV · cut_log.db · pause.flag", shape=cylinder, fillcolor="#FFF8E1"];
     }
   }
@@ -34,9 +34,9 @@ digraph G {
 
   subgraph cluster_hw {
     label="작업 셀 (하드웨어)"; style="rounded,filled"; fillcolor="#EEF3FA"; color="#2F6FCF"; fontsize=15;
-    ctrl  [label="M0609 제어기\n티칭패드 (TCP·공구 선택, 비상정지)"];
+    ctrl  [label="M0609 제어기\n(티칭패드: 비상정지)"];
     arm   [label="두산 M0609 로봇팔\n+ OnRobot RG2"];
-    tool  [label="칼날 그리퍼 · 흡착 그리퍼\n(RG2가 바꿔 쥠)"];
+    tool  [label="RG2 빈손: 자재 집기\n칼날 그리퍼: 재단 · 흡착 그리퍼: 조각 옮기기\n(RG2가 보관 자리에서 바꿔 쥠)"];
     cell  [label="지그 · 커팅매트 · 소재 공급대"];
   }
 
@@ -55,5 +55,5 @@ digraph G {
   drv -> mon  [xlabel="상태 토픽"];
   drv -> ctrl [xlabel="이더넷 TCP\n192.168.1.100:12345", dir=both];
   ctrl -> arm [dir=both];
-  arm -> tool; tool -> cell [style=dashed, xlabel="재단 · 옮기기"];
+  arm -> tool; tool -> cell [style=dashed, xlabel="집기 · 재단 · 옮기기"];
 }
