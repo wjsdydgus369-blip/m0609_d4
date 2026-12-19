@@ -495,7 +495,16 @@ while i < len(STEPS):
             # 들어올 때 분기(사용자 12-17 16:0x): 흡착 그리퍼를 쥐고 있을 때(놓기)만 거치는 점(positions.PAD_STORE_SIDE, 12-18부터 x +80)으로 들어와 x를 맞춘 뒤 내린다.
             #   손이 비었을 때(집기)는 거치지 않고 바로 좌표 위로 가서 내려가 집는다. 집어서 나갈 때는 아래에서 그대로 50mm 올린 뒤 x −80을 거친다
             if r == 0 and via and DO == DO_OPEN:
-                r = movel(posx(via[:2] + [max(AIR_Z, above[2])] + via[3:]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+                # 12-19 사용자 "흡착판 보관대랑 부딪힘 … 돌아가는길에 y좌표로 들어가게": 조각을 건너뛰어 놓는 자리를 안 거치고 바로 오면
+                #   대각선으로 보관대 옆을 들이받았다 → 공중 높이에서 먼저 x만 보관 자리 x로 맞춘 뒤, y로만 들어간다(놓는 자리에서 올 때와 같은 길)
+                _p, _ = get_current_posx(DR_BASE)
+                _hz = max(AIR_Z, above[2], _p[2])
+                r = movel(posx([via[0], _p[1], _hz] + via[3:]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+                print(f"  보관대 앞: x만 {via[0]:.1f}로 맞춤 {r} (y {_p[1]:.1f} 그대로, z {_hz:.1f}) → y로 들어감", flush=True)
+                if r == 0:
+                    r = movel(posx(via[:2] + [_hz] + via[3:]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
+                if r == 0:
+                    r = movel(posx(via[:2] + [max(AIR_Z, above[2])] + via[3:]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
                 if r == 0:
                     r = movel(posx(via), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
                 if r == 0:
