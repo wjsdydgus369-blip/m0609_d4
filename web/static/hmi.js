@@ -207,7 +207,11 @@ function render() {
   info.textContent = pending.error ? `⚠ ${pending.error}`
     : pending.line ? `길이 ${fmt(lineLength(pending.line))} mm` + (pending.jig ? " · 지그 쪽 끝은 수직으로 내려 잘라요" : "") : "";
   byId("add").disabled = !pending.line || queueLocked();
-  byId("start").disabled = state.queue.length === 0 || queueLocked() || Boolean(state.otherTask);
+  // 12-19 사용자 "취소 누르면 작업시작으로 돌아오게": 작업 중에는 이 버튼이 "취소"가 된다
+  const cancelMode = state.working && !cancelling;
+  byId("start").classList.toggle("cancel", state.working);
+  byId("start").textContent = state.working ? (cancelling ? "취소하는 중…" : "취소") : "작업 시작";
+  byId("start").disabled = state.working ? !cancelMode : state.queue.length === 0 || queueLocked() || Boolean(state.otherTask);
   byId("queue-reset").disabled = state.working || state.queue.some((job) => job.status === "running");
   byId("queue-clear-done").disabled = state.working || !state.queue.some((job) => job.status === "done");
   // 12-18: 시작 버튼이 왜 꺼졌는지 (마우스를 올리면 보임)
@@ -348,6 +352,7 @@ async function startJobs() {
     await runJobs();
   } finally {
     state.working = false;
+    cancelling = false;
     setPaused(false, false);
     render();
   }
@@ -380,7 +385,7 @@ async function runJobs() {
   const jobs = state.queue.slice();
   const air = runAir;   // 시작할 때 고른 동작(재단 / 공중 테스트)으로 대기열 전체를 돈다
   airRun = false;
-  byId("start").disabled = true;
+  render();
   // 작업 기록: 대기열 전체를 묶음 1개로 DB에 먼저 남기고, 선마다 받은 번호(line_id)로 로봇에 넘긴다.
   const lineJobs = jobs.filter((job) => !job.kind);   // 공정 작업(자동 공정·공구 바꾸기)은 묶음 기록에 넣지 않는다
   try {
@@ -431,7 +436,7 @@ async function runJobs() {
         if (stage !== job.stage) { for (const member of unit.members) member.stage = stage; render(); }
       }
       const where = job.stage ? `${job.stage} 단계에서 ` : "";
-      if (result.state === "stopped") throw Object.assign(new Error(`${where}비상정지로 작업을 멈췄어요.`), { status: 500 });
+      if (result.state === "stopped") throw Object.assign(new Error(cancelling ? "작업을 취소했어요(홈으로 돌아감). 다시 하려면 작업 시작을 누르세요." : `${where}비상정지로 작업을 멈췄어요.`), { status: 500 });
       if (result.state !== "done") throw Object.assign(new Error(`${where}멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
       for (const member of unit.members) { member.status = "done"; member.stage = null; }
       render();
@@ -562,7 +567,24 @@ for (const button of document.querySelectorAll(".point-pick")) {
   button.addEventListener("click", () => selectPoint(Number(button.dataset.point)));
 }
 byId("board").addEventListener("pointerdown", boardTap);
-byId("start").addEventListener("click", startJobs);
+// 12-19 작업 시작 ↔ 취소: 작업 중에 누르면 취소 = 비상정지와 같이 로봇을 멈추고 칼을 곧게 들어 홈으로. 홈에 가면 다시 "작업 시작"
+var cancelling = false;   // var: render()가 이 줄보다 먼저 불려도 되게
+async function startOrCancel() {
+  if (!state.working) return startJobs();
+  if (cancelling) return;
+  cancelling = true;
+  render();
+  try {
+    await api("/api/estop", { method: "POST" });
+    setPaused(false, false);
+    showMessage("작업을 취소했어요. 칼을 곧게 들어 올린 뒤 홈으로 가요. 홈에 가면 다시 작업 시작을 누를 수 있어요.", "warn");
+  } catch (error) {
+    cancelling = false;
+    render();
+    showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", "bad");
+  }
+}
+byId("start").addEventListener("click", startOrCancel);
 byId("queue-reset").addEventListener("click", resetScreen);
 byId("queue-clear-done").addEventListener("click", clearDone);
 byId("estop").addEventListener("click", emergencyStop);
@@ -629,7 +651,7 @@ function drawRunTabs() {
   });
   byId("air-note").hidden = !runAir;
   byId("air-note").textContent = `공중 테스트: 자르지 않고 같은 경로를 지그 윗면 위 ${airHeight ?? "?"} mm 높이로만 지나가요.`;
-  byId("start").textContent = runAir ? "공중 테스트 시작" : "작업 시작";
+  if (!state.working) byId("start").textContent = runAir ? "공중 테스트 시작" : "작업 시작";
 }
 
 // 집어 옮기기 버튼: 흡착 그리퍼(지금은 젠가)를 쥔 채로 시작한다. 한 번 누르면 확인 상태가 되고, 5초 안에 한 번 더 눌러야 로봇이 움직인다.
