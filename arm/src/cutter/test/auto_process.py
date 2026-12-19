@@ -46,7 +46,7 @@ from params import AUTO_PLUNGE as AUTO_PLUNGE_DEFAULT   # 팀 7ea7fbd: params.AU
 from params import (CUT_VEL_RANGE, PAD_GRAB_EXTRA_LIFT, AIR_Z, MOVE_VEL, MOVE_ACC, TOOL_NAME, TCP_NAME, PAD_TCP_NAME, PAD_MIN_Z,
                     PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX, PAD_HOLD_S, PLACE_STACK_HOLD_S, PLACE_STACK_ABOVE,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, TOOL_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
-                    PIECE_GAP, PIECE_MIN_AREA, PAD_RADIUS, END_TOOL, SUPPLY_ABOVE, APPROACH_ABOVE, PAD_SURFACE_Z,
+                    PIECE_GAP, PIECE_MIN_AREA, PAD_RADIUS, END_TOOL, SUPPLY_ABOVE, APPROACH_ABOVE, PAD_SURFACE_Z, PAD_EMPTY_Z, PAD_EMPTY_MIN_THICK,
                     PAD_PUT_SOFT_Z, PAD_PUT_VEL, PAD_PUT_ACC, PAD_PUT_STX,
                     J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC, HOME_J_VEL, HOME_J_ACC, HOME_J_TOL)
 from positions import (TOOL_KNIFE_STORE, TOOL_PAD_STORE, KEEP_PLACE_XY, DISCARD_PLACE_XY, AUTO_LINES, MATERIAL,
@@ -328,7 +328,7 @@ if KEEP and not CHANGE_ONLY:
     for k, (px, py, kind, area, clr, jig_len) in enumerate(KEEP):
         bp = frame.mat_to_base(jig, px, -py, 0.0)   # 화면 → 자재(y 부호) → 베이스
         dst = KEEP_PLACE_XY if kind == "keep" else DISCARD_PLACE_XY
-        STEPS += [("touch", f"옮기기 {k + 1}/{len(KEEP)} 집기", bp[0], bp[1], PAD_HOLD_S, {"surf": PAD_SURFACE_Z, "start": SUPPLY_ABOVE}),
+        STEPS += [("touch", f"옮기기 {k + 1}/{len(KEEP)} 집기", bp[0], bp[1], PAD_HOLD_S, {"surf": PAD_SURFACE_Z, "start": SUPPLY_ABOVE, "piece": True}),
                   ("touch", f"옮기기 {k + 1}/{len(KEEP)} 놓기({'쓸' if kind == 'keep' else '버릴'} 부분)", dst[0], dst[1], PLACE_STACK_HOLD_S,
                    {"surf": PAD_SURFACE_Z, "start": APPROACH_ABOVE, "stack": "keep" if kind == "keep" else "discard"})]   # 놓는 자리는 조각이 쌓이므로 50mm 위부터 접촉 찾기
     if END_TOOL == "knife":
@@ -351,10 +351,34 @@ KICK_LOCK = os.path.join(LOGS, "kickback_lock.json")
 STACK_Z = {}   # 놓는 자리별 지난번 닿은 베이스 z (사용자 12-18: 다음 조각은 그 z + 두께 + PLACE_STACK_ABOVE에서 순응 제어로). 이번 실행 안에서만 기억
 SKIPPED = []   # 건너뛴 단계 [(이름, 결과)] (사용자 12-17 18:2x "마지막 작업까지 무조건 이어지게")
 i = 0
+PAUSE_FLAG = os.path.join(LOGS, "pause.flag")   # 12-19 사용자 "정지는 작업상태에서 정지하고 재개하면 작업 이어가게": 웹 정지 버튼이 만들고 재개 버튼이 지운다
+if os.path.exists(PAUSE_FLAG):   # 지난 작업에 남은 정지는 지운다(시작하자마자 서지 않게)
+    os.remove(PAUSE_FLAG)
+
+
+def wait_if_paused(name):
+    """단계와 단계 사이(선 하나 재단이 끝난 뒤 등)에서만 멈춘다: 공중으로 올린 뒤 재개(PAUSE_FLAG 지움)까지 기다린다.
+    끌기 도중에는 멈추지 않는다(다음 단계부터). 비상정지는 이 대기 중에도 그대로 듣는다(웹이 프로세스 묶음을 끝냄). 0 = 이어 감"""
+    if not os.path.exists(PAUSE_FLAG):
+        return 0
+    print(f"STAGE 일시정지: 다음 단계 '{name}' 앞에서 멈춤 → 공중으로 올리고 재개를 기다림", flush=True)
+    r = safety.lift_to_air()
+    if r != 0:
+        print(f"  일시정지 올리기 실패 {r}", flush=True)
+        return r
+    t = time.monotonic()
+    while os.path.exists(PAUSE_FLAG):
+        time.sleep(0.5)
+    print(f"STAGE 재개: '{name}'부터 이어 감 ({time.monotonic() - t:.0f}초 멈춤)", flush=True)
+    return 0
+
+
 while i < len(STEPS):
     for i in range(i, len(STEPS)):
         step = STEPS[i]
         kind, NAME = step[0], step[1]
+        if i > 0 and wait_if_paused(NAME) != 0:
+            result = "pause_lift_failed"; break
         if kind in ("tool", "touch", "cut"):
             # 6축 범위(사용자 12-17): movel은 자세를 가까운 쪽으로 돌리고, 자세가 같아도 1축이 돌면 6축이 같이 돈다 → 이 단계 좌표로 가면 J6가 얼마가 될지 먼저 계산한다.
             #   공구가 아래를 볼 때(B ≈ ±180) J1 − J6 ≈ A − C (12-17 실측 3곳 1도 안). J1 ≈ atan2(y, x).
@@ -606,6 +630,13 @@ while i < len(STEPS):
             reached = touched == "none" and FLOOR is not None    # 닿지 않고 멈출 높이까지 옴
             print(f"  {'접촉' if touched == 'touched' else '중단 ' + touched if touched != 'none' else '멈출 높이까지 옴(안 닿음)' if reached else '안 닿음'}, "
                   f"베이스 z {q[2]:.2f}" + (f"(멈출 높이 {FLOOR:.2f})" if FLOOR is not None else "") + f", 힘 변화 {round(f[2] - base[2], 1)}N 수평 {math.hypot(f[0] - base[0], f[1] - base[1]):.1f}N, {time.monotonic() - ts:.1f}초")
+            # 12-19 사용자 "흡착판으로 옮기는거 투입 소재가 없는거 예외처리": 조각 집기에서 닿은 높이가 빈 지그 높이(PAD_EMPTY_Z) + 두께 절반보다 낮으면
+            #   조각이 없음(앞 조각에 붙어 같이 갔거나 사람이 치움, 12-18 16:50 실제로 z 67.64) → 이 조각 집기·놓기를 건너뛰고 다음 조각으로.
+            #   얇은 소재(두께 < PAD_EMPTY_MIN_THICK, 데코타일 1.6mm)는 차이가 작아 판단하지 않는다
+            _th = materials.MATERIALS[MAT_NAME]["thick"]
+            if O.get("piece") and touched == "touched" and _th >= PAD_EMPTY_MIN_THICK and q[2] < PAD_EMPTY_Z + _th * 0.5:
+                print(f"  조각 없음: 닿은 z {q[2]:.2f} < 빈 지그 {PAD_EMPTY_Z:g} + 두께 {_th:g}의 절반 → 이 조각은 건너뜀", flush=True)
+                result = f"{NAME}_no_piece"; break
             if touched == "touched" and not O.get("touch_ok", True):
                 result = f"{NAME}_touched_z{q[2]:.2f}"; break   # 닿으면 안 되는 자리(공구 자리 확인)에서 닿음 → 올리고 끝
             if touched != "touched" and not reached:
@@ -629,7 +660,7 @@ while i < len(STEPS):
     st = get_robot_state()
     # 12-18: 재단 스크립트가 1(움직이기 전 거부)·2(재단 중 멈춤) 말고 끝났으면(3 밖에서 멈춤·4 정지 실패·6 드라이버 무응답·신호) 더 움직이지 않는다
     # 12-18 저녁: 이어 가지 않는 것 = 정지 실패, 킥백·힘 한계(DANGER), line_cut 정지 실패(4)·신호(음수·130·143). 1·2·3·6(드라이버 무응답, 위에서 다시 해 봄)은 이어 감
-    _hard = result == "stop_failed" or any(d in result for d in DANGER) or (result.startswith("cut_") and result[4:].lstrip("-").isdigit() and int(result[4:]) not in (1, 2, 3, 6))
+    _hard = result == "stop_failed" or result.startswith("pause_") or any(d in result for d in DANGER) or (result.startswith("cut_") and result[4:].lstrip("-").isdigit() and int(result[4:]) not in (1, 2, 3, 6))
     if STEPS[i][0] not in ("touch", "cut") or _hard or st != 1:
         print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 로봇 상태 {st}", flush=True)
         break
@@ -657,6 +688,9 @@ while i < len(STEPS):
         continue
     print(f"SKIP {STEPS[i][1]}: {result} → 올림 {rl}, 다음 단계로 이어감", flush=True)
     SKIPPED.append((STEPS[i][1], result))
+    if result.endswith("_no_piece") and i + 1 < len(STEPS) and "놓기" in STEPS[i + 1][1]:   # 집은 게 없으니 그 조각 놓기도 건너뜀
+        print(f"SKIP {STEPS[i + 1][1]}: 집은 조각이 없음", flush=True)
+        i += 1
     result, i = "ok", i + 1
 
 if result == "ok" and ABORT:   # 공구 정리·홈은 끝났지만 작업은 중단

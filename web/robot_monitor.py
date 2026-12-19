@@ -73,6 +73,29 @@ def _remember_grip(action, source):
     except Exception:
         pass   # 기록 실패가 그리퍼 버튼을 막지 않게. 기록이 없으면 태스크는 출력 0/0에서 움직이지 않는다
 
+def _log_gripper(row):
+    """그리퍼 버튼 기록 한 줄(JSON) → safe_arm arm/src/cutter/logs/gripper_button.log (12-19). 실패해도 버튼 동작에는 영향 없음."""
+    try:
+        import json
+        base = os.environ.get("SAFE_ARM_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+        path = os.path.join(base, "arm", "src", "cutter", "logs", "gripper_button.log")
+        with open(path, "a") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+
+
+def _explain_gripper(why):
+    """그리퍼 버튼 실패 이유를 사람이 할 일로 바꾼다 (12-19)."""
+    if "보이지 않아요" in why or "준비되지 않았어요" in why:
+        return why + " → 로봇 드라이버가 꺼져 있거나 다시 켜지는 중이에요. 화면 아래 '로봇 연결됨'이 된 뒤 다시 누르세요."
+    if "거절" in why:
+        return why + " → 티칭패드가 제어권을 가져갔거나(수동 모드) 알람·보호 정지 상태일 수 있어요. 티칭패드에서 제어권을 돌려주고 알람을 지운 뒤 다시 누르세요."
+    if "제때 답하지" in why:
+        return why + " → 드라이버가 바쁘거나 멈춘 상태예요. 잠시 뒤 다시 누르세요."
+    return why
+
+
 class RobotMonitor:
     def __init__(self):
         self._lock = threading.Lock()
@@ -275,7 +298,23 @@ class RobotMonitor:
         return ok, None if ok else "로봇이 출력 변경을 거절했어요"
 
     def gripper(self, action, timeout_s=2.0):
-        """그리퍼 열기·닫기: 출력 ON → GRIPPER_ON_S초 → OFF. (성공 여부, 실패 이유, 바쁨 여부). Flask 스레드에서 부른다."""
+        """그리퍼 버튼 (12-19 사용자 "닫기 열기 어제 오류 났잖아 이것도 수정"): 한 번 실패하면 0.5초 뒤 한 번 더 보내고,
+        이유를 알기 쉽게 바꾸고, 누를 때마다 safe_arm logs/gripper_button.log에 한 줄씩 남긴다(events 표는 kind 제한이 있어 따로)(12-18까지는 실패가 기록되지 않아 원인을 못 찾음)."""
+        t0 = time.monotonic()
+        ok, why, busy = self._gripper_once(action, timeout_s)
+        tries = 1
+        if not ok and not busy:
+            time.sleep(0.5)
+            ok, why, busy = self._gripper_once(action, timeout_s)
+            tries = 2
+        if not ok and why and not busy:
+            why = _explain_gripper(why)
+        _log_gripper({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "action": action, "ok": ok, "tries": tries, "busy": busy,
+                      "seconds": round(time.monotonic() - t0, 2), "why": why})
+        return ok, why, busy
+
+    def _gripper_once(self, action, timeout_s=2.0):
+        """그리퍼 열기·닫기 한 번: 출력 ON → GRIPPER_ON_S초 → OFF. (성공 여부, 실패 이유, 바쁨 여부). Flask 스레드에서 부른다."""
         index = GRIPPER_PULSE[action]
         self.ensure_started()
         deadline = time.monotonic() + timeout_s

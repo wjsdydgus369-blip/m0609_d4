@@ -642,3 +642,10 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .mat-row:has(#run-tabs), .mat-row:has(#pick-go), #pick-note, #air-note, .air-note { display: none !important; }
 .stages li.pending { border-style: solid; opacity: 1; }
 .stages li.pending small { display: none; }
+/* 12-19 시작·정지·재개 버튼 */
+.controls .run-ctl { display: grid; grid-template-columns: 1fr 84px 84px; gap: 6px; margin-top: auto; position: sticky; bottom: 0; background: var(--bg); padding-top: 6px; }
+.controls .run-ctl .start { margin-top: 0; position: static; }
+.ctl-btn { min-height: 54px; border: 0; border-radius: 12px; font-size: 18px; font-weight: 800; }
+.ctl-btn.pause { background: #f2c230; color: #1d1600; }
+.ctl-btn.resume { background: var(--blue); color: #fff; }
+.ctl-btn:disabled { background: var(--panel-2); color: var(--muted); }
