@@ -17,6 +17,7 @@ DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))
 from positions import JIG_FRAME_X1, JIG_FRAME_X2, JIG_FRAME_X3, JIG1_ORIGIN, MATERIAL, OVERRUN, OVERRUN_MAX, MAT_X0, MAT_Y0, LEAD_IN
 from materials import CURRENT, MATERIALS
+from params import AIR_Z, J6_LIMIT, HOME_J, MIN_DOWN   # 12-18: 여기 따로 적어 두었던 같은 값(140, 350, 기준 관절, 0.7)을 params에서 가져옴
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 OPT = dict(a[2:].split("=", 1) for a in sys.argv[1:] if a.startswith("--") and "=" in a)
 MAT = MATERIALS.get(OPT.get("material", CURRENT))
@@ -26,12 +27,8 @@ MAT_W, MAT_H = MAT.get("w", MATERIAL), MAT.get("h", MATERIAL)   # 자재 크기 
 X1, Y1, X2, Y2 = (float(v) for v in ARGS[0:4])
 H = float(ARGS[4]) if len(ARGS) > 4 else 5.0
 OV = float(ARGS[5]) if len(ARGS) > 5 else OVERRUN   # 끝점 연장 mm (positions.OVERRUN)
-AIR_Z = 140.0
 MOVE_SPEED, OP_SPEED = 50, 35          # 이동 50%, 작업 35% (사용자 규칙)
 MOVE_VEL, MOVE_ACC, DESC_VEL, LINE_VEL = 30, 60, 10, 30
-J6_LIMIT = 350.0                       # M0609 6축 ±360 (미확인) 보다 10도 안쪽
-HOME_J = [0.0, 0.0, 90.0, 0.0, 90.0, 0.0]   # 칼날 방향 0도 기준 관절 (팀원 blade_direction.py HOME_DEG와 같음)
-MIN_DOWN = 0.7                         # 공구 z축 아래 성분 −cos(b) 최소 (팀원 MIN_DOWNWARD와 같음)
 if not (all(0 <= v <= MAT_W for v in (X1, X2)) and all(-MAT_H <= v <= 0 for v in (Y1, Y2))) or (X1, Y1) == (X2, Y2) or H < 2:
     print("중단: 점이 자재 밖이거나 두 점이 같거나 높이 2mm 미만"); sys.exit(1)
 if not 0 <= OV <= OVERRUN_MAX:

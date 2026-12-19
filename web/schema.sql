@@ -28,17 +28,17 @@ CREATE TABLE IF NOT EXISTS orders (
     status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'running', 'done', 'stopped')),
     path_json TEXT,
     note TEXT,
-    total_tiles INTEGER NOT NULL CHECK (total_tiles BETWEEN 2 AND 8)   -- 웹: 타일(판) 수
+    total_tiles INTEGER NOT NULL CHECK (total_tiles >= 1)   -- 웹: 타일(판) 수. 주문서 무작위 2~8, 시공 계획은 제한 없음(12-17)
 );
 
--- 주문의 모양 한 줄 (name = 타일 모양 A~G, qty = 장수)
+-- 주문의 모양 한 줄 (name = 타일 모양 A~G 또는 시공 계획 조각 번호 LW-03 등, qty = 장수)
 CREATE TABLE IF NOT EXISTS order_items (
     order_id INTEGER NOT NULL REFERENCES orders(order_id) ON DELETE CASCADE,
     item_no INTEGER NOT NULL CHECK (item_no >= 1),
     shape TEXT,
     name TEXT NOT NULL,
-    qty INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 5),
-    cuts_json TEXT NOT NULL,   -- 웹: 주문 당시 tile.json의 자르는 선(화면 좌표)
+    qty INTEGER NOT NULL CHECK (qty >= 1),   -- 모양마다 0~5는 주문서 무작위 규칙(서버에서 확인)
+    cuts_json TEXT NOT NULL,   -- 웹: 주문 당시 자르는 선(화면 좌표). 무작위 = tile.json, 시공 계획 = 그 조각의 선
     PRIMARY KEY (order_id, item_no)
 );
 

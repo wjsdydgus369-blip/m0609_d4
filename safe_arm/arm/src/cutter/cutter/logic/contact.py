@@ -11,6 +11,13 @@ import record
 import safety
 
 
+STAT = {"gap": 0.0, "step": 0.0, "first_rise": False, "n": 0}   # 마지막 descend_until_force의 표본 틈(초)·표본 사이 가장 큰 z 이동(mm)·처음부터 닿아 있었나
+FAST_STEP_MAX = 0.5        # 빠른 하강(약 3.5mm/s, 한 바퀴 0.2mm 안팎)에서 표본 사이 z가 평소의 3배·이 값보다 많이 움직였으면 = 답이 늦어 감시 없이 내려감 → 매트를 더 눌렀을 수 있음
+SLOW_STEP_MAX = 0.2        # 천천히 다시(약 1mm/s, 한 바퀴 0.05mm 안팎)에서 평소의 3배·이 값보다 크면 그 높이를 믿지 않고 다시 찾는다
+CONTACT_REPROBE = 2        # 그렇게 다시 찾는 횟수
+REPROBE_EXTRA = 3.0        # 다시 찾을 때 PROBE_LIFT·SLOW_DESCENT에 더하는 mm (눌린 만큼 넉넉히 올림)
+
+
 def descend_until_force(target, vel, w, t0, mod=None, fz0=None):
     """target까지 amovel로 내리며 접촉이면 Quick stop → (결과, 힘이 처음 오른 베이스 z 또는 None).
     결과 "touched" / "none"(안 닿음) / "stop_failed"(정지 실패, 기다리지 않음). 멈출 때까지 기다린다.
@@ -22,15 +29,27 @@ def descend_until_force(target, vel, w, t0, mod=None, fz0=None):
         amovel(target, vel=vel, acc=vel * 4, ref=DR_BASE, mod=mod)
     wait(0.05)
     touched, z_rise = "none", None
+    STAT.update(gap=0.0, step=0.0, steps=[], first_rise=False, n=0)
+    tp = zp = None
     while check_motion() != 0:
         p, _ = get_current_posx(DR_BASE)
         f = get_tool_force(DR_BASE)
+        tn = time.monotonic()   # 12-18: 표본 사이 가장 긴 틈(드라이버 답이 늦으면 그동안 감시 없이 내려가 매트를 눌러 높이가 틀림)
+        if tp is not None:
+            STAT["gap"] = max(STAT["gap"], tn - tp)
+            STAT["steps"].append(abs(p[2] - zp))
+        tp, zp = tn, p[2]
+        STAT["n"] += 1
         record.row(w, "approach", t0, p, f)
         if fz0 is not None and z_rise is None and f[2] - fz0 >= RISE_N:
             z_rise = p[2]
+            STAT["first_rise"] = STAT["n"] <= 2   # 내리기 시작하자마자 이미 힘이 올라 있음 = 처음부터 매트에 닿아 있었음
         if abs(f[2]) >= CONTACT_N or (fz0 is not None and f[2] - fz0 >= CONTACT_DN):
             touched = "touched" if safety.quick_stop() else "stop_failed"
             break
+    st_ = sorted(STAT["steps"])
+    # 표본 사이 이동이 평소(중앙값)의 3배를 넘고 기준 mm도 넘으면 = 그 사이 답이 늦어 감시 없이 내려감
+    STAT["step"] = st_[-1] if len(st_) >= 3 and st_[-1] > 3 * st_[len(st_) // 2] else 0.0
     if touched == "stop_failed":
         return touched, z_rise
     while check_motion() != 0:
@@ -59,22 +78,36 @@ def find_mat(jig, x, y, ori, w, t0):
         return d, None
     touched = d == "touched"
     z_rise = None
-    if touched:   # 2) 올렸다가 3) 천천히 다시
-        z_first = get_current_posx(DR_BASE)[0][2]   # 빠른 첫 접촉에서 멈춘 높이(베이스). 천천히 다시 찾을 때 처음 오른 표본이 없으면 이 높이를 쓴다
-        r = movel(posx([0, 0, PROBE_LIFT, 0, 0, 0]), vel=SLOW_VEL * 2, acc=SLOW_VEL * 8, ref=DR_BASE, mod=DR_MV_MOD_REL)
+    fast_bad = touched and STAT["step"] > FAST_STEP_MAX   # 빠른 첫 접촉 중 답이 늦어 감시 없이 내려감 → 더 눌렸을 수 있음
+    extra = REPROBE_EXTRA if fast_bad else 0.0
+    if fast_bad:
+        print(f"  접촉 찾기: 빠른 하강 중 표본 사이 {STAT['step']:.2f}mm 움직임(틈 {STAT['gap']:.2f}초, 기준 {FAST_STEP_MAX:g}mm) → 매트를 더 눌렀을 수 있어 {PROBE_LIFT + extra:g}mm 올려 천천히 다시", flush=True)
+    z_first = None
+    for attempt in range(CONTACT_REPROBE + 1 if touched else 0):
+        if attempt == 0 or z_first is None:
+            z_first = None if fast_bad else get_current_posx(DR_BASE)[0][2]   # 빠른 첫 접촉에서 멈춘 높이(베이스). 천천히 다시 찾을 때 처음 오른 표본이 없으면 이 높이를 쓴다
+        r = movel(posx([0, 0, PROBE_LIFT + extra, 0, 0, 0]), vel=SLOW_VEL * 2, acc=SLOW_VEL * 8, ref=DR_BASE, mod=DR_MV_MOD_REL)
         if r != 0:
             return f"probe_lift_{r}", None
         wait(0.5)
         # 12-17 실기: 올린 직후 힘 값이 아직 돌아오는 중(−0.24 → 3N대)이라 이 값을 기준으로 삼으면 공중에서 "처음 오름"으로 잡힘(0.56mm 높게)
         # → 기준은 처음 내리기 전 공중값 fz0를 그대로 쓰고, fz1은 기록만 한다
         fz1 = sum(get_tool_force(DR_BASE)[2] for _ in range(5)) / 5
-        d, z_rise = descend_until_force(posx([0, 0, -SLOW_DESCENT, 0, 0, 0]), SLOW_VEL, w, t0, mod=DR_MV_MOD_REL, fz0=fz0)
+        d, z_rise = descend_until_force(posx([0, 0, -(SLOW_DESCENT + (extra + 0.7 if extra else 0.0)), 0, 0, 0]), SLOW_VEL, w, t0, mod=DR_MV_MOD_REL, fz0=fz0)
         if d == "stop_failed":
             return d, None
         touched = d == "touched"
         print(f"  접촉 찾기: 공중 fz {fz0:.2f}(기준) / 올린 직후 {fz1:.2f}N(기록만), 천천히 다시 내림 {'닿음' if touched else '안 닿음'}")
         if not touched:
             return "no_contact_slow", None
+        bad = STAT["step"] > SLOW_STEP_MAX or STAT["first_rise"] or z_rise is None and z_first is None
+        if not bad:
+            break
+        if attempt >= CONTACT_REPROBE:
+            print(f"  접촉 찾기: {CONTACT_REPROBE + 1}번 해도 믿을 만한 높이를 못 얻음 → 마지막 값을 씀(매트 자국 확인)", flush=True)
+            break
+        extra = REPROBE_EXTRA
+        print(f"  접촉 찾기: 다시 ({attempt + 1}/{CONTACT_REPROBE}) — 표본 사이 {STAT['step']:.2f}mm(기준 {SLOW_STEP_MAX:g}), 처음부터 닿음 {STAT['first_rise']} → {PROBE_LIFT + extra:g}mm 올려 천천히", flush=True)
     p, _ = get_current_posx(DR_BASE)
     record.row(w, "approach", t0, p, get_tool_force(DR_BASE), event="contact" if touched else "no_contact")
     q = frame.base_to_mat(jig, p)
@@ -84,7 +117,7 @@ def find_mat(jig, x, y, ori, w, t0):
     if not touched:
         return "no_contact", q[2]   # 닿으면 그 높이를 매트로 쓴다(높이 판정 없음)
     # 처음 오른 표본이 없으면(통신이 멈춰 표본을 놓침) 빠른 첫 접촉 높이를 쓴다 (멈춘 높이는 매트를 눌러 낮다)
-    zb = z_rise if z_rise is not None else z_first
+    zb = z_rise if z_rise is not None else z_first if z_first is not None else p[2]
     zc = frame.base_to_mat(jig, list(p[:2]) + [zb] + list(p[3:]))[2]
     print(f"  매트 높이: {'힘이 처음 오른' if z_rise is not None else '처음 오른 표본 없음 → 빠른 첫 접촉'} 지그 z {zc:.2f} (멈춘 곳 {q[2]:.2f}, 더 눌린 {zc - q[2]:.2f}mm)")
     if zc - q[2] > 0.5:

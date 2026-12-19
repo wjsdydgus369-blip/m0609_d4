@@ -161,7 +161,6 @@ function renderSheet() {
   const sheet = REC.detail.sheets.find((s) => s.sheet_no === REC.sheet);
   if (sheet) {
     row("판", `${sheet.sheet_no}번 · ${sheet.tile_type} 모양 · 150 × 150 mm`);
-    row("판 사용률 · 자투리", "—", "planned");
     row("예상 시간", secText(sheet.est_total_s), "estimate");
     row("실제 시간", secText(sheet.actual_total_s), sheet.actual_total_s === null ? null : "measured");
     const q = sheet.quality_score;
@@ -464,10 +463,12 @@ async function loadDbMaterials() {
 new ResizeObserver(() => { if (REC.forces && !byId("view-records").hidden) drawForces(); }).observe(byId("rec-force"));
 
 // ── 시스템 메뉴: 이벤트 (화면 비상정지 · 로봇 알람 · 연결 끊김) ──
+// 실제로 쌓이는 종류만 (stop_command · operator_abort는 DB 규칙에만 있고 기록하는 곳 없음, 12-17 정리)
 const EVENT_NAMES = {
-  estop_pressed: "화면 비상정지", stop_command: "정지 명령", script_abort: "스크립트 중단", robot_alarm: "로봇 알람",
-  robot_disconnected: "로봇 연결 끊김", signal_lost: "신호 끊김", signal_back: "신호 다시 옴", operator_abort: "작업자 중단",
+  estop_pressed: "화면 비상정지", script_abort: "스크립트 중단", robot_alarm: "로봇 알람",
+  robot_disconnected: "로봇 연결 끊김", signal_lost: "관절 신호 끊김", signal_back: "관절 신호 돌아옴",
 };
+const BAD_EVENTS = new Set(["robot_alarm", "robot_disconnected", "signal_lost"]);
 async function loadEvents() {
   const body = byId("sys-events");
   try {
@@ -476,7 +477,7 @@ async function loadEvents() {
     body.replaceChildren(...events.map((e) => {
       const tr = el("tr");
       const where = e.stroke_pk ? `${e.order_id ? `#${e.order_id} · 판 ${e.sheet_no}` : "작업 페이지"} · 선 ${e.seq}` : "—";
-      tr.append(cell(kst(e.occurred_at)), cell(EVENT_NAMES[e.kind] || e.kind, e.kind === "robot_alarm" || e.kind === "robot_disconnected" ? "bad-text" : ""),
+      tr.append(cell(kst(e.occurred_at)), cell(EVENT_NAMES[e.kind] || e.kind, BAD_EVENTS.has(e.kind) ? "bad-text" : ""),
         cell(e.reason || "—", "msg"), cell(where),
         cell(e.success === null ? "—" : e.success ? "보냄" : "실패", e.success === 0 ? "bad-text" : ""));
       return tr;

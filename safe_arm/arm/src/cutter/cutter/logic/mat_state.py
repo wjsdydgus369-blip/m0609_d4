@@ -20,6 +20,21 @@ def load_hint(batch, material):
     return None
 
 
+def last_ok(max_age_s):
+    """12-18: 묶음·소재와 상관없이 마지막으로 정상 종료한 선의 매트 높이(지그 z). 파일이 max_age_s보다 오래됐으면 None.
+    매트 높이 = 자재 밖 매트에 칼이 닿은 높이라 소재와 상관없다. 모든 선이 지그에 걸린 타일(먼저 높이를 찾을 선이 없음)에서 쓴다."""
+    import time
+    try:
+        if time.time() - os.path.getmtime(STATE) > max_age_s:
+            return None
+        prev = json.load(open(STATE))
+    except (OSError, ValueError):
+        return None
+    if prev.get("status") == "ok" and prev.get("mat_z") is not None and -8.0 <= float(prev["mat_z"]) <= 10.0:
+        return float(prev["mat_z"])
+    return None
+
+
 def save(batch, material, status, mat_z=None):
     """상태 기록. 시작할 때 running, 끝날 때 ok/failed"""
     os.makedirs(os.path.dirname(STATE), exist_ok=True)

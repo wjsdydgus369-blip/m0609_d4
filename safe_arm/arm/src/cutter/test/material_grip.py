@@ -17,7 +17,7 @@ DSR_ROBOT2 함수만 사용, def/class 없음. raw 서비스는 승인된 move_s
   4. 그리퍼 닫기 → 곧게 MATERIAL_LIFT_ABOVE(80)mm 올림(자재가 고정판에서 빠져나와 거치대 기둥 위로). --pick-only면 여기서 끝
   5. 자재 아랫변이 AIR_Z에 오는 높이까지 곧게 올림 → 공중에서 툴 좌표 Ry MATERIAL_TILT_RY(−45)도 기울임 (12-18 사용자)
      → 판이 눕혀졌을 때 가운데가 지그 정중앙에 오도록 계산한 점 위로 → 가장 낮은 변이 지그 윗면 + MATERIAL_RELEASE_GAP에 오게 곧게 내림
-     → 그리퍼 열기 → MATERIAL_RELEASE_WAIT_S(3초) 대기 → 곧게 MATERIAL_AFTER_LIFT 올림 → 홈(HOME_J)
+     → 그리퍼 열기 → MATERIAL_RELEASE_WAIT_S(3초) 대기 → 곧게 MATERIAL_AFTER_LIFT 올림 → 홈(positions.HOME_POSJ)
      판 위치: 쥔 자리 = 윗변 왼쪽에서 MATERIAL_GRIP_FROM_LEFT, 아랫변에서 MATERIAL_GRIP_FROM_BOTTOM (positions, 사용자 측정). 판이 기운 쪽으로 넘어져 눕는다고 봄(미확인)
 자재 아랫변: 집은 점(TCP)에서 MATERIAL_GRIP_FROM_BOTTOM 아래 (12-18 사용자 측정. 전에는 바닥 두 점 z로 계산)
 쥔 뒤에 중단되면 움직이지 않고 자재를 쥔 채 그대로 둔다. 종료 코드: 0 끝 / 1 움직이기 전 중단 / 2 움직이는 중 중단 / 4 정지 실패(움직이지 않고 끝)
@@ -32,11 +32,12 @@ import DR_init
 
 DR_init.__dsr__id, DR_init.__dsr__model = "dsr01", "m0609"
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cutter", "logic"))
-from params import (AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, TOOL_NAME, PAD_TCP_NAME, MATERIAL_APPROACH_ABOVE, MATERIAL_LIFT_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
+import grip_memory   # 12-18: 그리퍼 마지막 명령 기억
+from params import (MATERIAL_CONTACT_DN, AIR_Z, MOVE_SPEED, MOVE_VEL, MOVE_ACC, TOOL_NAME, PAD_TCP_NAME, MATERIAL_APPROACH_ABOVE, MATERIAL_LIFT_ABOVE, TOOL_VEL, TOOL_ACC, TOOL_SETTLE_S,
                     DO_CLOSE, DO_OPEN, GRIP_PULSE_S, PAD_CHUNK, PAD_DOWN_VEL, PAD_CONTACT_DN, PAD_FORCE_MAX, PAD_SIDE_MAX,
-                    PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, J6_RANGE, J6_MARGIN, J6_TURN_VEL, J6_TURN_ACC, JIG_PLACE_ABOVE, JIG_PLACE_HOLD_S,
-                    MATERIAL_TILT_RY, MATERIAL_RELEASE_GAP, MATERIAL_RELEASE_WAIT_S, MATERIAL_AFTER_LIFT, HOME_J, HOME_J_VEL, HOME_J_ACC)
-from positions import MATERIAL_GRIP_FROM_LEFT, MATERIAL_GRIP_FROM_BOTTOM, MATERIAL_PICK_TOP, MATERIAL_PICK_FLOOR_A, MATERIAL_PICK_FLOOR_B, MATERIAL_PICK_SIDE, MATERIAL, JIG_Z
+                    PAD_STOP_SETTLE_S, PAD_STOP_FZ_MAX, J6_LIMIT, J6_TURN_VEL, J6_TURN_ACC,
+                    MATERIAL_TILT_RY, MATERIAL_RELEASE_GAP, MATERIAL_RELEASE_WAIT_S, MATERIAL_AFTER_LIFT, HOME_J_VEL, HOME_J_ACC)
+from positions import MATERIAL_GRIP_FROM_LEFT, MATERIAL_GRIP_FROM_BOTTOM, MATERIAL_PICK_TOP, MATERIAL_PICK_SIDE, MATERIAL, HOME_POSJ
 import materials
 
 # 1) 값 계산·검사 (로봇 연결 전)
@@ -49,7 +50,6 @@ if HELD and PICK_ONLY:
 MAT = materials.MATERIALS.get(materials.CURRENT, {})
 MAT_W, MAT_H = MAT.get("w", MATERIAL), MAT.get("h", MATERIAL)
 PICK, ORI = list(MATERIAL_PICK_TOP), list(MATERIAL_PICK_TOP[3:])
-FLOOR_Z = min(MATERIAL_PICK_FLOOR_A[2], MATERIAL_PICK_FLOOR_B[2])
 HANG = MATERIAL_GRIP_FROM_BOTTOM         # 집은 점에서 자재 아랫변까지 mm (12-18 사용자 측정, 전: PICK z − 바닥 z)
 CENTER_U = MATERIAL_GRIP_FROM_LEFT - MAT_W / 2.0   # 쥔 점에서 판 가운데까지 판 가로 방향 mm (왼쪽 = 베이스 x − 쪽)
 ABOVE_Z = PICK[2] + MATERIAL_APPROACH_ABOVE   # 집을 자리 위 (12-18 사용자: 30mm 위에서 내려온다)
@@ -57,9 +57,11 @@ LIFT_Z = PICK[2] + MATERIAL_LIFT_ABOVE         # 쥔 뒤 들어 올릴 높이 (1
 CARRY_Z = AIR_Z + HANG                   # 옮길 때 TCP 높이: 자재 아랫변이 AIR_Z
 VIA = [PICK[0] + MATERIAL_PICK_SIDE[0], PICK[1] + MATERIAL_PICK_SIDE[1]]   # 집을 자리 위로 들어오기 전에 거치는 점 (x − 쪽)
 print(f"자재 집기 시험{'(위에서 멈추기만)' if HOVER else '(집기만)' if PICK_ONLY else ''}: 집을 자리 베이스 ({PICK[0]:.2f},{PICK[1]:.2f}) z {PICK[2]:.2f}, 자세 {ORI}")
-print(f"  거치는 점 베이스 ({VIA[0]:.2f},{VIA[1]:.2f}) → 집을 자리 위로 x {0.0 - MATERIAL_PICK_SIDE[0]:+g} y {0.0 - MATERIAL_PICK_SIDE[1]:+g} 들어옴")
-print(f"  위에서 다가가는 높이 z {ABOVE_Z:.2f} (집을 z + {MATERIAL_APPROACH_ABOVE:g}), 쥔 뒤 들어 올림 z {LIFT_Z:.2f}(+{MATERIAL_LIFT_ABOVE:g}), 자재 아랫변은 집은 점 아래 {HANG:.2f}mm(바닥 z {FLOOR_Z:.2f}), "
-      f"옮기는 높이 z {CARRY_Z:.2f}(아랫변 {AIR_Z:g}), 지그 위 멈출 높이 z 약 {JIG_Z + JIG_PLACE_ABOVE + HANG:.2f}(아랫변이 지그 윗면 + {JIG_PLACE_ABOVE:g})")
+print(f"  거치는 점 베이스 ({VIA[0]:.2f},{VIA[1]:.2f}) → 집을 자리 위로 x {0.0 - MATERIAL_PICK_SIDE[0]:+g} y {0.0 - MATERIAL_PICK_SIDE[1]:+g} 들어옴" if any(MATERIAL_PICK_SIDE) else "  거치는 점 없음: 집을 자리 위로 바로 가서 곧게 내림")
+print(f"  위에서 다가가는 높이 z {ABOVE_Z:.2f} (집을 z + {MATERIAL_APPROACH_ABOVE:g}), 쥔 뒤 들어 올림 z {LIFT_Z:.2f}(+{MATERIAL_LIFT_ABOVE:g}), 자재 아랫변은 집은 점 아래 {HANG:.2f}mm")
+if not PICK_ONLY:
+    print(f"  지그에 놓기: 옮기는 높이 z {CARRY_Z:.2f}(아랫변 {AIR_Z:g}) → 툴 Ry {MATERIAL_TILT_RY:+g}도 기울임 → 가장 낮은 변이 지그 윗면 + {MATERIAL_RELEASE_GAP:g}mm에서 그리퍼 열기 → "
+          f"{MATERIAL_RELEASE_WAIT_S:g}초 → {MATERIAL_AFTER_LIFT:g}mm 올림 → 홈 {HOME_POSJ}")
 if not 0.0 < HANG < 300.0 or abs(abs(ORI[1]) - 180.0) > 5.0:
     print("중단: 자재 좌표가 이상함(아랫변까지 거리 또는 자세)"); sys.exit(1)
 if "check" in OPT:
@@ -93,8 +95,13 @@ if HELD:
         print(f"중단: --held인데 그리퍼가 닫힘이 아님(닫기 {DO_C}/열기 {DO_O})"); rclpy.shutdown(); sys.exit(1)
     if TCP0 != PAD_TCP_NAME:
         print(f"중단: --held인데 TCP가 {TCP0!r} (쥘 때 쓴 {PAD_TCP_NAME}여야 함)"); rclpy.shutdown(); sys.exit(1)
-elif DO_C == 1 and DO_O == 0:   # auto_process.py와 같은 판단: 닫기 출력만 켜짐 = 공구를 쥠 → 열면 떨어지므로 움직이지 않는다
-    print(f"중단: 그리퍼가 닫힘(공구를 쥠, TCP {TCP0!r}) → 쥔 공구를 제자리에 놓은 뒤 다시 (auto_process.py --put-tool)"); rclpy.shutdown(); sys.exit(1)
+else:   # auto_process.py와 같은 판단(12-18 통합본 수정: 출력 0/0이면 마지막 그리퍼 명령 기록으로, grip_memory.decide)
+    GRIP, GRIP_WHY = grip_memory.decide(DO_C, DO_O)
+    print(f"그리퍼 판단: {GRIP_WHY}", flush=True)
+    if GRIP == "close":   # 공구를 쥠 → 열면 떨어지므로 움직이지 않는다
+        print(f"중단: 그리퍼가 닫힘(공구를 쥠, TCP {TCP0!r}) → 쥔 공구를 제자리에 놓은 뒤 다시 (auto_process.py --put-tool)"); rclpy.shutdown(); sys.exit(1)
+    if GRIP != "open":   # 모름 → 열지 않는다
+        print(f"중단: 쥔 것이 있는지 모름({GRIP_WHY}) → 화면이나 TP에서 그리퍼를 한 번 열거나 닫은 뒤 다시"); rclpy.shutdown(); sys.exit(1)
 set_robot_mode(ROBOT_MODE_MANUAL)       # 공구·TCP 설정은 수동 모드에서
 wait(0.5)
 rt = set_tool(TOOL_NAME)
@@ -115,9 +122,8 @@ jig = None if PICK_ONLY else frame.register_jig()   # 이상이면 이유를 출
 if not PICK_ONLY and jig is None:
     rclpy.shutdown(); sys.exit(1)
 cp = None if PICK_ONLY else frame.mat_to_base(jig, MAT_W / 2.0, -MAT_H / 2.0, 0.0)   # 지그 정중앙(자재 좌표 가운데), z = 지그 윗면
-HOLD_Z = None if PICK_ONLY else cp[2] + JIG_PLACE_ABOVE + HANG
-print(f"STAGE 준비: 빈 손(그리퍼 출력 닫기 {DO_C}/열기 {DO_O}), TCP {get_tcp()!r}, 시작 위치 {[round(v, 2) for v in p[:3]]}"
-      + ("" if PICK_ONLY else f", 지그 정중앙 베이스 ({cp[0]:.2f},{cp[1]:.2f}) 윗면 z {cp[2]:.2f}, 멈출 높이 z {HOLD_Z:.2f}, 좌표계 ID {jig}"), flush=True)
+print(f"STAGE 준비: {'자재를 쥔 채 시작' if HELD else '빈 손'}(그리퍼 출력 닫기 {DO_C}/열기 {DO_O}), TCP {get_tcp()!r}, 시작 위치 {[round(v, 2) for v in p[:3]]}"
+      + ("" if PICK_ONLY else f", 지그 정중앙 베이스 ({cp[0]:.2f},{cp[1]:.2f}) 윗면 z {cp[2]:.2f}, 좌표계 ID {jig}"), flush=True)
 
 # 3) 움직임 (한 번만 돈다. 중간에 그만둘 때 break)
 result, GRIPPED = "ok", HELD
@@ -136,9 +142,9 @@ while True:
         J6S = [j[5] + (math.degrees(math.atan2(ty, tx) - math.atan2(p[1], p[0])) + 180.0) % 360.0 - 180.0 - d_ori for tx, ty in PTS]
         j6 = max(J6S, key=abs)
         print(f"  6축: 지금 J6 {j[5]:.1f}, 자세 차이 {d_ori:+.1f}도 → 거치는 점·집을 자리{'' if PICK_ONLY else '·지그'}에서 J6 약 {', '.join(f'{v:.1f}' for v in J6S)}", flush=True)
-        if abs(j6) > J6_RANGE - J6_MARGIN:
+        if abs(j6) > J6_LIMIT:
             turn = -d_ori - (360.0 if j6 > 0 else -360.0)   # 가까운 쪽 대신 반대쪽으로 돈다
-            print(f"  6축 범위 ±{J6_RANGE - J6_MARGIN:g} 밖 → 공중에서 6축 {turn:+.1f}도 먼저 돌림", flush=True)
+            print(f"  6축 범위 ±{J6_LIMIT:g} 밖 → 공중에서 6축 {turn:+.1f}도 먼저 돌림", flush=True)
             r = movej(posj(j[:5] + [j[5] + turn]), vel=J6_TURN_VEL, acc=J6_TURN_ACC)
             jn = get_current_posj()
             if r != 0 or abs(jn[5] - (j[5] + turn)) > 1.0:
@@ -152,6 +158,7 @@ while True:
         if r != 0:
             result = f"above_{r}"; break
         o1, o2 = set_digital_output(DO_CLOSE, OFF), set_digital_output(DO_OPEN, ON)
+        grip_memory.save("open", "material_grip 집기 전 열기")
         wait(GRIP_PULSE_S)
         g1, g2 = get_digital_output(DO_CLOSE), get_digital_output(DO_OPEN)
         print(f"  그리퍼 열기: 출력 {DO_CLOSE}번 OFF {o1}, {DO_OPEN}번 ON {o2} → 읽은 값 {g1}/{g2}")
@@ -168,37 +175,24 @@ while True:
             f = get_tool_force(DR_BASE)
             base = [base[i] + f[i] / 5 for i in range(3)]
             wait(0.02)
-        touched, z = "none", ABOVE_Z
-        while touched == "none" and z > PICK[2] + 0.01:
-            z = max(z - PAD_CHUNK, PICK[2])
-            amovel(posx(PICK[:2] + [z] + ORI), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
-            wait(0.05)
-            while check_motion() != 0:
-                f = get_tool_force(DR_BASE)
-                dz, side = f[2] - base[2], math.hypot(f[0] - base[0], f[1] - base[1])
-                if dz >= PAD_CONTACT_DN:
-                    touched = "touched"
-                elif abs(dz) >= PAD_FORCE_MAX or side >= PAD_SIDE_MAX:
-                    touched = "force_limit"
-                if touched != "none":
-                    if not safety.quick_stop():
-                        # move_stop 응답 없음: 한 번에 PAD_CHUNK mm까지만 명령했으므로 곧 스스로 멈춘다 → 끝나기를 기다린 뒤 힘을 다시 본다 (auto_process.py와 같음)
-                        tw = time.monotonic()
-                        while check_motion() != 0 and time.monotonic() - tw < PAD_STOP_SETTLE_S:
-                            wait(0.02)
-                        moving = check_motion() != 0
-                        f = get_tool_force(DR_BASE)
-                        dz, side = f[2] - base[2], math.hypot(f[0] - base[0], f[1] - base[1])
-                        print(f"  move_stop 응답 없음 → 남은 동작 {'안 끝남' if moving else '끝남'} ({time.monotonic() - tw:.1f}초), 힘 변화 수직 {dz:.1f}N 수평 {side:.1f}N")
-                        if moving:
-                            touched = "stop_failed"
-                        elif abs(dz) >= PAD_STOP_FZ_MAX or side >= PAD_SIDE_MAX:
-                            touched = "force_limit"
-                    break
-            if touched == "stop_failed":
+        # 12-18 11:5x 사용자 "끊어서 내리게 만들지 말고": 집을 높이까지 한 번에(amovel) 내리며 힘을 계속 본다 (전: PAD_CHUNK 3mm씩 끊어 내림 → 3mm마다 섰다 감)
+        touched = "none"
+        amovel(posx(PICK[:2] + [PICK[2]] + ORI), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
+        wait(0.05)
+        while check_motion() != 0:
+            f = get_tool_force(DR_BASE)
+            dz, side = f[2] - base[2], math.hypot(f[0] - base[0], f[1] - base[1])
+            if dz >= MATERIAL_CONTACT_DN:
+                touched = "touched"
+            elif abs(dz) >= PAD_FORCE_MAX or side >= PAD_SIDE_MAX:
+                touched = "force_limit"
+            if touched != "none":
+                if not safety.quick_stop():
+                    print(f"  move_stop 응답 없음: 힘 변화 수직 {dz:.1f}N 수평 {side:.1f}N")
+                    touched = "stop_failed"
                 break
-            while check_motion() != 0:
-                wait(0.01)
+        while check_motion() != 0:
+            wait(0.01)
         q, _ = get_current_posx(DR_BASE)
         f = get_tool_force(DR_BASE)
         print(f"  내림: {'안 닿고 집을 높이까지 옴' if touched == 'none' else '닿음(자재 윗변·고정판에 얹힘)' if touched == 'touched' else '중단 ' + touched}, 베이스 z {q[2]:.2f} (집을 z {PICK[2]:.2f}), "
@@ -209,6 +203,7 @@ while True:
             result = f"down_short_z{q[2]:.2f}"; break
         # 3-4) 닫기 → 곧게 50mm 올림 (출력은 켠 채로 둔다 → 다음 실행이 열림·닫힘을 읽는다)
         r1, r2 = set_digital_output(DO_OPEN, OFF), set_digital_output(DO_CLOSE, ON)
+        grip_memory.save("close", "material_grip 자재 집기")
         wait(GRIP_PULSE_S)
         wait(TOOL_SETTLE_S)
         g1, g2 = get_digital_output(DO_CLOSE), get_digital_output(DO_OPEN)
@@ -254,19 +249,42 @@ while True:
     print(f"  지그 정중앙 ({cp[0]:.2f},{cp[1]:.2f}) 윗면 z {cp[2]:.2f} → 놓을 점 베이스 ({TX:.2f},{TYY:.2f}), 놓을 높이 z {REL_Z:.2f} "
           f"(가장 낮은 변이 지그 윗면 + {MATERIAL_RELEASE_GAP:g})", flush=True)
     r = movel(posx([TX, TYY, q[2]] + q[3:]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE)
-    if r == 0:
-        r = movel(posx([TX, TYY, REL_Z] + q[3:]), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
     if r != 0:
         result = f"place_{r}"; break
+    # 12-18 12:3x: 지그 높이까지 한 번에(amovel) 내리며 힘을 본다 → 닿으면 그 자리에서 멈추고 그대로 놓는다 (실기 place45.py와 같은 방식)
+    fb = [0.0, 0.0, 0.0]
+    for _ in range(5):
+        f = get_tool_force(DR_BASE)
+        fb = [fb[i] + f[i] / 5 for i in range(3)]
+        wait(0.02)
+    hit = None
+    amovel(posx([TX, TYY, REL_Z] + q[3:]), vel=PAD_DOWN_VEL, acc=PAD_DOWN_VEL * 4, ref=DR_BASE)
+    wait(0.05)
+    while check_motion() != 0:
+        f = get_tool_force(DR_BASE)
+        dz, side = f[2] - fb[2], math.hypot(f[0] - fb[0], f[1] - fb[1])
+        if dz >= MATERIAL_CONTACT_DN or abs(dz) >= PAD_FORCE_MAX or side >= PAD_SIDE_MAX:
+            hit = (round(dz, 1), round(side, 1))
+            if not safety.quick_stop():
+                hit = "stop_failed"
+            break
+    while check_motion() != 0:
+        wait(0.01)
+    p, _ = get_current_posx(DR_BASE)
+    f = get_tool_force(DR_BASE)
+    print(f"  지그로 내림: z {p[2]:.2f} (목표 {REL_Z:.2f}), {'닿아서 멈춤 ' + str(hit) if hit else '안 닿음'}, 힘 변화 수직 {f[2] - fb[2]:.1f}N 수평 {math.hypot(f[0] - fb[0], f[1] - fb[1]):.1f}N", flush=True)
+    if hit == "stop_failed":
+        result = "stop_failed"; break
     o1, o2 = set_digital_output(DO_CLOSE, OFF), set_digital_output(DO_OPEN, ON)
+    grip_memory.save("open", "material_grip 자재 놓기")
     wait(GRIP_PULSE_S)
     GRIPPED = False
     print(f"  그리퍼 열기(놓음): 출력 {DO_CLOSE}번 OFF {o1}, {DO_OPEN}번 ON {o2} → 읽은 값 {get_digital_output(DO_CLOSE)}/{get_digital_output(DO_OPEN)}, {MATERIAL_RELEASE_WAIT_S:g}초 대기", flush=True)
     wait(MATERIAL_RELEASE_WAIT_S)
     r = movel(posx([0, 0, MATERIAL_AFTER_LIFT, 0, 0, 0]), vel=TOOL_VEL, acc=TOOL_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
     if r == 0:
-        print(f"STAGE 홈으로: {HOME_J}", flush=True)
-        r = movej(posj(HOME_J), vel=HOME_J_VEL, acc=HOME_J_ACC)
+        print(f"STAGE 홈으로: {HOME_POSJ}", flush=True)
+        r = movej(posj(HOME_POSJ), vel=HOME_J_VEL, acc=HOME_J_ACC)
     if r != 0:
         result = f"home_{r}"; break
     break

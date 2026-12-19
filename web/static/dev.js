@@ -6,14 +6,15 @@ const POLL_MS = 200;      // 조그 화면 숫자·그림이 따라오도록 0.2
 const STALE_S = 1;          // 이보다 오래된 값은 끊긴 것으로 본다
 const SVG = "http://www.w3.org/2000/svg";
 // 소모품 최대치 (사용자 시안 그대로). 값은 이 화면에만 있고 새로고침하면 0 (사용자 결정).
-// TODO: 작업이 실제로 끝날 때 누적할 방법(무엇을 1회로 셀지)은 로봇 작업 연동 때 정한다.
-const SUPPLIES = { blade: { max: 20, unit: "m", digits: 1 }, tape: { max: 20, unit: "회", digits: 0 } };
+// 칼날: 서버가 세는 끈 거리(mm, /api/supplies). 교체 기준 100 mm(사용자 12-16). 양면테이프: 재단한 타일 수, 기준 20회(12-17).
+const SUPPLIES = { blade: { max: 100, unit: "mm", digits: 1 }, tape: { max: 20, unit: "회", digits: 0 } };
 const used = { blade: 0, tape: 0 };
+const resetAt = { blade: 0, tape: 0 };   // "교체 완료" 누른 때의 누적값. 화면에서만 빼고 저장 안 함(새로고침하면 처음부터)
 
 async function api(path, options = {}) {
   const response = await fetch(path, { cache: "no-store", ...options, signal: AbortSignal.timeout(3000) });
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(body.error || `HTTP ${response.status}`), { status: response.status, body });
   return body;
 }
 
@@ -33,7 +34,7 @@ function showView(view) {
     button.setAttribute("aria-pressed", String(button.dataset.view === view));
   }
   for (const section of document.querySelectorAll(".view")) section.hidden = section.id !== `view-${view}`;
-  if (view === "analysis") void loadAnalysis();
+  if (view.startsWith("analysis-")) void loadAnalysis();
   if (view === "cutting") { void loadCutConfig(); void pollLastRun(); void loadDbMaterials(); }
   if (view === "records") void loadRecords();
   if (view === "transfer") void loadTransfers();
@@ -195,6 +196,7 @@ const RESULT_NAMES = { completed: "완료", failed: "실패", aborted: "중단",
 const ORDER_NAMES = { planned: "계획", running: "작업 중", done: "완료", stopped: "멈춤" };
 let period = "7d";
 let analysisTimer;
+const analysisOpen = () => !!document.querySelector(".view.analysis:not([hidden])");
 let lastDaily = [];
 
 const el = (tag, attrs = {}, text) => {
@@ -213,7 +215,7 @@ const chip = (status, names = RESULT_NAMES) => el("span", { class: `chip ${statu
 
 async function loadAnalysis() {
   clearTimeout(analysisTimer);
-  if (byId("view-analysis").hidden) return;
+  if (!analysisOpen()) return;
   try {
     const data = await api(`/api/analysis?period=${period}`);
     renderAnalysis(data);
@@ -235,6 +237,46 @@ function renderAnalysis(data) {
   renderCauses(data.causes);
   renderOrders(data.orders, data.shapes);
   renderProblems(data.problems);
+  renderCompare(data.compare);
+}
+
+// 조건별 비교: 방향별 결과(성공률 막대 + 힘)와 로봇 관통 판정 vs 사람 확인
+const fmtN = (v) => (v === null || v === undefined ? "—" : `${v.toFixed(1)} N`);
+function renderCompare(c) {
+  byId("cmp-note").textContent = c.cut_lines
+    ? `이 기간 실제 재단으로 끝난 선 ${c.cut_lines}개. 시도가 적은 방향은 숫자를 그대로 믿기 어려워요. ↘ ↖ 대각선은 12-16 ~ 12-17에 임시로 막혀 있어서 그 사이 기록이 없어요.`
+    : "이 기간에 실제 재단으로 끝난 선이 아직 없어요.";
+  byId("cmp-directions").replaceChildren(...c.directions.map((d) => {
+    const row = el("tr");
+    const rate = el("td");
+    if (d.success_rate === null) rate.textContent = "—";
+    else {
+      const wrap = el("div", { class: "progress" });
+      const bar = el("div", { class: `bar${d.success_rate < 0.5 ? " full" : d.success_rate < 0.8 ? " warn" : ""}` });
+      bar.append(Object.assign(el("span"), { style: `width:${d.success_rate * 100}%` }));
+      wrap.append(bar, el("span", {}, `${Math.round(d.success_rate * 100)}%`));
+      rate.append(wrap);
+    }
+    row.append(el("td", { class: "dir" }, d.dir), el("td", { class: "num" }, String(d.tries)),
+      el("td", { class: "num" }, String(d.completed)), el("td", { class: "num" }, String(d.failed)),
+      el("td", { class: "num" }, String(d.aborted)), rate,
+      el("td", { class: "num" }, fmtN(d.side_max_mean_n)), el("td", { class: "num" }, fmtN(d.along_mean_n)));
+    if (!d.tries) row.classList.add("empty");
+    return row;
+  }));
+  const t = c.through;
+  byId("cmp-agree").textContent = t.agreement === null ? "—" : `${Math.round(t.agreement * 100)}%`;
+  byId("cmp-agree-note").textContent = t.judged
+    ? `판정 있는 타일 ${t.judged}개 중` + (t.unknown ? ` · 로봇 판정 없는 타일 ${t.unknown}개 뺌` : "")
+    : (t.unknown ? `로봇 판정 없는 타일 ${t.unknown}개뿐` : "결과 입력한 타일 없음");
+  for (const key of ["yes_yes", "yes_no", "no_yes", "no_no"]) byId(`cmp-${key}`).textContent = t[key];
+  lastCompare = c;
+  renderMaterials(c.materials);
+  drawCompareCharts(c);
+  const yesNo = (v) => (v ? "관통" : "덜 잘림");
+  byId("cmp-mismatches").replaceChildren(...(t.mismatches.length ? t.mismatches.map((m) =>
+    el("li", {}, `주문 #${m.order_id} · ${m.tile_no}번 타일 — 로봇 ${yesNo(m.robot)}, 사람 ${yesNo(m.human)}`))
+    : [el("li", { class: "none" }, "없어요")]));
 }
 
 // 세로 눈금: 선 개수라 1, 2, 5, 10… 정수 간격만
@@ -466,7 +508,7 @@ async function pollLastRun() {
 for (const button of document.querySelectorAll("[data-period]")) {
   button.addEventListener("click", () => {
     period = button.dataset.period;
-    for (const other of document.querySelectorAll("[data-period]")) other.setAttribute("aria-pressed", String(other === button));
+    for (const other of document.querySelectorAll("[data-period]")) other.setAttribute("aria-pressed", String(other.dataset.period === period));   // 페이지마다 있는 기간 버튼을 같이 바꿈
     void loadAnalysis();
   });
 }
@@ -475,13 +517,15 @@ byId("daily-table-toggle").addEventListener("click", (event) => {
   event.currentTarget.setAttribute("aria-pressed", String(on));
   byId("daily-table").hidden = !on;
 });
-new ResizeObserver(() => { if (!byId("view-analysis").hidden && lastDaily.length) drawDaily(lastDaily); }).observe(byId("daily-chart"));
+new ResizeObserver(() => { if (!byId("view-analysis-summary").hidden && lastDaily.length) drawDaily(lastDaily); }).observe(byId("daily-chart"));
 
 for (const button of document.querySelectorAll(".menu")) button.addEventListener("click", () => showView(button.dataset.view));
 for (const button of document.querySelectorAll("[data-reset]")) {
   button.addEventListener("click", () => {
-    used[button.dataset.reset] = 0;
-    renderSupply(button.dataset.reset);
+    const name = button.dataset.reset;
+    resetAt[name] += used[name];
+    used[name] = 0;
+    renderSupply(name);
     toast("교체 완료 — 0으로 바꿨어요.");
   });
 }
@@ -495,8 +539,15 @@ for (const button of document.querySelectorAll(".grip-btn")) {
     const buttons = document.querySelectorAll(".grip-btn");
     buttons.forEach((b) => { b.disabled = true; });
     try {
-      await api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: button.dataset.grip }) });   // 성공 알림 없음(12-16), 실패만 알림
+      const send = (force) => api("/api/gripper", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: button.dataset.grip, force }) });   // 성공 알림 없음(12-16), 실패만 알림
+      try {
+        await send(undefined);
+      } catch (error) {   // 12-18: 로봇 작업 중이면 한 번 더 확인
+        if (!(error.body && error.body.busy_confirm)) throw error;
+        if (!confirm(`${error.message}\n그래도 보낼까요?`)) return;
+        await send(true);
+      }
     } catch (error) {
       toast(error.status ? error.message : "서버에 연결하지 못했어요.", true);
     } finally {
@@ -507,3 +558,198 @@ for (const button of document.querySelectorAll(".grip-btn")) {
 
 void pollSystem();
 void pollKickLock();
+
+
+// ── 데이터 분석 · 소재 · 속도별 비교, 칼날 사용량, 매트 높이, 재단선 지도 (12-16) ──
+let lastCompare = null;
+const fmt = (v, digits = 1, unit = "") => (v === null || v === undefined ? "—" : `${v.toFixed(digits)}${unit}`);
+const pct = (v) => (v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`);
+
+function rateCell(rate) {
+  const cell = el("td");
+  if (rate === null || rate === undefined) { cell.textContent = "—"; return cell; }
+  const wrap = el("div", { class: "progress" });
+  const bar = el("div", { class: `bar${rate < 0.5 ? " full" : rate < 0.8 ? " warn" : ""}` });
+  bar.append(Object.assign(el("span"), { style: `width:${rate * 100}%` }));
+  wrap.append(bar, el("span", {}, pct(rate)));
+  cell.append(wrap);
+  return cell;
+}
+
+function renderMaterials(rows) {
+  byId("cmp-materials").replaceChildren(...(rows.length ? rows.map((m) => {
+    const row = el("tr");
+    const num = (text) => el("td", { class: "num" }, text);
+    row.append(el("td", {}, m.material), num(fmt(m.cut_speed_mm_s, 0, " mm/s")), num(m.passes ?? "—"), num(String(m.tries)),
+      rateCell(m.success_rate), num(m.through_n ? pct(m.through_rate) : "—"),
+      num(m.speed_n ? fmt(m.real_speed_mm_s, 1, " mm/s") : "—"), num(fmt(m.line_time_s, 1, " 초")),
+      num(m.time_vs_est === null ? "—" : `× ${m.time_vs_est.toFixed(2)}`), num(fmt(m.tile_time_s, 0, " 초")),
+      num(fmt(m.along_n, 1, " N")), num(fmt(m.side_max_n, 1, " N")),
+      num(m.checked_tiles ? `${m.quality.toFixed(1)} (${m.checked_tiles}장)` : "—"), num(m.checked_tiles ? pct(m.slip_rate) : "—"));
+    return row;
+  }) : [noneRow(14, "이 기간에 실제 재단으로 끝난 선이 없어요")]));
+}
+
+// 점 그래프 하나: points = [{x, y, label: [줄…]}], 눈금은 값 범위에 맞춤
+function drawScatter(svgId, tipId, points, opts) {
+  const svg = byId(svgId);
+  svg.replaceChildren();
+  byId(tipId).hidden = true;
+  const width = svg.clientWidth || 500, height = svg.clientHeight || 220;
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
+  const pad = { left: 44, right: 10, top: 22, bottom: 40 };
+  const add = (name, attrs, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  if (!points.length) {
+    add("text", { class: "empty-label", x: width / 2, y: height / 2, "text-anchor": "middle" }, opts.empty);
+    return;
+  }
+  const range = (values, zero) => {
+    let lo = Math.min(...values), hi = Math.max(...values);
+    if (zero) lo = Math.min(0, lo);
+    if (hi - lo < 1e-9) { lo -= 1; hi += 1; }
+    const span = hi - lo;
+    return [lo - (zero && lo === 0 ? 0 : span * 0.08), hi + span * 0.08];
+  };
+  const [x0, x1] = opts.xRange || range(points.map((p) => p.x), opts.xZero);
+  const [y0, y1] = range(points.map((p) => p.y), opts.yZero);
+  const X = (v) => pad.left + ((v - x0) / (x1 - x0)) * (width - pad.left - pad.right);
+  const Y = (v) => height - pad.bottom - ((v - y0) / (y1 - y0)) * (height - pad.top - pad.bottom);
+  for (let i = 0; i <= 4; i++) {
+    const v = y0 + ((y1 - y0) * i) / 4;
+    add("line", { class: "grid", x1: pad.left, x2: width - pad.right, y1: Y(v), y2: Y(v) });
+    add("text", { class: "axis-label", x: pad.left - 6, y: Y(v) + 4, "text-anchor": "end" }, v.toFixed(opts.yDigits ?? 1));
+  }
+  if (opts.xTicks) {
+    for (let i = 0; i <= 4; i++) {
+      const v = x0 + ((x1 - x0) * i) / 4;
+      add("text", { class: "axis-label", x: X(v), y: height - 24, "text-anchor": i === 0 ? "start" : i === 4 ? "end" : "middle" }, opts.xTicks(v));
+    }
+  }
+  add("text", { class: "axis-label", x: (pad.left + width - pad.right) / 2, y: height - 6, "text-anchor": "middle" }, opts.xTitle);
+  add("text", { class: "axis-label", x: 4, y: 12 }, opts.yTitle);
+  if (opts.line) add("line", { class: "trend", x1: X(x0), y1: Y(opts.line(x0)), x2: X(x1), y2: Y(opts.line(x1)) });
+  const tip = byId(tipId);
+  for (const p of points) {
+    const dot = add("circle", { class: "pt", cx: X(p.x), cy: Y(p.y), r: 4 });
+    dot.addEventListener("pointerenter", () => {
+      tip.replaceChildren(...p.label.map((line, i) => (i ? el("div", {}, line) : el("b", {}, line))));
+      tip.hidden = false;
+      const left = Math.min(X(p.x) + 10, width - 170);
+      tip.style.left = `${left}px`;
+      tip.style.top = `${Math.max(0, Y(p.y) - 50)}px`;
+      dot.classList.add("on");
+    });
+    dot.addEventListener("pointerleave", () => { tip.hidden = true; dot.classList.remove("on"); });
+  }
+}
+
+function drawCompareCharts(c) {
+  const b = c.blade;
+  const line = b.slope_n_per_m === null ? null : (() => {
+    const xs = b.points.map((p) => p.used_m), ys = b.points.map((p) => p.along_n);
+    const mx = xs.reduce((a, v) => a + v, 0) / xs.length, my = ys.reduce((a, v) => a + v, 0) / ys.length;
+    return (x) => my + b.slope_n_per_m * (x - mx);
+  })();
+  drawScatter("blade-chart", "blade-tip", b.points.map((p) => ({
+    x: p.used_m, y: p.along_n,
+    label: [`선 #${p.line_id}`, `칼날 누적 ${p.used_m.toFixed(2)} m`, `끄는 힘 평균 ${p.along_n.toFixed(1)} N`, `${p.material || "소재 모름"} · ${kst(p.at)}`],
+  })), { empty: "힘 기록이 있는 실제 재단 선이 아직 없어요", xZero: true, yZero: true, xTitle: "칼날 누적 재단 거리 (m)",
+    yTitle: "끄는 힘 평균 (N)", xTicks: (v) => v.toFixed(1), line });
+  byId("blade-note").textContent = `지금까지 칼이 끈 거리 ${b.total_m.toFixed(2)} m (실제 재단 선 ${b.lines}개, 힘 기록의 패스별 끈 거리 합).`
+    + (b.slope_n_per_m === null ? " 선이 5개 넘게 쌓이면 추세선을 그려요." : ` 추세: 1 m마다 끄는 힘 ${b.slope_n_per_m >= 0 ? "+" : ""}${b.slope_n_per_m.toFixed(2)} N.`)
+    + " 칼 교체는 화면에서만 0으로 바꿔서, 이 그래프는 처음부터 누적해요. 소재가 섞이면 힘 차이가 소재 때문일 수 있어요.";
+
+  const z = c.mat_z;
+  drawScatter("matz-chart", "matz-tip", z.points.map((p, i) => ({
+    x: i + 1, y: p.mat_z_mm, label: [`선 #${p.line_id}`, `매트 높이 ${p.mat_z_mm.toFixed(2)} mm`, kst(p.at)],
+  })), { empty: "이 기간에 접촉으로 찾은 매트 높이가 없어요", xTitle: "순서 (오래된 → 최근)", yTitle: "지그 z (mm)", yDigits: 2,
+    xRange: [0.5, Math.max(1, z.points.length) + 0.5],
+    line: z.mean === null ? null : () => z.mean });
+  byId("matz-note").textContent = z.points.length
+    ? `${z.points.length}번 · 평균 ${z.mean.toFixed(2)} mm · 가장 낮음 ${z.min.toFixed(2)} · 가장 높음 ${z.max.toFixed(2)} (차이 ${(z.max - z.min).toFixed(2)} mm)`
+      + (z.sd === null ? "" : ` · 표준편차 ${z.sd.toFixed(2)} mm`) + ". 점선 = 평균. 한쪽으로 계속 움직이면 매트 · 지그가 틀어졌는지 확인해요."
+    : "선을 재단하면 접촉 찾기로 잰 매트 높이가 쌓여요.";
+
+  drawMap(c.map);
+}
+
+function drawMap(lines) {
+  const svg = byId("line-map");
+  svg.replaceChildren();
+  byId("map-tip").hidden = true;
+  const add = (name, attrs, text) => {
+    const node = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+    if (text !== undefined) node.textContent = text;
+    svg.append(node);
+    return node;
+  };
+  add("rect", { class: "map-tile", x: 0, y: 0, width: 150, height: 150 });
+  for (let v = 25; v < 150; v += 25) {
+    add("line", { class: "map-grid", x1: v, x2: v, y1: 0, y2: 150 });
+    add("line", { class: "map-grid", x1: 0, x2: 150, y1: v, y2: v });
+  }
+  for (const v of [0, 50, 100, 150]) {
+    add("text", { class: "map-label", x: v, y: -4, "text-anchor": "middle" }, String(v));
+    if (v) add("text", { class: "map-label", x: -3, y: v + 2, "text-anchor": "end" }, String(v));
+  }
+  // 완료 먼저, 실패 · 중단을 위에 그린다
+  const order = { completed: 0, aborted: 1, failed: 2 };
+  const tip = byId("map-tip");
+  for (const l of [...lines].sort((a, b) => order[a.status] - order[b.status])) {
+    const [x1, y1, x2, y2] = l.line;
+    const seg = add("line", { class: `map-line ${l.status}`, x1, y1, x2, y2 });
+    seg.addEventListener("pointerenter", () => {
+      tip.replaceChildren(el("b", {}, `선 #${l.line_id} · ${RESULT_NAMES[l.status]}`),
+        el("div", {}, `(${Math.round(x1)}, ${Math.round(y1)}) → (${Math.round(x2)}, ${Math.round(y2)})`));
+      const box = svg.getBoundingClientRect(), scale = box.width / 174;
+      tip.style.left = `${Math.min((x2 + 12) * scale + 10, box.width - 160)}px`;
+      tip.style.top = `${(y2 + 12) * scale}px`;
+      tip.hidden = false;
+    });
+    seg.addEventListener("pointerleave", () => { tip.hidden = true; });
+  }
+  const count = (s) => lines.filter((l) => l.status === s).length;
+  byId("map-note").textContent = lines.length
+    ? `선 ${lines.length}개 · 완료 ${count("completed")} · 실패 ${count("failed")} · 중단 ${count("aborted")}`
+    : "이 기간에 실제 재단으로 끝난 선이 없어요.";
+}
+
+new ResizeObserver(() => { if (analysisOpen() && lastCompare) drawCompareCharts(lastCompare); }).observe(byId("blade-chart"));
+// 그래프는 화면에 보일 때 크기를 재므로, 데이터 분석 페이지를 바꾸면 다시 그린다
+for (const button of document.querySelectorAll('.menu[data-view^="analysis-"]')) {
+  button.addEventListener("click", () => requestAnimationFrame(() => {
+    if (lastCompare) drawCompareCharts(lastCompare);
+    if (lastDaily.length) drawDaily(lastDaily);
+  }));
+}
+
+
+// 시스템 > 소모품 > 칼날 누적 절단: 시스템 화면이 보일 때 5초마다 서버 누적값을 읽는다.
+async function pollSupplies() {
+  if (!byId("view-system").hidden) {
+    try {
+      const data = await api("/api/supplies");
+      used.blade = Math.max(0, data.blade_dragged_mm - resetAt.blade);
+      used.tape = Math.max(0, data.tape_tiles - resetAt.tape);
+      renderSupply("blade");
+      renderSupply("tape");
+      byId("supply-tape-note").textContent = "칼이 판에 닿아 끈 타일 1장 = 1회 (주문서 ③ 같은 타일 재시도는 1회, 작업 페이지는 작업 시작마다)"
+        + (resetAt.tape ? " · 교체 완료 뒤부터 (새로고침하면 처음부터)" : "");
+      byId("supply-blade-note").textContent = `실제 재단 선 ${data.cut_lines}개에서 칼이 끈 거리 합`
+        + (data.lines_without_force_record ? ` · 힘 기록 없는 선 ${data.lines_without_force_record}개는 0으로 셈` : "")
+        + (resetAt.blade ? " · 교체 완료 뒤부터 (새로고침하면 처음부터)" : "");
+    } catch {
+      byId("supply-blade-note").textContent = "누적 거리를 받지 못했어요.";
+      byId("supply-tape-note").textContent = "";
+    }
+  }
+  setTimeout(pollSupplies, 5000);
+}
+void pollSupplies();

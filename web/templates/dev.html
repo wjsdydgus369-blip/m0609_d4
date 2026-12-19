@@ -42,9 +42,12 @@
     <button type="button" class="menu" data-view="tuning" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7" cy="15" r="1.6"/><circle cx="12" cy="9" r="1.6"/><circle cx="17" cy="13" r="1.6"/><path d="M4 4v16h16"/></svg>조건 튜닝
     </button>
-    <button type="button" class="menu" data-view="analysis" aria-pressed="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>데이터 분석
-    </button>
+    <p class="menu-group"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>데이터 분석</p>
+    <button type="button" class="menu sub" data-view="analysis-summary" aria-pressed="false">결과 요약 분석</button>
+    <button type="button" class="menu sub" data-view="analysis-failure" aria-pressed="false">실패 분석</button>
+    <button type="button" class="menu sub" data-view="analysis-condition" aria-pressed="false">방향 · 판정 분석</button>
+    <button type="button" class="menu sub" data-view="analysis-material" aria-pressed="false">소재 · 속도 분석</button>
+    <button type="button" class="menu sub" data-view="analysis-equipment" aria-pressed="false">장비 상태 분석</button>
 
     <section class="control" aria-label="제어권">
       <p class="control-label">제어권</p>
@@ -113,7 +116,7 @@
       </article>
 
       <article class="card wide">
-        <h2 class="card-title">이벤트 <small>화면 비상정지 · 로봇 알람(/dsr01/error) · 연결 끊김 · 최근 50건</small></h2>
+        <h2 class="card-title">이벤트 <small>화면 비상정지 · 로봇 알람(/dsr01/error) · 로봇 연결 끊김 · 관절 신호 끊김 · 돌아옴 · 스크립트 중단 · 최근 50건</small></h2>
         <p class="note">로봇 알람은 알람이 날 때만 와요. 실제 알람을 받아 본 적은 아직 없어요(12-16 연결).</p>
         <table class="table">
           <thead><tr><th>시각</th><th>종류</th><th>내용</th><th>주문 · 판 · 선</th><th>결과</th></tr></thead>
@@ -124,13 +127,15 @@
       <article class="card">
         <h2 class="card-title">소모품</h2>
         <div class="supply" data-supply="blade">
-          <div class="supply-head"><span>칼날 누적 절단</span><span class="supply-value"><b id="blade-used">0.0</b> / 20 m</span></div>
-          <div class="bar" role="progressbar" aria-label="칼날 누적 절단" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span id="blade-bar"></span></div>
+          <div class="supply-head"><span>칼날 누적 절단</span><span class="supply-value"><b id="blade-used">0.0</b> / 100 mm</span></div>
+          <div class="bar" role="progressbar" aria-label="칼날 누적 절단" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="blade-bar"></span></div>
+          <p id="supply-blade-note" class="supply-note"></p>
           <button type="button" class="ghost" data-reset="blade">교체 완료</button>
         </div>
         <div class="supply" data-supply="tape">
           <div class="supply-head"><span>양면테이프 사용</span><span class="supply-value"><b id="tape-used">0</b> / 20 회</span></div>
           <div class="bar" role="progressbar" aria-label="양면테이프 사용" aria-valuemin="0" aria-valuemax="20" aria-valuenow="0"><span id="tape-bar"></span></div>
+          <p id="supply-tape-note" class="supply-note"></p>
           <button type="button" class="ghost" data-reset="tape">교체 완료</button>
         </div>
       </article>
@@ -312,17 +317,21 @@
       </article>
     </section>
 
-    <section id="view-analysis" class="view analysis" hidden>
-      <article class="card wide">
-        <div class="ana-head">
-          <h2 class="card-title">데이터 분석 <small>선 결과 기준 · 12-15까지 기록은 공중 따라가기, 12-16부터 실제 재단</small></h2>
+    <section id="view-analysis-summary" class="view analysis" hidden>
+      <header class="ana-page card wide">
+        <div>
+          <h1 class="ana-page-title">데이터 분석 - 결과 요약 분석</h1>
+          <p class="note">끝난 선 결과, 날짜별 결과, 주문 · 모양별 진행을 한눈에 봐요.</p>
+        </div>
           <div class="period" role="group" aria-label="기간">
             <button type="button" data-period="today" aria-pressed="false">오늘</button>
             <button type="button" data-period="7d" aria-pressed="true">7일</button>
             <button type="button" data-period="30d" aria-pressed="false">30일</button>
             <button type="button" data-period="all" aria-pressed="false">전체</button>
           </div>
-        </div>
+      </header>
+      <article class="card wide">
+        <h2 class="card-title">선 결과 <small>선 결과 기준 · 12-15까지 기록은 공중 따라가기, 12-16부터 실제 재단</small></h2>
         <div class="kpis">
           <div class="kpi"><span>성공률</span><b id="kpi-rate">—</b><small id="kpi-rate-note">끝난 선 중 완료</small></div>
           <div class="kpi"><span><i class="dot ok"></i>완료</span><b id="kpi-completed">—</b><small>선</small></div>
@@ -351,12 +360,7 @@
         </table>
       </article>
 
-      <article class="card">
-        <h2 class="card-title">실패·중단 원인 <small>멈춘 선의 메시지별</small></h2>
-        <ul id="causes" class="causes"></ul>
-      </article>
-
-      <article class="card">
+      <article class="card wide">
         <h2 class="card-title">주문별 진행 <small>주문서 ③에서 시작한 타일</small></h2>
         <table class="table">
           <thead><tr><th>주문</th><th>접수 시각</th><th>타일 완료</th><th class="num">시도</th><th>상태</th></tr></thead>
@@ -368,6 +372,42 @@
           <tbody id="shapes"></tbody>
         </table>
       </article>
+    </section>
+
+    <section id="view-analysis-failure" class="view analysis" hidden>
+      <header class="ana-page card wide">
+        <div>
+          <h1 class="ana-page-title">데이터 분석 - 실패 분석</h1>
+          <p class="note">멈춘 이유, 판 위 어느 자리에서 멈췄는지, 실패 · 중단 선 목록을 봐요.</p>
+        </div>
+          <div class="period" role="group" aria-label="기간">
+            <button type="button" data-period="today" aria-pressed="false">오늘</button>
+            <button type="button" data-period="7d" aria-pressed="true">7일</button>
+            <button type="button" data-period="30d" aria-pressed="false">30일</button>
+            <button type="button" data-period="all" aria-pressed="false">전체</button>
+          </div>
+      </header>
+      <article class="card wide">
+        <h2 class="card-title">실패·중단 원인 <small>멈춘 선의 메시지별</small></h2>
+        <ul id="causes" class="causes"></ul>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">판 위 재단선 지도 <small>실제 재단으로 끝난 선 최근 300개 · 화면 좌표 (왼쪽 위 원점)</small></h2>
+        <div class="map-row">
+          <div class="chart-wrap">
+            <svg id="line-map" class="line-map" viewBox="-12 -12 174 174" role="img" aria-label="150 × 150 mm 판 위 재단선, 결과별 색"></svg>
+            <div id="map-tip" class="chart-tip" hidden></div>
+          </div>
+          <div class="map-side">
+            <div class="legend" aria-label="범례">
+              <span><i class="dot ok"></i>완료</span><span><i class="dot fail"></i>실패</span><span><i class="dot abort"></i>중단</span>
+            </div>
+            <p id="map-note" class="note"></p>
+            <p class="note">같은 자리에서 실패 · 중단 선이 몰리면 판 고정이나 지그 · 매트 그 구역을 먼저 확인해요. 선에 손대면 번호와 결과가 보여요.</p>
+          </div>
+        </div>
+      </article>
 
       <article class="card wide">
         <h2 class="card-title">실패·중단 목록 <small>최근 100개</small></h2>
@@ -375,6 +415,108 @@
           <thead><tr><th class="num">선</th><th>시각</th><th>결과</th><th>어디서</th><th>선 (mm)</th><th>메시지</th></tr></thead>
           <tbody id="problems"></tbody>
         </table>
+      </article>
+    </section>
+
+    <section id="view-analysis-condition" class="view analysis" hidden>
+      <header class="ana-page card wide">
+        <div>
+          <h1 class="ana-page-title">데이터 분석 - 방향 · 판정 분석</h1>
+          <p class="note">재단 방향마다 결과와 힘이 다른지, 로봇의 관통 판정이 사람 확인과 맞는지 봐요.</p>
+        </div>
+          <div class="period" role="group" aria-label="기간">
+            <button type="button" data-period="today" aria-pressed="false">오늘</button>
+            <button type="button" data-period="7d" aria-pressed="true">7일</button>
+            <button type="button" data-period="30d" aria-pressed="false">30일</button>
+            <button type="button" data-period="all" aria-pressed="false">전체</button>
+          </div>
+      </header>
+      <article class="card wide">
+        <h2 class="card-title">방향별 결과 <small>실제 재단으로 끝난 선만 · 화면 기준 8방향 · 힘은 패스 기록(CSV)이 있는 선만</small></h2>
+        <p id="cmp-note" class="note"></p>
+        <table class="table cmp-dir">
+          <thead><tr><th>방향</th><th class="num">시도</th><th class="num">완료</th><th class="num">실패</th><th class="num">중단</th>
+            <th>성공률</th><th class="num">옆 힘 최대 (평균)</th><th class="num">끄는 힘 (평균)</th></tr></thead>
+          <tbody id="cmp-directions"></tbody>
+        </table>
+      </article>
+
+      <article class="card wide">
+        <h2 class="card-title">로봇 관통 판정 vs 사람 확인 <small>주문서 ③ 결과 입력한 타일 · 로봇 판정 = 그 타일 선이 모두 관통이면 관통</small></h2>
+        <div class="cmp-through">
+          <div class="kpi"><span>일치율</span><b id="cmp-agree">—</b><small id="cmp-agree-note">판정 있는 타일 중</small></div>
+          <table class="table cmp-matrix">
+            <thead><tr><th></th><th class="num">사람: 관통</th><th class="num">사람: 덜 잘림</th></tr></thead>
+            <tbody>
+              <tr><th>로봇: 관통</th><td class="num ok" id="cmp-yes_yes">—</td><td class="num bad" id="cmp-yes_no">—</td></tr>
+              <tr><th>로봇: 덜 잘림</th><td class="num bad" id="cmp-no_yes">—</td><td class="num ok" id="cmp-no_no">—</td></tr>
+            </tbody>
+          </table>
+          <div class="cmp-miss">
+            <b>서로 다른 타일</b>
+            <ul id="cmp-mismatches" class="causes"></ul>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section id="view-analysis-material" class="view analysis" hidden>
+      <header class="ana-page card wide">
+        <div>
+          <h1 class="ana-page-title">데이터 분석 - 소재 · 속도 분석</h1>
+          <p class="note">소재와 끌기 속도마다 실제 속도 · 시간 · 힘 · 품질을 비교해요.</p>
+        </div>
+          <div class="period" role="group" aria-label="기간">
+            <button type="button" data-period="today" aria-pressed="false">오늘</button>
+            <button type="button" data-period="7d" aria-pressed="true">7일</button>
+            <button type="button" data-period="30d" aria-pressed="false">30일</button>
+            <button type="button" data-period="all" aria-pressed="false">전체</button>
+          </div>
+      </header>
+      <article class="card wide">
+        <h2 class="card-title">소재 · 속도별 비교 <small>실제 재단으로 끝난 선 · 소재 × 설정 끌기 속도 × 패스 수마다 한 줄</small></h2>
+        <p class="note">설정 속도는 safe_arm materials.py 값이라 지금은 소재마다 하나예요. 속도를 바꿔 재단한 기록이 쌓이면 줄이 늘어나요.
+          실제 끌기 속도 = 패스마다 끈 거리 ÷ 끌기 시간. 품질 · 밀림은 주문서 ③에서 결과를 입력한 타일만.</p>
+        <div class="table-scroll">
+          <table class="table cmp-mat">
+            <thead><tr><th>소재</th><th class="num">설정 속도</th><th class="num">패스</th><th class="num">선</th><th>성공률</th>
+              <th class="num">로봇 관통률</th><th class="num">실제 끌기 속도</th><th class="num">선 1개 시간</th><th class="num">실제 / 예상</th>
+              <th class="num">타일 1장 시간</th><th class="num">끄는 힘</th><th class="num">옆 힘 최대</th><th class="num">품질 (1~5)</th><th class="num">밀림</th></tr></thead>
+            <tbody id="cmp-materials"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <section id="view-analysis-equipment" class="view analysis" hidden>
+      <header class="ana-page card wide">
+        <div>
+          <h1 class="ana-page-title">데이터 분석 - 장비 상태 분석</h1>
+          <p class="note">칼날이 무뎌지는지(끄는 힘), 매트 높이가 바뀌는지 봐요. 칼날 그래프는 기간과 상관없이 전체 기록이에요.</p>
+        </div>
+          <div class="period" role="group" aria-label="기간">
+            <button type="button" data-period="today" aria-pressed="false">오늘</button>
+            <button type="button" data-period="7d" aria-pressed="true">7일</button>
+            <button type="button" data-period="30d" aria-pressed="false">30일</button>
+            <button type="button" data-period="all" aria-pressed="false">전체</button>
+          </div>
+      </header>
+      <article class="card">
+        <h2 class="card-title">칼날 사용량 vs 끄는 힘 <small>전체 기간 · 점 = 선 1개</small></h2>
+        <div class="chart-wrap">
+          <svg id="blade-chart" class="chart scatter" role="img" aria-label="누적 재단 거리에 따른 선별 끄는 힘 평균 산점도"></svg>
+          <div id="blade-tip" class="chart-tip" hidden></div>
+        </div>
+        <p id="blade-note" class="note"></p>
+      </article>
+
+      <article class="card">
+        <h2 class="card-title">매트 접촉 높이 <small>접촉으로 새로 찾은 값 · 지그 z · 시간순</small></h2>
+        <div class="chart-wrap">
+          <svg id="matz-chart" class="chart scatter" role="img" aria-label="선별 매트 접촉 높이 시간순 산점도"></svg>
+          <div id="matz-tip" class="chart-tip" hidden></div>
+        </div>
+        <p id="matz-note" class="note"></p>
       </article>
     </section>
   </main>

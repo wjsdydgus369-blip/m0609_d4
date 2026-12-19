@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>150×150 시험 재단</title>
+<style>
+  :root { --bg: #f4f5f7; --card: #fff; --line: #d9dde3; --text: #1c2430; --sub: #5b6675; --accent: #1f5fbf; --stop: #c62828; --ok: #1b7f4b; --warn: #b45309; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 18px; margin: 0; }
+  header .note { color: var(--sub); font-size: 13px; }
+  nav { display: flex; gap: 4px; padding: 0 20px; background: var(--card); border-bottom: 1px solid var(--line); }
+  nav button { border: 0; background: none; padding: 10px 16px; font: inherit; color: var(--sub); border-bottom: 3px solid transparent; cursor: pointer; }
+  nav button.on { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+  main { padding: 16px 20px; max-width: 1180px; }
+  section { display: none; } section.on { display: block; }
+  .cols { display: grid; grid-template-columns: minmax(320px, 540px) 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; }
+  svg { width: 100%; height: auto; display: block; touch-action: none; cursor: crosshair; background: #fbfcfd; border-radius: 6px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  label { color: var(--sub); font-size: 13px; }
+  .mat-tabs { display: inline-flex; gap: 4px; margin-right: 12px; }
+  .mat-tabs button { padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; font: inherit; }
+  .mat-tabs button.on { background: #1f4e79; color: #fff; border-color: #1f4e79; }
+  .mat-label { margin-right: 6px; }
+  input, select { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--text); }
+  input[type=number] { width: 78px; }
+  button.act { font: inherit; padding: 9px 16px; border-radius: 6px; border: 1px solid var(--line); background: #fff; color: var(--text); cursor: pointer; }
+  button.act:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.armed { background: var(--warn); border-color: var(--warn); color: #fff; }
+  button.stop { background: var(--stop); border-color: var(--stop); color: #fff; font-weight: 700; padding: 12px 26px; font-size: 17px; }
+  .badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12.5px; border: 1px solid var(--line); color: var(--sub); background: #fff; }
+  .badge.ok { color: var(--ok); border-color: var(--ok); } .badge.bad { color: var(--stop); border-color: var(--stop); } .badge.run { color: var(--accent); border-color: var(--accent); }
+  #msg { margin-top: 10px; min-height: 22px; font-size: 14px; } #msg.bad { color: var(--stop); font-weight: 600; }
+  pre { margin: 0; padding: 10px; background: #10161f; color: #d7dee8; border-radius: 6px; font: 12.5px/1.45 "D2Coding", ui-monospace, monospace; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; } th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th { color: var(--sub); font-weight: 600; background: #fafbfc; } td.l, th.l { text-align: left; }
+  .hint { color: var(--sub); font-size: 13px; margin: 6px 0 0; }
+  .scroll { overflow-x: auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>150×150 시험 재단</h1>
+  <span class="note" id="origin">원점 읽는 중…</span>
+  <span class="badge" id="b-stop">정지 서비스 확인 중</span>
+  <span class="badge" id="b-run">대기</span>
+</header>
+<nav>
+  <button data-tab="cut" class="on">재단</button>
+  <button data-tab="runs">기록</button>
+  <button data-tab="measure">실측 오차</button>
+</nav>
+<main>
+<section id="tab-cut" class="on">
+  <div class="cols">
+    <div class="card">
+      <h2>선 고르기 (조각의 왼쪽 위 귀가 0,0 · 오른쪽 +x · 아래 +y · mm)</h2>
+      <svg id="grid" viewBox="-22 -22 194 194"></svg>
+      <p class="hint">격자를 두 번 누르면 시작점과 끝점이 정해집니다(5mm 단위). 점선은 칼이 처음 내려가는 자리와 끝을 지나가는 10mm입니다.</p>
+      <div class="row">
+        <button class="act" id="p-right">오른쪽 변</button>
+        <button class="act" id="p-bottom">아래 변</button>
+        <button class="act" id="p-swap">방향 바꾸기</button>
+      </div>
+      <div class="row">
+        <label>시작 x <input type="number" id="x1" min="0" max="150" step="0.5"></label>
+        <label>y <input type="number" id="y1" min="0" max="150" step="0.5"></label>
+        <label>끝 x <input type="number" id="x2" min="0" max="150" step="0.5"></label>
+        <label>y <input type="number" id="y2" min="0" max="150" step="0.5"></label>
+      </div>
+      <div class="row">
+        <span class="mat-label">소재</span><span id="mat-tabs" class="mat-tabs"></span><select id="material" hidden></select>
+        <label>패스 수 <select id="passes"></select></label>
+        <span class="hint" id="mat-note"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h2>실행</h2>
+      <div class="row">
+        <button class="act" id="go-follow">공중 따라가기</button>
+        <button class="act primary" id="go-cut">재단</button>
+        <button class="act stop" id="go-stop">정지</button>
+      </div>
+      <div id="msg"></div>
+      <p class="hint">정지는 로봇에 move_stop을 보내고 실행 중인 스크립트를 끝냅니다. 응답이 없으면 물리 비상정지를 누르세요.</p>
+      <h2 style="margin-top:14px">진행 기록</h2>
+      <pre id="log">아직 실행한 것이 없습니다.</pre>
+    </div>
+  </div>
+</section>
+<section id="tab-runs">
+  <div class="card">
+    <h2>이 자리에서 자른 기록 (최근 20개) <button class="act" id="runs-refresh" style="margin-left:8px;padding:4px 10px">새로 고침</button></h2>
+    <div class="scroll"><table id="runs"></table></div>
+    <p class="hint">끝점 오차와 길이 오차는 로봇이 스스로 읽은 값입니다. 자른 조각의 실제 치수는 "실측 오차" 탭에 적습니다.</p>
+  </div>
+</section>
+<section id="tab-measure">
+  <div class="card">
+    <h2>자른 조각을 자로 잰 값</h2>
+    <div class="row">
+      <label>가로 <input type="number" id="m-w" step="0.1"> mm</label>
+      <label>세로 <input type="number" id="m-h" step="0.1"> mm</label>
+      <label>메모 <input type="text" id="m-note" style="width:220px"></label>
+      <button class="act primary" id="m-save">저장</button>
+    </div>
+    <div id="m-calc" class="hint" style="font-size:15px;color:var(--text);margin-top:12px"></div>
+    <div class="scroll" style="margin-top:12px"><table id="m-table"></table></div>
+  </div>
+</section>
+</main>
+<script>
+const NS = "http://www.w3.org/2000/svg", $ = id => document.getElementById(id);
+const EXIT = {0: "끝", 1: "움직이기 전 중단", 2: "재단 중 중단(상승 후)", 3: "밖에서 멈춤", 4: "정지 실패 → 물리 비상정지", "-15": "정지 버튼으로 끝냄"};
+let info = null, pick = 0, armed = 0, lead = 10;
+
+function el(tag, attrs, text) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; }
+function line() { return ["x1", "y1", "x2", "y2"].map(k => parseFloat($(k).value)); }
+function setLine(a) { ["x1", "y1", "x2", "y2"].forEach((k, i) => $(k).value = a[i]); draw(); }
+
+function draw() {
+  const g = $("grid"), S = info ? info.size : 150; g.replaceChildren();
+  for (let v = 0; v <= S; v += 10) {
+    const strong = v % 50 === 0, st = strong ? "#b9c1cc" : "#e6e9ee";
+    g.append(el("line", {x1: v, y1: 0, x2: v, y2: S, stroke: st, "stroke-width": strong ? 0.5 : 0.3}), el("line", {x1: 0, y1: v, x2: S, y2: v, stroke: st, "stroke-width": strong ? 0.5 : 0.3}));
+    if (strong) g.append(el("text", {x: v, y: -4, "font-size": 5.5, "text-anchor": "middle", fill: "#5b6675"}, v), el("text", {x: -4, y: v + 2, "font-size": 5.5, "text-anchor": "end", fill: "#5b6675"}, v));
+  }
+  g.append(el("rect", {x: 0, y: 0, width: S, height: S, fill: "none", stroke: "#1c2430", "stroke-width": 0.8}));
+  g.append(el("circle", {cx: 0, cy: 0, r: 2.2, fill: "#1c2430"}));
+  const [x1, y1, x2, y2] = line();
+  if ([x1, y1, x2, y2].some(isNaN)) return;
+  const L = Math.hypot(x2 - x1, y2 - y1);
+  if (L > 0) {
+    const ux = (x2 - x1) / L, uy = (y2 - y1) / L, sx = x1 - lead * ux, sy = y1 - lead * uy, ex = x2 + lead * ux, ey = y2 + lead * uy;
+    g.append(el("line", {x1: sx, y1: sy, x2: x1, y2: y1, stroke: "#1f5fbf", "stroke-width": 1, "stroke-dasharray": "2 2"}), el("line", {x1: x2, y1: y2, x2: ex, y2: ey, stroke: "#1f5fbf", "stroke-width": 1, "stroke-dasharray": "2 2"}));
+    g.append(el("circle", {cx: sx, cy: sy, r: 2.4, fill: "none", stroke: "#1f5fbf", "stroke-width": 0.8}));
+    g.append(el("line", {x1, y1, x2, y2, stroke: "#1f5fbf", "stroke-width": 1.8}));
+    const ax = x2 - 6 * ux, ay = y2 - 6 * uy;
+    g.append(el("polygon", {points: `${x2},${y2} ${ax - 3 * uy},${ay + 3 * ux} ${ax + 3 * uy},${ay - 3 * ux}`, fill: "#1f5fbf"}));
+  }
+  g.append(el("circle", {cx: x1, cy: y1, r: 2.6, fill: "#1b7f4b"}));
+  g.append(el("text", {x: x1 + 4, y: y1 - 4, "font-size": 6, fill: "#1b7f4b"}, "시작"));
+}
+
+$("grid").addEventListener("pointerdown", ev => {
+  const g = $("grid"), p = g.createSVGPoint(); p.x = ev.clientX; p.y = ev.clientY;
+  const q = p.matrixTransform(g.getScreenCTM().inverse()), S = info ? info.size : 150;
+  const x = Math.min(S, Math.max(0, Math.round(q.x / 5) * 5)), y = Math.min(S, Math.max(0, Math.round(q.y / 5) * 5));
+  if (pick === 0) { $("x1").value = x; $("y1").value = y; $("x2").value = x; $("y2").value = y; pick = 1; } else { $("x2").value = x; $("y2").value = y; pick = 0; }
+  draw();
+});
+["x1", "y1", "x2", "y2"].forEach(k => $(k).addEventListener("input", draw));
+$("p-right").onclick = () => setLine([info.size, 0, info.size, info.size]);
+$("p-bottom").onclick = () => setLine([0, info.size, info.size, info.size]);
+$("p-swap").onclick = () => { const a = line(); setLine([a[2], a[3], a[0], a[1]]); };
+
+function say(text, bad) { $("msg").textContent = text; $("msg").className = bad ? "bad" : ""; }
+function disarm() { armed = 0; $("go-cut").textContent = "재단"; $("go-cut").classList.remove("armed"); }
+async function post(url, body) { const r = await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})}); return [r.ok, await r.json().catch(() => ({}))]; }
+async function start(mode) {
+  const [x1, y1, x2, y2] = line();
+  const [ok, d] = await post("/api/run", {mode, x1, y1, x2, y2, material: $("material").value, passes: parseInt($("passes").value), confirm: mode === "cut"});
+  say(ok ? `${mode === "cut" ? "재단" : "공중 따라가기"} 시작: (${x1}, ${y1}) → (${x2}, ${y2})${mode === "cut" ? `, ${d.passes}패스` : ""}` : (d.error || "시작하지 못함"), !ok);
+  poll();
+}
+$("go-follow").onclick = () => { disarm(); start("follow"); };
+$("go-cut").onclick = () => {
+  if (armed && Date.now() - armed < 5000) { disarm(); start("cut"); return; }
+  armed = Date.now(); $("go-cut").textContent = "한 번 더 누르면 재단 시작"; $("go-cut").classList.add("armed");
+  say("아직 시작하지 않았습니다. 5초 안에 주황색 버튼을 한 번 더 누르면 재단을 시작합니다.");
+  setTimeout(() => { if (armed && Date.now() - armed >= 5000) { disarm(); say("5초가 지나 취소했습니다. 재단하려면 버튼을 두 번 누르세요."); } }, 5100);
+};
+$("go-stop").onclick = async () => { disarm(); const [ok, d] = await post("/api/stop"); say(ok ? "정지 보냄" + (d.script_ended ? ", 스크립트 끝냄" : "") : (d.error || "정지 실패 → 물리 비상정지를 누르세요"), !ok); poll(); };
+
+async function poll() {
+  try {
+    const s = await (await fetch("/api/status")).json();
+    $("b-stop").textContent = s.stop_ready ? "정지 서비스 준비됨" : "정지 서비스 안 보임"; $("b-stop").className = "badge " + (s.stop_ready ? "ok" : "bad");
+    const name = s.mode === "cut" ? "재단" : s.mode === "follow" ? "공중 따라가기" : "";
+    if (s.running) { $("b-run").textContent = `실행 중: ${name}`; $("b-run").className = "badge run"; }
+    else if (s.exit_code != null) { const good = s.exit_code === 0; $("b-run").textContent = `${name} 종료 코드 ${s.exit_code} (${EXIT[s.exit_code] || "확인 필요"})`; $("b-run").className = "badge " + (good ? "ok" : "bad"); }
+    else { $("b-run").textContent = "대기"; $("b-run").className = "badge"; }
+    $("go-follow").disabled = $("go-cut").disabled = s.running || !s.stop_ready;
+    if (s.log.length) { const box = $("log"), bottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 8; box.textContent = s.log.join("\n"); if (bottom) box.scrollTop = box.scrollHeight; }
+    if (s.kickback_lock) say("킥백 잠금이 걸려 있음: " + s.kickback_lock + " → 칼·자재·고정을 확인한 뒤 ./safe_arm.sh kick-ack", true);
+  } catch (e) { $("b-run").textContent = "페이지 서버 응답 없음"; $("b-run").className = "badge bad"; }
+}
+
+function num(v, d) { return v == null || v === "" ? "" : Number(v).toFixed(d); }
+async function loadRuns() {
+  const rows = await (await fetch("/api/runs")).json(), t = $("runs");
+  let h = "<tr><th>번호</th><th class='l'>시각</th><th class='l'>소재</th><th class='l'>선 (화면 좌표)</th><th class='l'>결과</th><th>패스</th><th>끈 거리</th><th>끝점 오차</th><th>길이 오차 %</th><th>옆 벗어남</th><th>끄는 힘 평균</th><th>최대</th><th>옆 힘 최대</th><th>|Fz| 최대</th></tr>";
+  for (const r of rows) {
+    const ln = `(${num(r.x1, 0)}, ${num(Math.abs(r.y1), 0)}) → (${num(r.x2, 0)}, ${num(Math.abs(r.y2), 0)})`;
+    if (!r.pass_rows.length) h += `<tr><td>${r.run_id}</td><td class='l'>${(r.started_at || "").replace("T", " ").slice(5, 19)}</td><td class='l'>${r.material}</td><td class='l'>${ln}</td><td class='l'>${r.result || ""}</td><td colspan='9'></td></tr>`;
+    r.pass_rows.forEach((p, i) => { h += `<tr><td>${i ? "" : r.run_id}</td><td class='l'>${i ? "" : (r.started_at || "").replace("T", " ").slice(5, 19)}</td><td class='l'>${i ? "" : r.material}</td><td class='l'>${i ? "" : ln}</td><td class='l'>${i ? "" : r.result || ""}</td><td>${p.pass_no}</td><td>${num(p.dragged_mm, 1)}</td><td>${num(p.end_err_mm, 2)}</td><td>${num(p.len_err_pct, 2)}</td><td>${num(p.side_dev_max, 2)}</td><td>${num(p.fa_mean, 1)}</td><td>${num(p.fa_max, 1)}</td><td>${num(p.fs_max, 1)}</td><td>${num(p.fz_max, 1)}</td></tr>`; });
+  }
+  t.innerHTML = h + (rows.length ? "" : "<tr><td class='l' colspan='14'>아직 기록이 없습니다.</td></tr>");
+}
+$("runs-refresh").onclick = loadRuns;
+
+function calc() {
+  const S = info ? info.size : 150, w = parseFloat($("m-w").value), h = parseFloat($("m-h").value), part = (n, v) => isNaN(v) ? "" : `${n} ${(v - S >= 0 ? "+" : "") + (v - S).toFixed(2)}mm (${((v - S) / S * 100 >= 0 ? "+" : "") + ((v - S) / S * 100).toFixed(2)}%)`;
+  $("m-calc").textContent = [part("가로", w), part("세로", h)].filter(Boolean).join(" · ") + (isNaN(w) && isNaN(h) ? "" : `  (목표 ${S}mm)`);
+}
+async function loadMeasure(rows) {
+  rows = rows || await (await fetch("/api/measure")).json();
+  let h = "<tr><th class='l'>시각</th><th>가로</th><th>세로</th><th>가로 차이</th><th>세로 차이</th><th>가로 %</th><th>세로 %</th><th class='l'>메모</th></tr>";
+  for (const r of rows.slice().reverse()) { const row = document.createElement("tr"); [r.time, r.w_mm, r.h_mm, r.w_err_mm, r.h_err_mm, r.w_err_pct, r.h_err_pct, r.note].forEach((v, i) => { const td = document.createElement("td"); td.textContent = v; if (i === 0 || i === 7) td.className = "l"; row.append(td); }); h += row.outerHTML; }
+  $("m-table").innerHTML = h + (rows.length ? "" : "<tr><td class='l' colspan='8'>아직 적은 값이 없습니다.</td></tr>");
+}
+$("m-w").oninput = $("m-h").oninput = calc;
+$("m-save").onclick = async () => { const [ok, d] = await post("/api/measure", {w: $("m-w").value, h: $("m-h").value, note: $("m-note").value}); if (ok) loadMeasure(d); else $("m-calc").textContent = d.error || "저장하지 못함"; };
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === "tab-" + b.dataset.tab));
+  if (b.dataset.tab === "runs") loadRuns(); if (b.dataset.tab === "measure") loadMeasure();
+});
+
+function matNote() { const m = info.materials[$("material").value]; $("mat-note").textContent = `두께 ${m.thick}mm · 끌기 ${m.cut_vel}mm/s · 패스 ${m.passes} · 바닥에서 ${m.mat_clear}mm 남김`; }
+(async () => {
+  info = await (await fetch("/api/info")).json();
+  $("origin").textContent = `원점 BASE (${info.origin[0]}, ${info.origin[1]}) · 조각은 +X로 ${info.size}, −Y로 ${info.size}`;
+  $("material").innerHTML = Object.keys(info.materials).map(n => `<option${n === info.current ? " selected" : ""}>${n}</option>`).join("");
+  $("passes").innerHTML = [1, 2, 3, 4, 5].map(n => `<option${n === info.materials[info.current].passes ? " selected" : ""}>${n}</option>`).join("");
+  $("material").onchange = () => { $("passes").value = info.materials[$("material").value].passes; matNote(); matTabs(); };
+  const matTabs = () => { $("mat-tabs").innerHTML = Object.keys(info.materials).map(n => `<button type="button" class="${n === $("material").value ? "on" : ""}" data-mat="${n}">${n}</button>`).join("");
+    document.querySelectorAll("#mat-tabs button").forEach(b => b.onclick = () => { $("material").value = b.dataset.mat; $("material").onchange(); }); };
+  matTabs();
+  matNote(); setLine([info.size, 0, info.size, info.size]); poll(); setInterval(poll, 1000);
+})();
+</script>
+</body>
+</html>
