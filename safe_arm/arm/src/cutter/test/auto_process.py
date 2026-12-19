@@ -154,6 +154,27 @@ for i0 in range(NX):
         PIECES.append([bi + 0.5, bj + 0.5, "keep", area, D[bi][bj], jig_len])
         if area < PIECE_MIN_AREA:
             PIECES[-1][2] = "skip"
+# 12-19 사용자 "버릴 부분 쓸 부분 나눠서 구역 이동": --keep={"polys":[...],"holes":[...]}(판 화면 좌표)이 있으면
+#   집는 점이 쓸 부분 영역 안인 조각 = 쓸 부분(KEEP_PLACE_XY), 밖 = 버릴 부분(DISCARD_PLACE_XY). 없으면 예전처럼 모두 쓸 부분
+def _inside(x, y, poly):
+    c = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            c = not c
+    return c
+KEEP_AREA = None
+if OPT.get("keep"):
+    try:
+        KEEP_AREA = json.loads(OPT["keep"])
+    except ValueError:
+        print("중단: --keep 형식이 틀림"); sys.exit(1)
+    for p in PIECES:
+        if p[2] == "skip":
+            continue
+        inn = any(_inside(p[0], p[1], q) for q in KEEP_AREA.get("polys") or []) and not any(_inside(p[0], p[1], q) for q in KEEP_AREA.get("holes") or [])
+        p[2] = "keep" if inn else "discard"
+    print("  쓸·버릴 부분: " + ", ".join(f"조각 {n + 1} {'쓸' if p[2] == 'keep' else '버릴' if p[2] == 'discard' else '부스러기'}" for n, p in enumerate(PIECES))
+          + ("" if DISCARD_PLACE_XY else " (버릴 부분 자리 DISCARD_PLACE_XY가 아직 없어 버릴 부분도 쓸 부분 자리에 놓음)"), flush=True)
 # 집는 순서(12-17 사용자): 지그 없는 쪽 조각부터 = 지그 블록에 닿는 변이 짧은 조각 먼저 (같으면 조각 번호 순)
 KEEP = [p for _, _, p in sorted((p[5], n, p) for n, p in enumerate(PIECES) if p[2] != "skip")]
 # 12-18 사용자 "데코타일은 바닥 종이를 자르지 않으니 중심점을 잡고 옮기게": 소재에 whole_move가 있으면(데코타일) 조각마다 집지 않고
@@ -327,10 +348,10 @@ if KEEP and not CHANGE_ONLY:
     STEPS += CHANGE["knife"]
     for k, (px, py, kind, area, clr, jig_len) in enumerate(KEEP):
         bp = frame.mat_to_base(jig, px, -py, 0.0)   # 화면 → 자재(y 부호) → 베이스
-        dst = KEEP_PLACE_XY if kind == "keep" else DISCARD_PLACE_XY
+        dst = KEEP_PLACE_XY if kind == "keep" or not DISCARD_PLACE_XY else DISCARD_PLACE_XY   # 12-19 버릴 자리가 없으면 쓸 부분 자리에
         STEPS += [("touch", f"옮기기 {k + 1}/{len(KEEP)} 집기", bp[0], bp[1], PAD_HOLD_S, {"surf": PAD_SURFACE_Z, "start": SUPPLY_ABOVE, "piece": True}),
-                  ("touch", f"옮기기 {k + 1}/{len(KEEP)} 놓기({'쓸' if kind == 'keep' else '버릴'} 부분)", dst[0], dst[1], PLACE_STACK_HOLD_S,
-                   {"surf": PAD_SURFACE_Z, "start": APPROACH_ABOVE, "stack": "keep" if kind == "keep" else "discard"})]   # 놓는 자리는 조각이 쌓이므로 50mm 위부터 접촉 찾기
+                  ("touch", f"옮기기 {k + 1}/{len(KEEP)} 놓기({'쓸' if kind == 'keep' else '버릴'} 부분{'' if dst is not KEEP_PLACE_XY or kind == 'keep' else ', 버릴 자리 없어 쓸 자리에'})", dst[0], dst[1], PLACE_STACK_HOLD_S,
+                   {"surf": PAD_SURFACE_Z, "start": APPROACH_ABOVE, "stack": "keep" if dst is KEEP_PLACE_XY else "discard"})]   # 놓는 자리는 조각이 쌓이므로 50mm 위부터 접촉 찾기
     if END_TOOL == "knife":
         STEPS += CHANGE["pad"]
     elif END_TOOL == "none":

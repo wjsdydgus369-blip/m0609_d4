@@ -329,6 +329,9 @@ def run_task():
                    PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]))
         command = [sys.executable, "-u", str(AUTO_SCRIPT)] + (["--put-tool"] if put else ["--change"] if change else [] if fixed else
                    ["--lines=" + ";".join(",".join(f"{v:g}" for v in l) for l in lines)])
+        keep = data.get("keep")   # 12-19 쓸 부분 영역 {polys, holes}(판 좌표): 조각을 쓸 부분·버릴 부분 자리로 나눔
+        if isinstance(keep, dict) and keep.get("polys") and not change:
+            command.append("--keep=" + json.dumps({"polys": keep.get("polys"), "holes": keep.get("holes") or []}, separators=(",", ":")))
         if material:
             command.append(f"--material={material}")
         if batch_id:

@@ -244,6 +244,18 @@ function shareOffcuts(pl) {
   }
 }
 
+// 12-19 사용자 "버릴 부분 쓸 부분 나눠서 구역 이동": 판에서 쓸 부분 = 조각 다각형(구멍 제외) + 이 조각의 남은 쪽을 쓰는 조각(BS-03 등). 판 좌표
+function keepOf(p) {
+  const polys = [p.lo.map((q) => [toBoard(q[0]), toBoard(q[1])])];
+  const holes = p.lh.map((h) => h.map((q) => [toBoard(q[0]), toBoard(q[1])]));
+  if (P.plan && P.plan.pieces.some((b) => b.fromOffcut === p.id)) {
+    const f = fullCut(p), a = toBoard(f.at), lowSide = Math.abs(Planner.bbox(p.lo)[f.axis] - 0) < 0.01;   // 조각이 0~at이면 남은 쪽은 at~150
+    const [s0, s1] = lowSide ? [a, BOARD_MM] : [0, a];
+    polys.push(f.axis === 0 ? [[s0, 0], [s1, 0], [s1, BOARD_MM], [s0, BOARD_MM]] : [[0, s0], [BOARD_MM, s0], [BOARD_MM, s1], [0, s1]]);
+  }
+  return { polys, holes };
+}
+
 function compute() {
   P.plan = Planner.compute(room(), opts(), S);
   shareOffcuts(P.plan);
@@ -267,7 +279,7 @@ function save() { sessionStorage.setItem(KEY_PLAN, JSON.stringify({ room: P.room
 function send(only) {
   const pl = P.plan, r = room();
   if (!pl || !pl.pieces.length) return;
-  const pieces = (Array.isArray(only) ? only : sendable()).filter((p) => !p.fromOffcut).map((p) => ({ name: p.id, cuts: cutsOf(p) })).filter((p) => p.cuts.length);
+  const pieces = (Array.isArray(only) ? only : sendable()).filter((p) => !p.fromOffcut).map((p) => ({ name: p.id, cuts: cutsOf(p), keep: keepOf(p) })).filter((p) => p.cuts.length);
   if (!pieces.length) return;
   const note = `시공 계획 · ${r.name} (${r.size}) · 600×600 1:4 · ${P.pattern === "half" ? "반칸 엇갈림" : "정렬"} · ${P.origin === "center" ? "중앙" : "모서리"} 시작`;
   let draft = { plan: true, pieces, total: pieces.length, made_at: new Date().toISOString(), material: null, note };

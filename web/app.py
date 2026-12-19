@@ -442,7 +442,7 @@ def create_app():
                 if points[:2] == points[2:]:
                     abort(400, description=f"{name}: 두 점이 같은 선이 있어요.")
                 clean.append({"from": points[:2], "to": points[2:]})
-            items.append((name, clean))
+            items.append((name, clean, clean_keep(piece.get("keep"), name)))
         material = data.get("material_key")
         connection = database()
         if not isinstance(material, str) or connection.execute(
@@ -453,10 +453,12 @@ def create_app():
         with connection:
             order_id = connection.execute("INSERT INTO orders (total_tiles, material_key, note) VALUES (?, ?, ?)",
                                           (len(items), material, note)).lastrowid
-            for item_no, (name, cuts) in enumerate(items, 1):
+            for item_no, (name, cuts, keep) in enumerate(items, 1):
                 connection.execute(
                     "INSERT INTO order_items (order_id, item_no, name, qty, cuts_json) VALUES (?, ?, ?, 1, ?)",
                     (order_id, item_no, name, json.dumps(cuts)))
+                if keep:
+                    save_keep(order_id, item_no, keep)
             cutcell.make_sheets(connection, order_id)
             row = connection.execute("SELECT * FROM orders WHERE order_id = ?", (order_id,)).fetchone()
         import threading
@@ -573,7 +575,8 @@ def create_app():
                                            AND x.sheet_no = b.sheet_no AND x.status = 'completed')
                        GROUP BY b.sheet_no""", (order_id,))}
         tiles = []
-        for sheet_no, (_item, tile_type, cuts, _copy) in enumerate(cutcell.order_sequence(connection, order_id), 1):
+        keeps = load_keeps()
+        for sheet_no, (item_no, tile_type, cuts, _copy) in enumerate(cutcell.order_sequence(connection, order_id), 1):
             status = last.get(sheet_no, "waiting")
             if status in ("queued", "running"):
                 status = "running" if is_running() else "incomplete"
@@ -582,8 +585,35 @@ def create_app():
             if result:
                 result.pop("sheet_no")
             tiles.append({"tile_no": sheet_no, "tile_type": tile_type, "status": status, "result": result,
-                          "auto": auto.get(sheet_no), "cuts": cuts})   # cuts: 주문 당시 선 (시공 계획 조각 그림용, 12-17)
+                          "auto": auto.get(sheet_no), "cuts": cuts, "keep": keeps.get(f"{order_id}/{item_no}")})   # cuts: 주문 당시 선 (시공 계획 조각 그림용, 12-17)
         return tiles
+
+    # 12-19 쓸 부분 영역(시공 계획이 보냄): 웹 DB 표를 바꾸지 않고 DB 옆 order_keep.json에 {"주문/품목": {polys, holes}}로 둔다.
+    #   자동 공정이 조각마다 쓸 부분·버릴 부분을 나눠 다른 자리에 놓는 데 쓴다. 없으면(예전 주문) 모두 쓸 부분.
+    def keep_path():
+        return Path(app.config["DB_PATH"]).with_name("order_keep.json")
+
+    def load_keeps():
+        try:
+            return json.loads(keep_path().read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def save_keep(order_id, item_no, keep):
+        keeps = load_keeps()
+        keeps[f"{order_id}/{item_no}"] = keep
+        keep_path().write_text(json.dumps(keeps))
+
+    def clean_keep(keep, name):
+        if keep is None:
+            return None
+        try:
+            out = {k: [[[round(float(v), 2) for v in q[:2]] for q in poly] for poly in keep.get(k) or []] for k in ("polys", "holes")}
+        except (TypeError, ValueError, AttributeError):
+            abort(400, description=f"{name}: 쓸 부분 영역 형식이 틀려요.")
+        if not out["polys"] or any(len(poly) < 3 for poly in out["polys"] + out["holes"]) or len(out["polys"]) + len(out["holes"]) > 8:
+            abort(400, description=f"{name}: 쓸 부분 영역 형식이 틀려요.")
+        return out
 
     @app.post("/api/orders/<int:order_id>/tiles/<int:tile_no>/start")
     def start_order_tile(order_id, tile_no):

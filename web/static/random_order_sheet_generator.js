@@ -631,6 +631,7 @@ async function startRun() {
 // 자동 공정 (12-17 로컬 환경): 이 타일을 묶음으로 저장 → /api/robot/task 한 번(공급소 자재 → 지그 → 절단 → 조각 옮기기).
 // 자재는 공급소에서 흡착 그리퍼로 집어 지그 정중앙에 놓는다. 두 번 눌러야 시작. 선 결과는 서버가 끝난 뒤 선마다 남긴다.
 let autoArmed = 0;
+const AUTO_LABEL = "자동 공정 (주문 끝까지)";
 async function startAuto() {
   if (working || !order) return;
   if (byId("robot-link").dataset.connected !== "true") {
@@ -647,45 +648,61 @@ async function startAuto() {
     } catch { /* 서버가 시작할 때 다시 확인한다 */ }
     autoArmed = Date.now() + 5000;
     button.textContent = "한 번 더 누르면 로봇이 움직여요";
-    setTimeout(() => { if (!working) button.textContent = "자동 공정 (놓기~옮기기)"; }, 5100);
+    setTimeout(() => { if (!working) button.textContent = AUTO_LABEL; }, 5100);
     return;
   }
   autoArmed = 0;
-  button.textContent = "자동 공정 (놓기~옮기기)";
+  button.textContent = AUTO_LABEL;
   const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const post = (path, body) => api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   working = true;
   byId("run-start").disabled = true;
   button.disabled = true;
-  setStep(1);
+  // 12-19 사용자 "주문서 넣으면 공정 전체를 다 자동으로 이어가게": 타일 하나가 끝나면 다음 타일을 바로 자동 공정으로 이어 간다.
+  // 자재는 매번 공급소에서 흡착 그리퍼로 집어 오므로 사람이 지그에 올릴 단계는 없다. 공급소가 비면 투입 소재 확인이 멈추고 알린다.
+  // 멈추는 경우: 비상정지·취소, 투입 소재 없음, 자동 공정 실패, 같은 타일이 끝나지 않음(실패한 선이 남음).
+  const notes = [];
+  let doneTiles = 0;
   try {
-    const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
-    await refreshRun();
-    const started = await post("/api/robot/task", { lines: batch.lines.map(({ x1, y1, x2, y2, line_id }) => ({ x1, y1, x2, y2, line_id })), confirm: true });
-    // 12-18: 지그 바로 옆의 아주 짧은 선은 서버가 건너뛴다(완료·건너뜀으로 기록) → 남은 부분은 손으로 떼라고 알려 준다
-    const skippedNote = (started && started.skipped && started.skipped.length) ? ` · ⚠ ${started.skipped.join(" / ")}` : "";
-    let result = { state: "running", lines: [] };
-    let stage = null;
-    while (result.state === "running") {
-      await wait(1000);
-      result = await api("/api/robot/follow-line");
-      setRunPaused(result);
-      stage = result.stage ? result.stage.text : stage;
-      showRunStage(`자동 공정${stage ? ` · ${stage}` : " · 시작 중"}`);
+    for (let tile = currentTile(); tile; tile = currentTile()) {
+      await waitWhilePaused(wait);   // 타일 사이에 정지가 눌려 있으면 다음 타일을 시작하지 않는다
+      const total = progress ? progress.length : 0, nth = progress ? progress.findIndex((t) => t.tile_no === tile.tile_no) + 1 : 0;
+      setStep(1);
+      const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
+      await refreshRun();
+      const started = await post("/api/robot/task", { lines: batch.lines.map(({ x1, y1, x2, y2, line_id }) => ({ x1, y1, x2, y2, line_id })), confirm: true,
+                                                       keep: tile.keep || undefined });   // 12-19 쓸 부분 영역 → 쓸·버릴 부분을 다른 자리에
+      // 12-18: 지그 바로 옆의 아주 짧은 선은 서버가 건너뛴다(완료·건너뜀으로 기록) → 남은 부분은 손으로 떼라고 알려 준다
+      if (started && started.skipped && started.skipped.length) notes.push(`${tile.tile_no}번: ${started.skipped.join(" / ")}`);
+      let result = { state: "running", lines: [] };
+      let stage = null;
+      while (result.state === "running") {
+        await wait(1000);
+        result = await api("/api/robot/follow-line");
+        setRunPaused(result);
+        stage = result.stage ? result.stage.text : stage;
+        showRunStage(`자동 공정 · 타일 ${nth}/${total}${stage ? ` · ${stage}` : " · 시작 중"}`);
+      }
+      if (result.no_material) throw Object.assign(new Error(`⚠ 투입 소재 없음 (${tile.tile_no}번 타일): 공급소가 비었거나 집기에 실패했어요. 공구를 정리하고 홈으로 갔어요. 자재를 채운 뒤 "자동 공정"을 다시 누르면 남은 타일부터 이어 가요.`), { status: 500 });
+      if (result.state === "stopped") throw Object.assign(new Error(`비상정지·취소로 자동 공정을 멈췄어요 (${tile.tile_no}번 타일). 다시 누르면 남은 타일부터 이어 가요.`), { status: 500 });
+      if (result.state !== "done") throw Object.assign(new Error(`자동 공정이 멈췄어요 (${tile.tile_no}번 타일): ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
+      await wait(500);   // 서버가 선 결과를 남길 시간
+      await refreshRun();
+      doneTiles++;
+      const again = currentTile();
+      if (again && again.tile_no === tile.tile_no) throw Object.assign(new Error(`${tile.tile_no}번 타일에 못 자른 선이 남아 이어 가지 않고 멈췄어요. 판을 확인한 뒤 다시 누르세요.`), { status: 500 });
     }
-    if (result.state === "stopped") throw Object.assign(new Error("비상정지로 자동 공정을 멈췄어요."), { status: 500 });
-    if (result.state !== "done") throw Object.assign(new Error(`자동 공정이 멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
     showRunStage(null);
     working = false;
     setRunPaused(null);
-    await wait(500);   // 서버가 선 결과를 남길 시간
+    button.disabled = false;
     await refreshRun();
-    if (!currentTile()) showMessage(`주문 #${order.no}의 타일을 모두 끝냈어요.`);
-    else { setStep(3); showMessage(`${tile.tile_no}번 타일 자동 공정 끝${skippedNote}. 다음 타일은 "자동 공정"을 누르면 공급소에서 집어 와요.`, skippedNote ? "warn" : undefined); }
+    showMessage(`주문 #${order.no}의 타일을 모두 끝냈어요 (이번에 ${doneTiles}장)${notes.length ? ` · ⚠ ${notes.join(" / ")}` : ""}. 결과는 오른쪽 목록의 "결과 입력"으로 남겨 주세요.`, notes.length ? "warn" : undefined);
   } catch (error) {
     showRunStage(null);
     working = false;
     setRunPaused(null);
+    button.disabled = false;
     await wait(500);
     await refreshRun();
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
@@ -725,6 +742,8 @@ async function start() {
   });
   byId("run-start").addEventListener("click", startRun);
   byId("run-auto").addEventListener("click", startAuto);
+  byId("run-auto").textContent = AUTO_LABEL;
+  byId("run-auto").title = "남은 타일 전부를 차례로: 공급소 자재 → 지그 → 절단 → 조각 옮기기. 투입 소재가 없으면 멈추고 알려요";
   byId("run-pause")?.addEventListener("click", pauseRun);   // 서버를 다시 켜기 전(옛 화면)에는 버튼이 없을 수 있음
   byId("run-resume")?.addEventListener("click", resumeRun);
   byId("run-estop")?.addEventListener("click", estopRun);
