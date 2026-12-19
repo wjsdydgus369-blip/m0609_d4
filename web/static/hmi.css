@@ -140,7 +140,11 @@ button:disabled { cursor: not-allowed; }
 .queue { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px 8px; }
 .queue-head { display: flex; align-items: baseline; justify-content: space-between; padding: 0 4px 4px; }
 .queue-head h2 { margin: 0; font-size: 14px; }
-.queue-count { color: var(--muted); font-size: 13px; }
+.queue-count { color: var(--muted); font-size: 13px; margin-left: auto; margin-right: 8px; }
+/* 화면 초기화 (12-17): 작은 노란 직사각형. 로봇이 작업 중이면 꺼짐 */
+.screen-reset-btn { align-self: center; height: 30px; padding: 0 12px; border: 0; border-radius: 6px; background: #f2c230; color: #1d1600; font-size: 13px; font-weight: 800; box-shadow: 0 2px 0 #a8840f; }
+.screen-reset-btn:active:not(:disabled) { transform: translateY(2px); box-shadow: none; }
+.screen-reset-btn:disabled { opacity: .4; }
 .queue-list { list-style: none; margin: 0; padding: 0 2px 0 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--line) transparent; min-height: 0; display: grid; align-content: start; gap: 4px; }
 .queue-empty { margin: 6px 4px; color: var(--muted); font-size: 13px; }
 .queue-item { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto auto; align-items: center; gap: 6px; min-height: 38px; padding: 0 6px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
@@ -365,6 +369,9 @@ button:disabled { cursor: not-allowed; }
 /* 작업 페이지 → 랜덤 주문서 페이지 버튼 (로봇 상태 버튼 아래) */
 .nav-btn.order-nav { top: 114px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
 
+/* 작업 페이지 → 시공 계획 페이지 버튼 (주문서 버튼 아래, 12-17) */
+.nav-btn.plan-nav { top: 166px; background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 2px var(--line); }
+
 /* 주문서 페이지 (/hmi/order): 하위 화면 3개 ① 주문 넣기 ② 주문서 ③ 기계 작업 */
 .order-head { grid-row: 1; display: flex; align-items: center; gap: 14px; min-height: 44px; padding-left: 122px; }
 .order-head h1 { margin: 0; font-size: 20px; white-space: nowrap; }
@@ -395,11 +402,30 @@ button:disabled { cursor: not-allowed; }
 .order-tile .cut { stroke: var(--red); stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .order-card .order-tile { grid-column: 1; }
 .order-side { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+/* ① 시공 계획 조각 카드 (12-17, A~G 대신): 조각이 많아서 한 줄 6개, 넘치면 스크롤 */
+.pane-pick > .order-box:first-child { grid-template-rows: auto auto minmax(0, 1fr); }
+.plan-cards { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: 150px; overflow: auto; align-content: start; }
+.plan-cards .order-name { font-size: 16px; }
+.pick-empty { margin: 0; color: var(--muted); }
+.pick-empty[hidden] { display: none; }
+a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .material-box { display: grid; gap: 6px; }
+.order-past { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }   /* 12-18 지난 주문 다시 열기 */
+.order-past select { min-width: 0; height: 40px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 13px; padding: 0 8px; }
+.order-past .order-btn { height: 40px; font-size: 15px; padding: 0 14px; }
 .order-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
-.order-list li { display: grid; grid-template-columns: 34px 1fr auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--bg); }
+.order-list li { display: grid; grid-template-columns: 22px 34px 1fr auto auto; align-items: center; gap: 10px; padding: 5px 10px; border-radius: 10px; background: var(--bg); }
 .order-list li .order-tile { width: 34px; height: 34px; }
 .order-list .n { font-size: 19px; font-weight: 900; color: var(--amber); }
+.order-list .rm, .run-list .rm { width: 32px; height: 32px; border: 0; border-radius: 8px; background: var(--panel); color: var(--red); font-size: 16px; font-weight: 900; }   /* 12-18 조각 빼기 */
+.order-list .rm:disabled, .run-list .rm:disabled { opacity: .3; }
+.order-btn.del:disabled { opacity: .4; }
+.order-list .draft-chk, .draft-all input, .plan-chk, #plan-chk-all { width: 20px; height: 20px; accent-color: var(--amber); }   /* 12-18 골라 지우기·골라 보내기 */
+.draft-all { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); margin: 0 0 6px 10px; }
+.draft-del .order-btn.del { margin-top: 8px; font-size: 16px; }
+.plan-send-one { grid-column: 1 / -1; width: 100%; height: 46px; margin-top: 4px; font-size: 16px; }   /* 12-18 고른 조각 하나만 보내기 */
+.plan-send-one[hidden] { display: none; }
+.plan-table .chk { width: 28px; text-align: center; }
 .order-list .empty { display: block; background: none; color: var(--muted); font-size: 14px; }
 .order-sums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
 .order-sums div { padding: 6px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
@@ -411,6 +437,7 @@ button:disabled { cursor: not-allowed; }
 .order-btn.make { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 2px var(--amber); }
 .order-btn.ok { background: var(--green); color: #04140a; box-shadow: 0 3px 0 var(--green-dark); }
 .order-btn:disabled { opacity: .4; }
+.order-btn.del { background: var(--panel); color: var(--red); box-shadow: inset 0 0 0 2px var(--red); margin-top: 8px; }   /* 12-18 주문 삭제 */
 
 /* ② 주문서 */
 .pane-sheet { grid-template-columns: minmax(0, 1fr) 260px; }
@@ -497,11 +524,132 @@ button:disabled { cursor: not-allowed; }
 /* 킥백 잠금 안내 (popup.js showKickLock): 위쪽 가운데, 풀릴 때까지 계속 */
 .kick-lock { position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 50; max-width: min(900px, 92vw); padding: 12px 18px; border-radius: 10px; background: var(--red); color: #fff; font-size: 16px; font-weight: 800; line-height: 1.4; box-shadow: 0 8px 24px rgba(0, 0, 0, .45); }
 
-/* 작업 페이지 그리퍼 버튼 (주문서 버튼 아래, 12-16): 출력 1/2를 1초 켰다 끔 */
-.gripper-box { position: absolute; top: 172px; left: 12px; z-index: 1; display: grid; gap: 6px; width: 108px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+/* 작업 페이지 그리퍼 버튼 (시공 계획 버튼 아래, 12-16 · 12-17 한 칸 내림): 출력 1/2를 1초 켰다 끔 */
+.gripper-box { position: absolute; top: 224px; left: 12px; z-index: 1; display: grid; gap: 6px; width: 108px; padding: 8px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
 .gripper-box span { color: var(--muted); font-size: 13px; font-weight: 700; text-align: center; }
 .grip-btn { height: 40px; border: 0; border-radius: 8px; background: var(--blue); color: #fff; font: inherit; font-size: 16px; font-weight: 800; cursor: pointer; }
 .grip-btn:disabled { opacity: .5; cursor: progress; }
 
 /* 임시 공중 경로 확인 안내 (12-16) */
 .air-note { margin: 0; padding: 8px 10px; border-radius: 8px; background: #3a2a05; color: #ffd27a; font-size: 13px; font-weight: 700; }
+
+/* 시공 계획 페이지 (/hmi/plan, 12-17): 팀원 TileCut 시공 계획 화면을 옮김. 그림 색은 TileCut app.css 그대로 */
+.plan-panel { --t-line: #5aa9ff; --t-diag: #b58cff; --t-hole: #37c8b8; --t-poly: #f08bb4; --tile: #1a2029; --tile-line: #2f3948; --wall: #cfd6e0; }
+.plan-body { grid-row: 3; min-height: 0; display: grid; grid-template-columns: 220px minmax(0, 1fr) 340px; gap: 14px; }
+.plan-seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.plan-seg button { flex: 1; min-height: 38px; white-space: nowrap; padding: 0 10px; border: 0; border-radius: 9px; background: var(--bg); color: var(--muted); font-weight: 800; box-shadow: inset 0 0 0 1px var(--line); }
+.plan-seg button[aria-pressed="true"] { background: var(--blue); color: #04111f; box-shadow: none; }
+.plan-rooms { grid-template-rows: auto minmax(0, 1fr); }
+#plan-cats button { font-size: 14px; padding: 0 6px; }
+.plan-room-list { margin: 0; padding: 0; list-style: none; overflow: auto; display: grid; align-content: start; gap: 6px; }
+.plan-room { width: 100%; display: grid; grid-template-columns: 44px 1fr; align-items: center; gap: 10px; padding: 7px 9px; border: 0; border-radius: 10px; background: var(--bg); text-align: left; box-shadow: inset 0 0 0 1px var(--line); }
+.plan-room[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--blue); }
+.plan-room svg { width: 44px; height: 36px; }
+.plan-room svg path { fill: #2a3440; stroke: #cfd6e0; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.plan-room span { display: grid; min-width: 0; }
+.plan-room b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-room small { color: var(--muted); font-size: 12px; }
+.plan-stage { grid-template-rows: auto minmax(0, 1fr) auto; }
+.plan-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.plan-head h2 { margin: 0; font-size: 18px; }
+.plan-code { padding: 2px 7px; border-radius: 6px; background: var(--bg); color: var(--muted); font-size: 12px; font-weight: 800; }
+.plan-tag { padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--muted); font-size: 12px; box-shadow: inset 0 0 0 1px var(--line); }
+.plan-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-left: auto; color: var(--muted); font-size: 12px; }
+.plan-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+.sw.line { background: var(--t-line); } .sw.diag { background: var(--t-diag); } .sw.hole { background: var(--t-hole); } .sw.poly { background: var(--t-poly); }
+.sw.full { background: var(--tile); box-shadow: 0 0 0 1px var(--tile-line); } .sw.thin { background: #566174; }
+.plan-canvas { min-height: 0; display: grid; }
+.plan-canvas svg { width: 100%; height: 100%; }
+.plan-foot { min-height: 22px; display: flex; flex-wrap: wrap; gap: 8px; }
+.plan-canvas .floor { fill: #0e1319; }
+.plan-canvas .t-full { fill: var(--tile); stroke: var(--tile-line); }
+.plan-canvas .t-thin { fill: url(#hatch); stroke: var(--tile-line); }
+.plan-canvas .t-cut { stroke-width: 1.4; cursor: pointer; }
+.plan-canvas .t-cut.line { fill: rgba(90, 169, 255, .26); stroke: var(--t-line); } .plan-canvas .t-cut.diag { fill: rgba(181, 140, 255, .28); stroke: var(--t-diag); }
+.plan-canvas .t-cut.hole { fill: rgba(55, 200, 184, .26); stroke: var(--t-hole); } .plan-canvas .t-cut.poly { fill: rgba(240, 139, 180, .26); stroke: var(--t-poly); }
+.plan-canvas .t-cut.on { fill-opacity: .8; fill: var(--amber); stroke: #fff; }
+.plan-canvas .wall { fill: none; stroke: var(--wall); stroke-linejoin: miter; vector-effect: non-scaling-stroke; stroke-width: 3; }
+.plan-canvas .col { fill: #0a0d12; stroke: var(--wall); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.plan-canvas .col-x { stroke: #4a566a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.plan-canvas .door-gap { stroke: #0e1319; stroke-width: 5; vector-effect: non-scaling-stroke; }
+.plan-canvas .door { fill: none; stroke: #71809a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+.plan-canvas .dim line { stroke: #4a566a; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.plan-canvas .dim text { fill: var(--muted); font-weight: 600; text-anchor: middle; }
+.plan-canvas .pno { fill: #fff; font-weight: 700; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.plan-side { grid-template-rows: auto auto minmax(0, 1fr) auto auto; }
+.plan-opts { display: grid; gap: 6px; }
+.plan-field { display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 8px; }
+.plan-field > span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.plan-kpi { margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.plan-kpi div { padding: 6px 9px; border-radius: 9px; background: var(--bg); }
+.plan-kpi dt { color: var(--muted); font-size: 11px; }
+.plan-kpi dd { margin: 0; font-size: 16px; white-space: nowrap; font-weight: 800; font-variant-numeric: tabular-nums; }
+.plan-pieces { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; }
+.plan-piece-scroll { min-height: 0; overflow: auto; border-radius: 9px; background: var(--bg); }
+.plan-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.plan-table th { position: sticky; top: 0; background: var(--bg); color: var(--muted); font-weight: 700; text-align: left; padding: 6px 8px; }
+.plan-table td { padding: 6px 8px; border-top: 1px solid var(--line); cursor: pointer; }
+.plan-table td.none { color: var(--muted); cursor: default; }
+.plan-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.plan-table .id { font-weight: 800; }
+.plan-table tr.on td { background: rgba(242, 169, 59, .18); }
+.plan-pick { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 10px; }
+.plan-pick .order-tile { width: 84px; height: 84px; }
+.plan-pick .keep { fill: #f4ead3; }
+.plan-pick p { margin: 0; color: var(--muted); font-size: 13px; }
+/* 소재 탭 (12-17, 로컬 환경) */
+.mat-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.mat-label { font-weight: 600; }
+.mat-tabs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.mat-tab { padding: 8px 14px; border: 1px solid #b8c2cc; border-radius: 8px; background: #fff; font: inherit; cursor: pointer; }
+.mat-tab[aria-pressed="true"] { background: #1f4e79; color: #fff; border-color: #1f4e79; }
+.mat-note { margin: 4px 0 8px; font-size: 0.9em; color: #556; }
+
+/* 지그(젠가) 블록 표시 (12-17, 로컬 환경) */
+#board .jig-block { fill: #c9a26b; stroke: #7a5a2e; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+#board .jig-edge { stroke: #e5484d; stroke-width: 4; vector-effect: non-scaling-stroke; }
+
+/* 동작 탭 (재단 / 공중 테스트, 12-17 로컬 환경) */
+.air-note[hidden] { display: none; }
+.mat-tab[data-run="air"][aria-pressed="true"] { background: #b7791f; border-color: #b7791f; color: #fff; }
+.mat-tab { color: #1c2733; }   /* 안 고른 탭 글자가 흰 바탕에 묻히지 않게 */
+.mat-tab[aria-pressed="true"] { color: #fff; }
+
+/* 집어 옮기기 버튼 (12-17 로컬 환경) */
+.mat-tab:disabled { opacity: 0.5; cursor: not-allowed; }
+.pick-go[aria-pressed="true"] { background: #c2410c; border-color: #c2410c; color: #fff; }
+
+/* 작업 순서 (12-17 로컬 환경) */
+.mat-row-tabs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+/* 12-19 사용자 "UI부분 옆에 정리, 자동 공정을 대기열에 추가 없애고 겹친거 다 수정":
+   오른쪽 칸 내용이 화면보다 길어 대기열이 0 높이로 눌리고(머리 줄이 아래 줄에 겹침) 작업 시작이 비상정지 줄로 밀려났다.
+   → 칸 안에서만 스크롤, 항목은 눌리지 않게, 대기열은 최소 높이를 둔다. 자동 공정(고정 선) 줄은 숨긴다(작업 시작이 대기열 선으로 자동 공정을 함) */
+.controls { overflow-y: auto; overflow-x: hidden; padding-right: 4px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+.controls > * { flex-shrink: 0; }
+.controls > .queue { flex: 1 0 150px; min-height: 150px; }
+.queue-head { align-items: center; gap: 6px; flex-wrap: wrap; }
+.queue-head h2 { white-space: nowrap; }
+.screen-reset-btn { height: 28px; padding: 0 10px; white-space: nowrap; }
+.mat-row:has(#task-go), #task-note { display: none; }
+.controls .mat-row { margin-top: 2px; flex-wrap: wrap; }
+.controls .mat-label { flex: 0 0 64px; white-space: nowrap; }
+.controls .mat-note { margin: 0 0 2px; font-size: 12px; line-height: 1.35; }
+.controls .mat-note:empty { display: none; }
+.controls .start { margin-top: 6px; position: sticky; bottom: 0; flex-shrink: 0; }
+/* 12-19 배포판: 시험용 기능 숨김 (공중 테스트 탭·임시 안내, 점 1에서 집어 옮기기, 고정 선 자동 공정) */
+.mat-row:has(#run-tabs), .mat-row:has(#pick-go), #pick-note, #air-note, .air-note { display: none !important; }
+.stages li.pending { border-style: solid; opacity: 1; }
+.stages li.pending small { display: none; }
+/* 12-19 시작·정지·재개 버튼 */
+.controls .run-ctl { display: grid; grid-template-columns: 1fr 84px 84px; gap: 6px; margin-top: auto; position: sticky; bottom: 0; background: var(--bg); padding-top: 6px; }
+.controls .run-ctl .start { margin-top: 0; position: static; }
+.ctl-btn { min-height: 54px; border: 0; border-radius: 12px; font-size: 18px; font-weight: 800; }
+.ctl-btn.pause { background: #f2c230; color: #1d1600; }
+.ctl-btn.resume { background: var(--blue); color: #fff; }
+.ctl-btn:disabled { background: var(--panel-2); color: var(--muted); }
+.start.cancel:not(:disabled) { background: #d9363e; color: #fff; }
+/* 12-19 주문서 ③ 정지·재개·비상정지 */
+.run-foot .ctl-btn { min-height: 54px; padding: 0 18px; }
+.ctl-btn.order-estop { background: #d9363e; color: #fff; }

@@ -15,6 +15,7 @@
       <a class="nav-btn" href="{{ url_for('operator_logs') }}">로그 페이지</a>
       <a class="nav-btn robot-nav" href="{{ url_for('robot_pose_page') }}">로봇 상태</a>
       <a class="nav-btn order-nav" href="{{ url_for('order_page') }}">주문서</a>
+      <a class="nav-btn plan-nav" href="{{ url_for('plan_page') }}">시공 계획</a>
       <div class="gripper-box" role="group" aria-label="그리퍼">
         <span>그리퍼</span>
         <button type="button" class="grip-btn" data-grip="close">닫기</button>
@@ -65,20 +66,40 @@
         <header class="queue-head">
           <h2 id="queue-title">작업 대기열</h2>
           <span id="queue-count" class="queue-count">0개</span>
+          <button id="queue-clear-done" class="screen-reset-btn" type="button" title="완료된 작업만 대기열에서 빼요. 기록은 안 지워요." disabled>끝난 것 지우기</button>
+          <button id="queue-reset" class="screen-reset-btn" type="button" title="대기열과 점 입력을 비워요. 기록(DB·로그)은 안 지워요.">화면 초기화</button>
         </header>
         <ol id="queue-list" class="queue-list"></ol>
         <p id="queue-empty" class="queue-empty">두 점을 입력하고 "대기열에 추가"를 누르세요.</p>
       </section>
 
       {% if air_only %}<p class="air-note">임시: 공중 경로만 확인해요 (자르지 않음 · 지그 윗면 위 {{ air_height }} mm). 지그 위에 판을 올리지 마세요.</p>{% endif %}
-      <button id="start" class="start" type="button" disabled>작업 시작</button>
+      <!-- 12-19 배포판: 시험용(공중 테스트·점 1 옮기기·고정 선 자동 공정)은 숨김. JS가 찾으므로 요소는 남겨 둔다 -->
+      <div class="mat-row" hidden><span class="mat-label">동작</span><span id="run-tabs" class="mat-tabs" role="group" aria-label="동작"><button type="button" class="mat-tab" data-run="cut" aria-pressed="true">재단</button><button type="button" class="mat-tab" data-run="air" aria-pressed="false">공중 테스트</button></span></div>
+      <p id="air-note" class="air-note test-only" hidden></p>
+      <div class="mat-row" hidden><span class="mat-label">옮기기</span><button id="pick-go" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>점 1에서 집어 옮기기</button></div>
+      <p id="pick-note" class="mat-note" hidden></p>
+      <!-- 12-19 사용자: 자동 공정(고정 선) 대기열 추가 버튼 없앰. JS가 찾으므로 요소는 숨겨 둔다 -->
+      <div class="mat-row" hidden><span class="mat-label">자동 공정</span><button id="task-go" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>자동 공정 (고정 선 2개)</button></div>
+      <p id="task-note" class="mat-note" hidden></p>
+      <!-- 12-18 공구 제자리: 쥔 커터칼·흡착 홀더를 보관 자리에 내려놓기만 (auto_process --put-tool) -->
+      <div class="mat-row"><span class="mat-label">공구</span><button id="tool-put" class="mat-tab pick-go" type="button" aria-pressed="false" disabled>쥔 공구 제자리에 놓기</button></div>
+      <p id="tool-note" class="mat-note">쥔 공구 확인 중…</p>
+      <div class="mat-row"><span class="mat-label">소재</span><span id="mat-tabs" class="mat-tabs" role="group" aria-label="소재"></span></div>
+      <p id="mat-note" class="mat-note"></p>
+      <div class="run-ctl">
+        <button id="start" class="start" type="button" disabled>작업 시작</button>
+        <!-- 12-19 사용자: 시작·재개·정지 따로. 정지 = 지금 선(단계)을 마치고 칼을 든 채 기다림, 재개 = 다음 선부터 이어 감 -->
+        <button id="pause" class="ctl-btn pause" type="button" disabled>정지</button>
+        <button id="resume" class="ctl-btn resume" type="button" disabled>재개</button>
+      </div>
     </aside>
 
     <footer class="bottom">
       <ol class="stages" aria-label="진행 과정">
         <li data-stage="ready">준비</li>
         <li data-stage="cutting">재단</li>
-        <li data-stage="moving" class="pending" title="옮기기 기능은 준비 중이에요">옮기기 <small>준비 중</small></li>
+        <li data-stage="moving" class="pending" >옮기기</li>
         <li data-stage="done">완료</li>
         <li data-stage="aborted" class="abort">중단</li>
       </ol>

@@ -1,77 +1,176 @@
-# D-4 격자 재단 로봇
+# 비전리스 타일 재단 자동화 시스템
+> **팀명:** LINK
+> **팀원:** 김태겸_권민석_김주환_전용현
 
-두산 M0609 협동로봇과 OnRobot RG2 그리퍼를 ROS 2 Jazzy로 제어하는 D-4 팀 프로젝트입니다. 작업자가 화면(HMI)에서 칸 수와 치수를 입력하면 로봇이 고정된 판재를 격자로 재단합니다.
+카메라 없이(비전리스) 지그 좌표와 힘 센서만으로 바닥 타일(폼보드·데코타일)을 자르는 두산 M0609 협동로봇 재단 셀입니다.
+작업자가 태블릿에서 시공 계획·주문서로 자를 조각을 고르면, 로봇이 **자재 집기 → 지그에 놓기 → 칼날 그리퍼로 재단 → 흡착 그리퍼로 조각 옮기기**를 자동으로 수행하고 결과를 DB에 기록합니다.
 
-## MVP
+---
 
-A3 커팅매트 위의 판재 한 장을 50 × 50 mm 칸의 3 × 3 격자로 재단하고, 각 칸의 실제 치수를 측정합니다.
+## 1. 🎨 시스템 설계 및 플로우 차트
 
-구현 순서는 공구·판재 고정 → 직선 한 줄 재단 → 작업 좌표계 검증 → 격자 재단 → HMI 연결입니다. 한 줄 재단의 통과 기준은 공구가 밀리지 않고 테스트 선이 끝까지 잘리는 것입니다.
+### 1-1. 시스템 설계도 (System Architecture)
+<p align="center">
+  <img src="./images/system_design.png" alt="시스템 설계도" width="800">
+</p>
 
-## 시스템 구조
+* *설명: 태블릿 브라우저가 실행 PC의 Flask 웹 서버(`web/`)에 HTTP로 접속합니다. 웹 서버는 작업을 SQLite에 저장하고 로봇 스크립트(`safe_arm/`)를 실행합니다. 스크립트는 ROS 2로 두산 드라이버에 이동·힘 제어를 요청하고, 드라이버가 이더넷으로 M0609 제어기에 전달합니다. 웹 서버의 `robot_monitor.py`는 관절·위치·힘·알람 토픽을 구독해 화면에 보여 줍니다.*
 
-`HMI → rosbridge → ROS 2 백엔드 → doosan-robot2 → M0609`
+### 1-2. 플로우 차트 (Flow Chart)
+<p align="center">
+  <img src="./images/flow_chart.png" alt="플로우 차트" width="520">
+</p>
 
-- HMI는 격자 조건 입력, 작업 시작·중지 요청, 진행 표시를 담당합니다.
-- ROS 2 백엔드는 입력 검증, 절단 경로 생성, 작업 실행, 오류 처리와 실험 기록을 담당합니다.
-- 로봇 이동, 힘 제어, 위치·힘 조회에는 설치된 버전에 맞는 두산 공식 DSR API를 우선 사용합니다. 비상정지는 교육장의 기존 PLC가 담당합니다.
+* *설명: 작업 시작부터 자동 공정(자재 놓기 → 재단 → 공구 교체 → 조각 옮기기 → 홈) 그리고 결과 기록까지의 흐름입니다. 투입 소재가 없으면 중단하고, 힘 한계에 걸리면 칼을 들고 멈췄다가 작업자가 [재개]를 누르면 이어서 자릅니다.*
 
-## 실물 검증 항목
+> 그림 원본: `images/system_design.dot`, `images/flow_chart.dot` (Graphviz: `dot -Tpng images/flow_chart.dot -o images/flow_chart.png`)
 
-2026-12-11 기획 자료 기준으로 직선 한 줄 재단이 첫 실물 검증 단계입니다. 칼끝 TCP, 재료별 재단 조건과 비상정지 후 그리퍼 상태는 현장 확인 항목입니다.
-
-실험마다 재료, 실험 조건, 사용한 Git 커밋, 선별 절단 성공 여부, 칸 치수 오차를 기록합니다. 모의 실행 결과와 실물 측정 결과를 구분해 기록합니다.
-
-## 저장소 시작하기
-
-```bash
-git clone https://github.com/wjsdydgus369-blip/m0609_d4.git
-cd m0609_d4
+### 폴더 구조
+```
+m0609_d4/
+├── README.md · requirements.txt
+├── images/                 시스템 설계도 · 플로우 차트
+├── web/                    Flask 웹 서버 (작업 HMI · 개발자 페이지 · SQLite DB)
+├── safe_arm/               로봇 제어 코드
+│   ├── safe_arm.sh         통합 실행 파일 (드라이버 · 점검 · 웹 · 정지 · 홈 …)
+│   ├── config.env          PC마다 다른 값 (로봇 IP, ROS 도메인 등)
+│   └── arm/src/cutter/     재단(line_cut.py) · 자동 공정(test/auto_process.py) · 가짜 로봇 시험(arm/sim)
+└── docs/                   12-19 변경 정리(docs/1219), 화면 시안
 ```
 
-실습 코드는 [팀원별 작업 폴더](https://github.com/wjsdydgus369-blip/m0609_d4/tree/main/src/basic)에서 관리합니다. 프로젝트 패키지가 등록되면 팀 공용 빌드·실행 명령을 이곳에 추가합니다.
+---
 
-## 관련 문서
+## 2. 🖥️ 운영체제 환경 (OS Environment)
+이 프로젝트는 다음 환경에서 개발하고 실기 시험했습니다. 다른 버전은 확인하지 않았습니다.
 
-- [프로젝트 범위와 통과 기준](#mvp)
-- [시스템 설계 요약](#시스템-구조)
-- [실물 검증과 기록 항목](#실물-검증-항목)
-- [D-4 팀 프로젝트 노션](https://app.notion.com/p/D-4-430f32f8c6b480949638ff2e06a65865)
+* **OS:** Ubuntu 24.04 LTS
+* **ROS Version:** ROS 2 Jazzy
+* **Language:** Python 3.12 (ROS 2 시스템 파이썬), JavaScript (웹 화면)
+* **Web:** Flask 3 + SQLite
+* **IDE:** VS Code
+* **브라우저(HMI):** 갤럭시 탭 S7+ 가로 화면 기준
 
+---
 
-## 팀 작업과 Pull Request
+## 3. 🛠️ 사용 장비 목록 (Hardware List)
 
-### 1. 본인 브랜치에서 작업하기
+| 장비명 (Model) | 수량 | 비고 |
+|:---:|:---:|:---|
+| Doosan Robotics M0609 협동로봇 + 제어기 | 1 | 이더넷 `192.168.1.100:12345` |
+| 티칭패드 (Teach Pendant) | 1 | 공구 `Tool Weight` · TCP `knife_tmp` 선택, 비상정지 |
+| OnRobot RG2 그리퍼 | 1 | 칼날 그리퍼 · 흡착 그리퍼를 바꿔 쥠 |
+| 칼날 그리퍼 | 1 | 타일 재단 |
+| 흡착 그리퍼 | 1 | 자재 · 잘린 조각 옮기기 |
+| 재단 지그 + 커팅매트 | 1 | 150 × 150 mm 타일 고정 |
+| 소재 공급대 | 1 | 자재를 세워 두는 곳 |
+| 갤럭시 탭 S7+ | 1 | 작업자 HMI (웹 브라우저) |
+| 노트북 PC (Ubuntu 24.04) | 1 | 웹 서버 · 로봇 스크립트 · 두산 드라이버 실행 |
 
-저장소 폴더에서 실행합니다. 아래는 `younghyun` 예시입니다. 다른 팀원은 `juhwan`, `taekyum`, `minseok` 중 본인 브랜치 이름을 사용합니다.
+---
 
+## 4. 📦 의존성 (Dependencies)
+프로젝트 실행에 필요한 소프트웨어입니다. Python 패키지는 [`requirements.txt`](requirements.txt)에 있습니다.
+
+* **ROS 2 Jazzy** (`ros-jazzy-desktop`) — `rclpy`, `sensor_msgs`, `std_msgs`
+* **두산 드라이버 워크스페이스** (`ws_dsr`, RG2 포함) — `m0609_rg2_bringup`, `dsr_msgs2`, `DSR_ROBOT2`
+* **Python (시스템 파이썬, apt로 설치)**
+  * Flask 3.0.2 (`python3-flask`)
+  * pymodbus 3.6.9 (`python3-pymodbus`)
+  * numpy 1.26.4 (`python3-numpy`)
+* **선택:** ortools 9.15.6755 — 재단 순서 최적화. 없으면 최근접 + 2-opt 계산만 씁니다.
+
+> Ubuntu 24.04는 시스템 파이썬에 `pip install`을 막기 때문에(PEP 668) 위 패키지는 apt로 설치합니다. ROS 2가 시스템 파이썬을 쓰므로 웹 서버도 같은 파이썬으로 실행합니다.
+
+---
+
+## 5. ▶️ 실행 순서 (Usage Guide)
+처음 받은 PC 기준입니다. 터미널 명령어를 순서대로 입력하세요.
+
+### Step 0. 설치 (PC마다 처음 한 번)
+**① ROS 2 Jazzy**: [공식 설치 안내](https://docs.ros.org/en/jazzy/Installation/Ubuntu-Install-Debs.html)대로 `ros-jazzy-desktop`을 설치합니다.
+
+**② Python 패키지와 드라이버 빌드 도구**
 ```bash
-git fetch origin
-git switch younghyun
-git pull --ff-only
+sudo apt update
+sudo apt install git python3-flask python3-pymodbus python3-numpy python3-venv \
+  libpoco-dev ros-jazzy-joint-state-publisher-gui ros-jazzy-xacro \
+  ros-jazzy-hardware-interface ros-jazzy-ros2-control ros-jazzy-ros2-controllers
 ```
 
-### 2. 수정한 파일을 커밋하고 푸시하기
-
-아래는 `src/basic/younghyun/`에서 작업한 예시입니다. `git status`로 수정한 파일을 확인하고, 공동 파일을 수정했다면 해당 파일 경로도 지정합니다.
-
+**③ 두산 드라이버 워크스페이스 (RG2 포함)**
 ```bash
-git status
-git add src/basic/younghyun/
-git diff --cached
-git commit -m "변경 내용 요약"
-git push -u origin younghyun
+mkdir -p ~/ws_cobot_pjt/ws_dsr/src && cd ~/ws_cobot_pjt/ws_dsr/src
+git clone https://github.com/ahnisinc/cobot_rg2
+cd ~/ws_cobot_pjt/ws_dsr
+rosdep install -r --from-paths src --ignore-src --rosdistro jazzy -y
+source /opt/ros/jazzy/setup.bash && colcon build
 ```
 
-### 3. `main`으로 PR 보내기
-
-1. GitHub 저장소에서 **Pull requests → New pull request**를 누릅니다.
-2. **base**는 `main`, **compare**는 본인 브랜치(예: `younghyun`)로 선택합니다.
-3. **Files changed**에서 변경 사항을 확인하고, 변경 이유와 테스트 결과를 적은 뒤 **Create pull request**를 누릅니다.
-4. 팀 리뷰와 빌드 확인을 마친 PR부터 `main`으로 병합합니다.
-
-GitHub CLI(`gh`)로 로그인한 환경에서는 브라우저 대신 아래 명령으로 PR을 열 수 있습니다.
-
+**④ 이 저장소 받기와 PC 설정**
 ```bash
-gh pr create --base main --head younghyun
+git clone https://github.com/wjsdydgus369-blip/m0609_d4.git ~/m0609_d4
+cd ~/m0609_d4/safe_arm
+chmod +x safe_arm.sh
+./safe_arm.sh setup      # ROS 경로 · 드라이버 경로 · 로봇 IP · ROS_DOMAIN_ID 등을 물어보고 config.env에 저장
 ```
+* 로봇과 연결하는 유선 랜은 로봇 제어기(`192.168.1.100`)와 같은 대역으로 설정합니다.
+* 같은 망에 다른 조가 있으면 `ROS_DOMAIN_ID`를 다르게 합니다. 디스커버리 서버를 쓰지 않으면 `DISCOVERY_SERVER`는 비워 둡니다.
+* **재단 기록 전송 주소 (꼭 확인):** 로봇 스크립트는 재단이 끝날 때마다 기록을 웹 서버로 보냅니다(`POST /api/robot/runs`). 주소는 `safe_arm/arm/src/cutter/cutter/logic/params.py`의 `WEB_URL`이며, 기본값 `http://172.24.1.190:5000`은 **개발 당시 교육장 서버 주소**입니다. 새 환경에서는 기록을 받을 자기 서버 주소로 바꾸거나, 보내지 않으려면 빈 글자(`WEB_URL = ""`)로 바꾸세요. 가짜 로봇 시험(`./safe_arm.sh sim-test`)도 이 주소로 기록을 보냅니다. 보내지 못한 기록은 `logs/cut_log.db`에 남고 재단은 그대로 진행됩니다(한 번에 최대 `PUSH_TIMEOUT_S` = 3초 대기).
+
+**⑤ (선택) 재단 순서 최적화용 OR-Tools**
+```bash
+cd ~/m0609_d4/safe_arm
+python3 -m venv .venv_order && .venv_order/bin/pip install ortools==9.15.6755
+```
+
+### Step 1. 로봇 초기화 — 드라이버 실행 (터미널 1, 켜 둔 채로)
+로봇 제어기 전원을 켜고 부팅이 끝난 뒤 실행합니다.
+```bash
+cd ~/m0609_d4/safe_arm
+./safe_arm.sh driver real        # 실제 로봇 (에뮬레이터는 driver virtual)
+```
+
+### Step 2. 티칭패드에서 공구 · TCP 선택
+티칭패드에서 공구 **`Tool Weight`**, TCP **`knife_tmp`**를 선택합니다. 드라이버를 다시 켜면 선택이 풀리므로 다시 선택합니다. 다르면 스크립트가 움직이지 않고 끝냅니다.
+
+### Step 3. 연결 점검 (로봇은 움직이지 않음)
+```bash
+cd ~/m0609_d4/safe_arm
+./safe_arm.sh check              # 드라이버 · 로봇 응답 · 공구 · TCP · 현재 위치
+```
+
+### Step 4. 웹 서버 실행 (터미널 2, 켜 둔 채로)
+```bash
+cd ~/m0609_d4/safe_arm
+./safe_arm.sh web ../web 5000    # 태블릿 접속 주소를 출력함
+```
+* 처음 켜면 `web/instance/cutting.db`가 **빈 DB**로 자동 생성됩니다(소재 기준값 2줄만 `materials.py`에서 채움).
+
+### Step 5. 태블릿에서 작업
+태블릿 브라우저로 Step 4에서 출력된 주소 `http://<PC IP>:5000/hmi`에 접속합니다.
+
+1. **시공 계획** (`/hmi/plan`): 방을 고르고 미리보기 → 자를 조각을 골라 "주문서로 보내기"
+2. **주문서** (`/hmi/order`): ① 주문 넣기 → ② 주문서 확인 → ③ 기계 작업에서 타일마다 작업 시작
+3. 또는 **작업 페이지** (`/hmi`): 두 점을 입력해 대기열에 넣고 [작업 시작]
+4. 작업 중: [정지] / [재개] = 그 자리에서 멈추고 이어 감, [취소] · [비상정지] = 칼을 곧게 들고 홈으로
+5. 결과: 주문서 ③에서 관통 · 밀림 · 품질을 입력하고, 개발자 페이지(`/analysis`)에서 재단 기록 · 힘 그래프 · 분석을 봅니다.
+
+### 정지 · 복구
+```bash
+./safe_arm.sh stop               # 지금 동작 정지 (move_stop)
+./safe_arm.sh home               # 칼을 천천히 들고 홈 자세로
+./safe_arm.sh kick-ack           # 킥백으로 멈춘 뒤 칼 · 자재 · 고정을 확인했으면 잠금 해제
+```
+사람 충돌 보호는 로봇 자체 기능과 티칭패드 비상정지가 맡습니다.
+
+### 로봇 없이 확인하기
+```bash
+cd ~/m0609_d4/web && python3 -m flask --app app run      # 웹 화면만 보기: http://127.0.0.1:5000/hmi
+```
+
+---
+
+## 참고 문서
+* 로봇 제어 코드 상세: [`safe_arm/README.md`](safe_arm/README.md)
+* 웹 서버 · DB 구조: [`web/README.md`](web/README.md), [`web/schema.sql`](web/schema.sql)
+* 12-18 ~ 12-19 변경 정리: [`docs/1219/README.md`](docs/1219/README.md)

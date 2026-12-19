@@ -257,12 +257,50 @@ button:disabled { cursor: not-allowed; opacity: .55; }
 .chart .tune-best { fill: none; stroke: var(--amber); stroke-width: 2; }
 .chart .tune-start { stroke: var(--muted); stroke-width: 1; }
 .chart .tune-hit { fill: transparent; cursor: default; }
-.legend .dot { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 50%; }
-.legend .dot.ok { background: #338ced; }
-.legend .dot.bad { border: 2px solid #8b98a5; }
-.legend .dot.wait { border: 1.5px dashed #8b98a5; }
+#view-tuning .legend .dot { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border-radius: 50%; }
+#view-tuning .legend .dot.ok { background: #338ced; }
+#view-tuning .legend .dot.bad { border: 2px solid #8b98a5; }
+#view-tuning .legend .dot.wait { border: 1.5px dashed #8b98a5; }
 .legend .dot.best { border: 2px solid var(--amber); }
 #tune-trials tr.best td { background: #1d3550; }
 .grip-row { display: flex; gap: 8px; margin: 10px 0 4px; }
 .grip-row .ghost { height: 34px; padding: 0 14px; font-size: 13px; }
 #rec-travel-sheet { margin-bottom: 14px; }
+
+/* 데이터 분석 · 조건별 비교 (12-16) */
+.cmp-dir .dir { font-size: 16px; font-weight: 800; }
+.cmp-dir tr.empty td { color: var(--muted); }
+.cmp-dir .progress { min-width: 140px; }
+.cmp-through { display: grid; grid-template-columns: 160px minmax(260px, 360px) 1fr; gap: 16px; align-items: start; }
+.cmp-matrix td { font-size: 16px; font-weight: 800; }
+.cmp-matrix td.ok { color: var(--green); }
+.cmp-matrix td.bad { color: var(--red); }
+.cmp-miss b { display: block; margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.cmp-miss li.none { color: var(--muted); }
+
+/* 데이터 분석 · 소재 · 속도 / 칼날 / 매트 높이 / 재단선 지도 (12-16) */
+.cmp-mat td, .cmp-mat th { white-space: nowrap; }
+.chart.scatter { height: 240px; }
+.chart .pt { fill: var(--blue); stroke: var(--panel); stroke-width: 2; }
+.chart .pt.on { r: 6; }
+.chart .trend { stroke: var(--amber); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.map-row { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 20px; align-items: start; }
+.line-map { display: block; width: 100%; aspect-ratio: 1; }
+.line-map .map-tile { fill: #2a2418; stroke: var(--muted); stroke-width: .5; }
+.line-map .map-grid { stroke: rgba(255, 255, 255, .08); stroke-width: .3; }
+.line-map .map-label { fill: var(--muted); font-size: 5px; }
+.line-map .map-line { stroke-width: 1.4; stroke-linecap: round; }
+.line-map .map-line.completed { stroke: var(--green); opacity: .45; }
+.line-map .map-line.failed { stroke: var(--red); stroke-width: 2; }
+.line-map .map-line.aborted { stroke: var(--amber); stroke-width: 2; }
+.line-map .map-line:hover { opacity: 1; stroke-width: 3; }
+.map-side .legend { margin-top: 0; }
+
+/* 데이터 분석 페이지 나눔 (12-16): 메뉴 묶음 제목 + 하위 메뉴, 페이지 머리 */
+.menu-group { display: flex; align-items: center; gap: 10px; margin: 8px 0 2px; padding: 0 12px; color: var(--muted); font-size: 12px; font-weight: 800; }
+.menu-group svg { width: 17px; height: 17px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; }
+.menu.sub { height: 32px; padding-left: 39px; font-size: 13px; }
+.ana-page { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; }
+.ana-page-title { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
+.ana-page .note { margin: 0; }
+.supply-note { margin: 0 0 8px; color: var(--muted); font-size: 11px; }

@@ -1,0 +1,46 @@
+digraph F {
+  graph [rankdir=TB, fontname="Noto Sans CJK KR", fontsize=20, bgcolor="white", pad=0.4, nodesep=0.4, ranksep=0.42, splines=ortho, forcelabels=true,
+         label="비전리스 타일 재단 자동화 시스템 — 작업 플로우 차트", labelloc=t];
+  node [shape=box, style="rounded,filled", fontname="Noto Sans CJK KR", fontsize=13, fillcolor="#FFFFFF", color="#5B6B7F", penwidth=1.4, margin="0.18,0.08", width=3.6];
+  edge [fontname="Noto Sans CJK KR", fontsize=11, color="#5B6B7F", penwidth=1.4];
+
+  start [label="시작: 로봇·드라이버·웹 서버 켜기\n티칭패드에서 TCP·공구 선택", shape=box, style="rounded,filled", fillcolor="#EEF3FA"];
+  input [label="작업자 태블릿\n시공 계획에서 조각 고르기 → 주문서\n또는 작업 페이지에서 재단선 입력"];
+  start_btn [label="작업 시작 (작업 페이지 대기열 / 주문서 ③ 타일)"];
+  srv [label="웹 서버: 작업 묶음·재단선 DB 저장\n지그 판단 (못 자르는 선 거부, 짧은 선 건너뜀)"];
+  prep [label="① 준비: 쥔 공구 판단"];
+  q_tool [label="쥔 공구를\n알 수 있나?", shape=diamond, style="filled", fillcolor="#FFF8E1", width=2.6];
+  stop_unknown [label="움직이지 않고 끝냄\n(화면에 이유 표시)", fillcolor="#FDECEA"];
+  pad1 [label="② 흡착 그리퍼 집기"];
+  mat [label="③ 공급대에서 자재 집어 지그에 놓기"];
+  knife [label="④ 흡착 그리퍼 보관 → 칼날 그리퍼 집기"];
+  cut [label="⑤ 재단선 k / N 자르기 (line_cut.py)\n첫 선: 투입 소재 확인\n힘 한계면 칼 들고 정지 → [재개]하면 이어 자르기"];
+  q_mat [label="소재가\n있나?", shape=diamond, style="filled", fillcolor="#FFF8E1", width=2.2];
+  abort [label="중단 → 쥔 공구 정리 → 홈\n\"투입 소재 없음\" 알림", fillcolor="#FDECEA"];
+  q_fail [label="선 실패?", shape=diamond, style="filled", fillcolor="#FFF8E1", width=2.2];
+  retry [label="같은 선 1번 다시\n그래도 실패면 건너뜀"];
+  q_more [label="남은 선?", shape=diamond, style="filled", fillcolor="#FFF8E1", width=2.2];
+  swap [label="⑥ 칼날 그리퍼 보관 → 흡착 그리퍼 집기"];
+  move [label="⑦ 조각 k / N 옮기기 (쓸 조각·버릴 조각)\n조각이 없으면 건너뜀"];
+  park [label="⑧ 흡착 그리퍼 보관 → ⑨ 홈"];
+  rec [label="결과 기록 (재단선·패스·힘·이벤트 → SQLite)\n작업자: 주문서 ③에서 결과 입력"];
+  done [label="다음 타일 / 끝", fillcolor="#EEF3FA"];
+  side [label="언제든지: [정지]·[재개] 버튼 = 그 자리에서 멈추고 이어 감\n[취소]·[비상정지] = 정지 → 칼 곧게 들기 → 홈\n티칭패드 비상정지 = 로봇 제어기가 즉시 정지", shape=note, fillcolor="#F4F6F8", width=5];
+
+  start -> input -> start_btn -> srv -> prep -> q_tool;
+  q_tool -> stop_unknown [xlabel="아니오"];
+  q_tool -> pad1 [xlabel="예"];
+  pad1 -> mat -> knife -> cut -> q_mat;
+  q_mat -> abort [xlabel="없음"];
+  q_mat -> q_fail [xlabel="있음"];
+  q_fail -> retry [xlabel="예"];
+  retry -> q_more;
+  q_fail -> q_more [xlabel="아니오"];
+  q_more -> cut [xlabel="예", constraint=false];
+  q_more -> swap [xlabel="아니오"];
+  swap -> move -> park -> rec -> done;
+  {rank=same; q_tool; stop_unknown}
+  {rank=same; q_mat; abort}
+  {rank=same; q_fail; retry}
+  done -> side [style=invis];
+}
