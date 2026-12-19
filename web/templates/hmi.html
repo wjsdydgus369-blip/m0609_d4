@@ -87,7 +87,12 @@
       <p id="tool-note" class="mat-note">쥔 공구 확인 중…</p>
       <div class="mat-row"><span class="mat-label">소재</span><span id="mat-tabs" class="mat-tabs" role="group" aria-label="소재"></span></div>
       <p id="mat-note" class="mat-note"></p>
-      <button id="start" class="start" type="button" disabled>작업 시작</button>
+      <div class="run-ctl">
+        <button id="start" class="start" type="button" disabled>작업 시작</button>
+        <!-- 12-19 사용자: 시작·재개·정지 따로. 정지 = 지금 선(단계)을 마치고 칼을 든 채 기다림, 재개 = 다음 선부터 이어 감 -->
+        <button id="pause" class="ctl-btn pause" type="button" disabled>정지</button>
+        <button id="resume" class="ctl-btn resume" type="button" disabled>재개</button>
+      </div>
     </aside>
 
     <footer class="bottom">

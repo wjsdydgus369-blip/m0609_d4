@@ -348,6 +348,7 @@ async function startJobs() {
     await runJobs();
   } finally {
     state.working = false;
+    setPaused(false, false);
     render();
   }
 }
@@ -424,6 +425,7 @@ async function runJobs() {
       while (result.state === "running") {
         await wait(1000);
         result = await api("/api/robot/follow-line");
+        setPaused(result.state === "running" && result.paused, result.state === "running" && result.task && !result.home);
         if (result.air) airRun = true;
         const stage = result.stage ? result.stage.text : null;
         if (stage !== job.stage) { for (const member of unit.members) member.stage = stage; render(); }
@@ -513,10 +515,36 @@ async function loadConfig() {
   render();
 }
 
+// 12-19 정지·재개: 정지를 누르면 지금 선(단계)을 끝까지 하고 칼을 공중으로 든 채 기다린다. 재개를 누르면 다음 선부터 이어 간다.
+let paused = false;
+function setPaused(isPaused, canPause) {
+  paused = !!isPaused;
+  byId("pause").disabled = !canPause || paused;
+  byId("resume").disabled = !paused;
+  byId("pause").textContent = paused ? "정지됨" : "정지";
+}
+async function pauseTask() {
+  try {
+    await api("/api/robot/pause", { method: "POST" });
+    setPaused(true, true);
+    showMessage("정지: 지금 하는 선(단계)을 마치면 칼을 들어 올리고 멈춰요. 재개를 누르면 다음 선부터 이어 가요.", "warn");
+  } catch (error) { showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad"); }
+}
+async function resumeTask() {
+  try {
+    await api("/api/robot/resume", { method: "POST" });
+    setPaused(false, true);
+    showMessage("재개: 멈춘 다음 단계부터 이어 가요.");
+  } catch (error) { showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad"); }
+}
+byId("pause").addEventListener("click", pauseTask);
+byId("resume").addEventListener("click", resumeTask);
+
 async function emergencyStop() {
   try {
-    await api("/api/estop", { method: "POST" });
-    showMessage("로봇에 정지 신호를 보냈어요.", "bad");
+    const r = await api("/api/estop", { method: "POST" });
+    setPaused(false, false);
+    showMessage(r && r.homing ? "비상정지: 작업을 멈췄어요. 칼을 곧게 들어 올린 뒤 홈으로 가요(다시 누르면 그 자리에 멈춤)." : "로봇에 정지 신호를 보냈어요.", "bad");
   } catch (error) {
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", "bad");
   }

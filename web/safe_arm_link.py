@@ -82,7 +82,7 @@ def jig_hit(x1, y1, x2, y2):
             if hit:
                 return message
     return None
-STAGE = re.compile(r"^STAGE (준비|회전|하강|따라가기|집기|놓기|절단 \d+/\d+|툴 체인지|옮기기 \d+/\d+ (?:집기|놓기)[^:]*|패스 (\d+)/(\d+)):")   # 집기·놓기 = test/pick_place.py (12-17 로컬 환경)
+STAGE = re.compile(r"^STAGE (일시정지|재개|준비|회전|하강|따라가기|집기|놓기|절단 \d+/\d+|툴 체인지|옮기기 \d+/\d+ (?:집기|놓기)[^:]*|패스 (\d+)/(\d+)):")   # 집기·놓기 = test/pick_place.py (12-17 로컬 환경)
 
 bp = Blueprint("safe_arm_link", __name__)
 run = {"process": None, "log": None, "line": None, "line_id": None, "stopped": False}
@@ -341,6 +341,8 @@ def run_task():
         run["air"] = False
         run["pick"] = False
         run["task"] = True
+        run["home"] = False
+        PAUSE_FLAG.unlink(missing_ok=True)
         with open(run["log"], "w") as log:
             # 새 프로세스 묶음으로 띄운다 → 비상정지 때 자식 line_cut까지 같이 끝낸다(stop_script)
             run["process"] = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(LOG_DIR),
@@ -550,6 +552,44 @@ def current_line_id():
     return run["line_id"] if is_running() else None
 
 
+PAUSE_FLAG = LOG_DIR / "pause.flag"   # 12-19 정지·재개: auto_process가 단계 사이에서 이 파일을 보고 멈춘다
+HOME_SCRIPT = LOGIC_DIR / "home.py"
+
+
+@bp.post("/api/robot/pause")
+def pause_task():
+    """정지(12-19 사용자): 자동 공정이 지금 단계(선 하나 재단 등)를 마치면 공중으로 올리고 기다린다. 끌기 도중엔 그 선을 끝까지 자른 뒤 멈춤."""
+    if not (is_running() and run.get("task") and not run.get("home")):
+        abort(409, description="정지할 자동 공정이 돌고 있지 않아요.")
+    PAUSE_FLAG.write_text(json.dumps({"at": __import__("time").strftime("%Y-%m-%d %H:%M:%S")}))
+    return {"paused": True}
+
+
+@bp.post("/api/robot/resume")
+def resume_task():
+    """재개: 멈춘 다음 단계부터 이어 간다."""
+    had = PAUSE_FLAG.exists()
+    PAUSE_FLAG.unlink(missing_ok=True)
+    return {"resumed": had}
+
+
+def start_home_after_stop():
+    """비상정지 뒤 홈으로(12-19 사용자 "비상정지하면 작업정지하고 홈으로"): home.py = 지금 자세로 z를 AIR_Z까지 곧게 든 뒤 홈 자세로 천천히.
+    로봇이 대기 상태가 아니면(물리 비상정지·보호 정지) home.py가 움직이지 않고 끝난다. 이 홈 이동도 비상정지 버튼으로 멈출 수 있다."""
+    PAUSE_FLAG.unlink(missing_ok=True)
+    if not HOME_SCRIPT.is_file() or is_running():
+        return False
+    imp = [str(Path(p) / "lib/dsr_common2/imp") for p in os.environ.get("AMENT_PREFIX_PATH", "").split(os.pathsep) if p.endswith("dsr_common2")]
+    env = dict(os.environ, WEB_DIR=str(Path(__file__).resolve().parent), PYTHONPATH=os.pathsep.join(imp + [os.environ.get("PYTHONPATH", "")]))
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    run["log"] = LOG_DIR / f"home_web_{os.getpid()}_{len(list(LOG_DIR.glob('home_web_*.log'))) + 1:03d}.log"
+    run.update(line=None, line_id=None, stopped=True, air=False, pick=False, task=True, skipped=[], home=True)
+    with open(run["log"], "w") as log:
+        run["process"] = subprocess.Popen([sys.executable, "-u", str(HOME_SCRIPT)], stdout=log, stderr=subprocess.STDOUT, env=env,
+                                          cwd=str(LOG_DIR), start_new_session=True)
+    return True
+
+
 @bp.get("/api/robot/follow-line")
 def follow_line_status():
     if run["process"] is None:
@@ -559,7 +599,8 @@ def follow_line_status():
     state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
     return {"state": state, "line": run["line"], "line_id": run["line_id"], "lines": lines[-12:], "air": run.get("air", False),
             "pick": run.get("pick", False), "task": run.get("task", False), "skipped": run.get("skipped") or [],
-            "stage": current_stage(lines), "exit_code": code}
+            "stage": current_stage(lines), "exit_code": code,
+            "paused": PAUSE_FLAG.exists() and code is None, "home": run.get("home", False)}
 
 
 @bp.get("/api/robot/last-run")

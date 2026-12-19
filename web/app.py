@@ -943,19 +943,25 @@ def create_app():
         """화면 비상정지: 로봇에 정지(move_stop) → 실행 중인 로봇 스크립트 끝내기 → 한 번 더 정지.
         스크립트를 끝내는 사이에 나간 동작 명령까지 멈추려고 정지를 두 번 보낸다. 물리 비상정지를 대신하지 않는다."""
         from robot_monitor import monitor
-        from safe_arm_link import current_line_id, stop_script
+        from safe_arm_link import current_line_id, stop_script, start_home_after_stop, run as _run
         import records
         line_id = current_line_id()   # 끝내기 전에 어느 선이 돌고 있었는지 기억
+        was_home = bool(_run.get("home"))   # 홈 가는 중에 누르면 멈추기만 한다(다시 홈으로 가지 않음)
         first_ok, first_error = monitor.move_stop()
         script_stopped = stop_script()   # 진행 중이던 선은 지켜보는 스레드가 aborted로 기록한다
         second_ok, second_error = monitor.move_stop() if script_stopped else (first_ok, first_error)
+        # 12-19 사용자 "비상정지하면 작업정지하고 홈으로": 멈춘 뒤 1.5초 기다렸다가 칼을 곧게 들고 홈으로 (home.py)
+        homing = False
+        if (first_ok or second_ok) and not was_home and request.args.get("home", "1") != "0":
+            time.sleep(1.5)
+            homing = start_home_after_stop()
         records.add_event(app.config["DB_PATH"], "web", "estop_pressed", reason="operator",
                           success=first_ok or second_ok, stroke_pk=line_id,
                           detail={"script_stopped": script_stopped, "error": None if (first_ok or second_ok) else first_error})
         if not (first_ok or second_ok):
             done = " 실행 중이던 로봇 스크립트는 끝냈어요." if script_stopped else ""
             abort(503, description=f"로봇에 정지 신호를 보내지 못했어요({first_error}).{done} 물리 비상정지 버튼을 누르세요.")
-        return {"robot_stopped": True, "script_stopped": script_stopped}
+        return {"robot_stopped": True, "script_stopped": script_stopped, "homing": homing}
 
     @app.get("/health")
     def health():
