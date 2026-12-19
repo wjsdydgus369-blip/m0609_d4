@@ -1,41 +1,41 @@
 digraph G {
-  graph [rankdir=TB, fontname="Noto Sans CJK KR", fontsize=20, bgcolor="white", pad=0.4, nodesep=0.35, ranksep=0.95, newrank=true, splines=ortho, forcelabels=true,
+  graph [rankdir=TB, fontname="Noto Sans CJK KR", fontsize=20, bgcolor="white", pad=0.4, nodesep=0.4, ranksep=0.9, newrank=true, splines=ortho, forcelabels=true,
          label="비전리스 타일 재단 자동화 시스템 — 시스템 설계도", labelloc=t];
   node  [shape=box, style="rounded,filled", fontname="Noto Sans CJK KR", fontsize=13, fillcolor="#FFFFFF", color="#5B6B7F", penwidth=1.4, margin="0.18,0.10"];
   edge  [fontname="Noto Sans CJK KR", fontsize=11, color="#5B6B7F", penwidth=1.4];
 
   subgraph cluster_user {
-    label="사용자 장치 — 웹 브라우저 (재단 설정 · 작업 지시)"; style="rounded,filled"; fillcolor="#EEF3FA"; color="#2F6FCF"; fontsize=15;
-    tablet [label="태블릿 (갤럭시 탭 S7+)\n재단선 · 소재 설정, 시공 계획 · 주문서\n작업 시작 · 정지 · 재개 · 비상정지"];
-    laptop [label="PC (노트북)\n태블릿과 같은 작업 화면\n+ 개발자 페이지 (재단 기록 · 분석)"];
+    label="사용자 장치 — 웹 브라우저"; style="rounded,filled"; fillcolor="#EEF3FA"; color="#2F6FCF"; fontsize=15;
+    tablet [label="태블릿\n재단선 · 소재 설정, 시공 계획 · 주문서\n작업 시작 · 정지 · 재개 · 비상정지"];
+    laptop [label="PC\n태블릿과 같은 작업 화면\n+ 개발자 화면 (재단 기록 · 분석)"];
   }
 
   subgraph cluster_pc {
-    label="실행 PC — Ubuntu 24.04 · ROS 2 Jazzy · Python 3.12"; style="rounded,filled"; fillcolor="#F4F6F8"; color="#5B6B7F"; fontsize=15;
+    label="실행 PC — Ubuntu 24.04 · ROS 2 Jazzy"; style="rounded,filled"; fillcolor="#F4F6F8"; color="#5B6B7F"; fontsize=15;
     subgraph cluster_web {
-      label="web/ (Flask 웹 서버, 포트 5000)"; style="rounded,filled"; fillcolor="#FFFFFF"; color="#2F6FCF"; fontsize=13;
-      flask [label="app.py · safe_arm_link.py\n화면·API, 작업 묶음 저장, 지그 판단\n스크립트 실행·정지·재개"];
-      db    [label="SQLite\ninstance/cutting.db\n주문 · 재단선 · 힘 · 이벤트", shape=cylinder, fillcolor="#FFF8E1"];
-      mon   [label="robot_monitor.py (rclpy)\n관절 · 위치 · 힘 · 알람 구독"];
+      label="웹 서버"; style="rounded,filled"; fillcolor="#FFFFFF"; color="#2F6FCF"; fontsize=13;
+      flask [label="작업 관리\n화면 제공 · 작업 저장 · 지그 판단\n로봇 작업 실행 · 정지 · 재개"];
+      db    [label="데이터베이스\n주문 · 재단선 · 힘 · 이벤트 기록", shape=cylinder, fillcolor="#FFF8E1"];
+      mon   [label="로봇 상태 모니터\n관절 · 위치 · 힘 · 알람"];
     }
     subgraph cluster_arm {
-      label="safe_arm/ (로봇 제어 코드, ./safe_arm.sh)"; style="rounded,filled"; fillcolor="#FFFFFF"; color="#2F6FCF"; fontsize=13;
-      auto  [label="auto_process.py\n자동 공정: 자재 집어 지그에 놓기 → 재단 → 조각 옮기기\n(공구 무게 · TCP도 스크립트가 설정)"];
-      cut   [label="line_cut.py · cut_pass.py\n선 하나 재단 (힘 감시 · 정지/재개)"];
-      tools [label="material_grip.py (빈손 RG2로 자재 집기)\nhome.py · jig_check.py · order.py"];
-      logs  [label="logs/\n재단 CSV · cut_log.db · pause.flag", shape=cylinder, fillcolor="#FFF8E1"];
+      label="로봇 제어"; style="rounded,filled"; fillcolor="#FFFFFF"; color="#2F6FCF"; fontsize=13;
+      auto  [label="자동 공정\n자재 집어 지그에 놓기 → 재단 → 조각 옮기기\n공구 교체 · 공구 무게 · TCP 설정"];
+      cut   [label="재단\n선 하나 자르기 (힘 감시 · 정지 / 재개)"];
+      tools [label="보조 동작\n자재 집기 · 홈 복귀 · 지그 확인 · 재단 순서 계산"];
+      logs  [label="작업 기록\n재단 결과 · 힘 데이터", shape=cylinder, fillcolor="#FFF8E1"];
     }
   }
 
   subgraph cluster_ros {
-    label="ROS 2 (DDS, ROS_DOMAIN_ID · 디스커버리 서버)"; style="rounded,filled"; fillcolor="#F4F6F8"; color="#5B6B7F"; fontsize=15;
-    drv [label="두산 드라이버 (dsr_bringup2)\nDSR_ROBOT2 · dsr_msgs2 서비스\n/dsr01/joint_states · /dsr01/error"];
+    label="ROS 2"; style="rounded,filled"; fillcolor="#F4F6F8"; color="#5B6B7F"; fontsize=15;
+    drv [label="두산 로봇 드라이버\n이동 · 힘 제어 명령, 로봇 상태 전달"];
   }
 
   subgraph cluster_hw {
     label="작업 셀 (하드웨어)"; style="rounded,filled"; fillcolor="#EEF3FA"; color="#2F6FCF"; fontsize=15;
     ctrl  [label="M0609 제어기\n(티칭패드: 비상정지)"];
-    arm   [label="두산 M0609 로봇팔\n+ OnRobot RG2"];
+    arm   [label="두산 M0609 로봇팔\n+ OnRobot RG2 그리퍼"];
     tool  [label="RG2 빈손: 자재 집기\n칼날 그리퍼: 재단 · 흡착 그리퍼: 조각 옮기기\n(RG2가 보관 자리에서 바꿔 쥠)"];
     cell  [label="지그 · 커팅매트 · 소재 공급대"];
   }
@@ -44,16 +44,16 @@ digraph G {
   laptop -> flask [xlabel="HTTP", dir=both];
   flask -> db [dir=both];
   flask -> mon [style=invis];
-  flask -> auto [xlabel="프로세스 실행\n표준 출력 읽기"];
+  flask -> auto [xlabel="작업 실행 · 진행 상황"];
   flask -> cut;
   flask -> tools;
   auto -> cut; auto -> tools [style=dashed];
-  cut -> logs; flask -> logs [xlabel="결과·정지 플래그", style=dashed, dir=both];
+  cut -> logs; flask -> logs [xlabel="결과 · 정지 신호", style=dashed, dir=both];
   mon -> db [style=dashed];
-  cut -> drv  [xlabel="이동·힘 제어 요청"];
+  cut -> drv  [xlabel="이동 · 힘 제어 요청"];
   auto -> drv;
-  drv -> mon  [xlabel="상태 토픽"];
-  drv -> ctrl [xlabel="이더넷 TCP\n192.168.1.100:12345", dir=both];
+  drv -> mon  [xlabel="로봇 상태"];
+  drv -> ctrl [xlabel="이더넷", dir=both];
   ctrl -> arm [dir=both];
   arm -> tool; tool -> cell [style=dashed, xlabel="집기 · 재단 · 옮기기"];
 }
