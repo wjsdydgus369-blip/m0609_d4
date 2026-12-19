@@ -9,6 +9,7 @@
             ./safe_arm.sh corner-tune tell --over=윗면 넘어감mm --short=밑면 덜 잘림mm --tear=뜯김 0~3 [--note=메모]
             뜯김: 0 없음, 1 살짝, 2 눈에 띔, 3 심함. 잘못 잘렸거나 안 잰 시도는 tell --fail
   4) show : 지금까지 시도와 가장 좋은 조건.  ./safe_arm.sh corner-tune show
+  6) record: UI 재단(지금 기본값)의 잰 결과 넣기. ./safe_arm.sh corner-tune record --over=mm --short=mm --tear=0~3 [--batch=웹 묶음]
   5) apply: 가장 좋은 조건을 positions.py·params.py 기본값으로 넣는다(예전 파일은 .ctune.bak).  ./safe_arm.sh corner-tune apply
 
 고르는 조건 (line_cut 한 번만 바꾸는 옵션):
@@ -148,6 +149,46 @@ elif MODE == "tell":
     if done:
         b = min(done, key=lambda t: t.value)
         print(f"지금까지 가장 좋은 시도 #{b.number}: 점수 {b.value:.3f}, " + ", ".join(f"{k} {v:g}" for k, v in b.params.items()))
+
+elif MODE == "record":   # 12-19 사용자 "지금부터 결과 측정하면서": UI 재단(지금 기본값 그대로)의 잰 결과를 시도 하나로 넣는다(Optuna가 고른 값이 아님)
+    import positions
+    try:
+        over, short, tear = float(OPT["over"]), float(OPT["short"]), int(OPT["tear"])
+        assert 0 <= tear <= 3 and over >= 0 and short >= 0
+    except (KeyError, ValueError, AssertionError):
+        print("중단: --over=mm --short=mm --tear=0~3 (모두 0 이상) [--batch=웹 묶음 번호, 없으면 마지막 묶음] [--corners=꺾인 점 수]"); sys.exit(1)
+    runs, cut_s, batch = [], 0.0, OPT.get("batch")
+    if os.path.exists(CUT_DB):
+        with sqlite3.connect(f"file:{CUT_DB}?mode=ro", uri=True) as db:
+            if not batch:
+                row = db.execute("SELECT batch FROM runs WHERE batch IS NOT NULL ORDER BY run_id DESC LIMIT 1").fetchone()
+                batch = row[0] if row else None
+            for rid, ts in db.execute("SELECT run_id, total_s FROM runs WHERE batch = ?", (batch,)):
+                runs.append(rid); cut_s += ts or 0.0
+    if not runs:
+        print(f"중단: 묶음 {batch}의 재단 기록이 없음 → --batch=번호"); sys.exit(1)
+    p = defaults()
+    n = int(OPT.get("corners", 0)) or len(runs)
+    s = study()
+    dist = {k.replace("-", "_"): optuna.distributions.FloatDistribution(lo, hi, step=0.1) for k, (lo, hi) in SPACE.items()}
+    bad = [k for k, v in p.items() if not SPACE[k][0] <= v <= SPACE[k][1]]
+    if bad:
+        print(f"중단: 지금 기본값 {bad}가 탐색 범위 밖 → SPACE를 넓히거나 기본값 확인"); sys.exit(1)
+    score = over + short + TEAR_W * tear + TIME_W * cut_s / max(len(runs), 1) * 2   # 꺾인 점 하나(선 두 개)에 맞춘 시간
+    t = optuna.trial.create_trial(params={k.replace("-", "_"): round(v, 1) for k, v in p.items()}, distributions=dist, value=score,
+                                  user_attrs={"source": "ui", "batch": str(batch), "runs": runs, "back_passes": positions.BACK_PASSES})
+    s.add_trial(t)
+    num = len(s.trials) - 1
+    row = {"trial": num, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "material": OPT.get("material", "폼보드"), "corner": f"UI 묶음 {batch}",
+           **{k: round(v, 1) for k, v in p.items()}, "over_mm": over, "short_mm": short, "tear": tear, "cut_s": round(cut_s, 1),
+           "score": round(score, 3), "runs": " ".join(map(str, runs)), "note": (OPT.get("note", "") + f" 돌린 패스 {positions.BACK_PASSES}").strip()}
+    new = not os.path.exists(DATASET)
+    with open(DATASET, "a", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=COLS)
+        if new:
+            w.writeheader()
+        w.writerow(row)
+    print(f"UI 재단 기록 #{num}: 묶음 {batch}, run {runs[0]}~{runs[-1]} ({len(runs)}개 선), 점수 {score:.3f} → {os.path.normpath(DATASET)}")
 
 elif MODE == "show":
     s = study()
