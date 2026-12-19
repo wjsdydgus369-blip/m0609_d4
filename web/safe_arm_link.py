@@ -601,6 +601,8 @@ def follow_line_status():
             "pick": run.get("pick", False), "task": run.get("task", False), "skipped": run.get("skipped") or [],
             "stage": current_stage(lines), "exit_code": code,
             "paused": PAUSE_FLAG.exists() and code is None, "home": run.get("home", False),
+            "pause_reason": next((l[len("PAUSE_REASON "):] for l in reversed(lines) if l.startswith("PAUSE_REASON ")), None)
+            if PAUSE_FLAG.exists() and code is None else None,
             "no_material": any(l.startswith(("NO_MATERIAL", "ANOMALY stop no_material: 투입 소재 없음")) for l in lines)}
 
 
