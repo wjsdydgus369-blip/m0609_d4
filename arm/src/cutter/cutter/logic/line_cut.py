@@ -519,9 +519,26 @@ t2 = time.monotonic()
 zt = zc + THICK if result == "ok" else 0.0   # 자재 윗면 = 매트 접촉 높이 + 두께
 dz = None                                   # 마지막으로 끈 패스가 멈춘 곳 높이 - 목표 깊이 mm
 RLS_BY_PASS = {}                            # 패스 번호 → rls.py 결과 (F, 깊이, 이번 k, 추정 k, P) → db_log passes.rls_*
+_PAUSE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "pause.flag")
+
+
+def _wait_pause(nxt):
+    """12-19 사용자 "정지 눌러도 안멈추던데": 웹 정지(logs/pause.flag)를 선 끝까지 기다리지 않고 패스와 패스 사이에서도 받는다.
+    패스가 끝나면 칼은 이미 공중(또는 자국 위)에 있다 → 움직이지 않고 그 자리에서 재개(파일 지움)까지 기다린다. 끄는 도중에는 멈추지 않음"""
+    if not os.path.exists(_PAUSE):
+        return
+    print(f"STAGE 일시정지: {nxt} 앞에서 멈춤(칼은 그 자리) → 재개를 기다림", flush=True)
+    _t = time.monotonic()
+    while os.path.exists(_PAUSE):
+        time.sleep(0.5)
+    print(f"STAGE 재개: {nxt}부터 ({time.monotonic() - _t:.0f}초 멈춤)", flush=True)
+
+
 for k in range(RESUME_K or 1, PASSES + 1):   # 이어 자르기면 멈춘 패스부터
     if result != "ok":
         break
+    if k > (RESUME_K or 1):
+        _wait_pause(f"패스 {k}/{PASSES}")
     _here = RESUME_HERE and k == RESUME_K
     result, dz = cut_pass.run(jig, k, PASSES, cut_pass.depth(zc, k, PASSES, THICK, MAT_CLEAR), zt, (XS, YS, XE, YE), ori,
                               CUT_VEL, RESUME_LEN if _here else L + LEAD_IN + OV, w, T0, here=_here)
@@ -593,6 +610,7 @@ if PLUNGE and result == "ok":   # 반대편: 공중으로 올려 B 위로, 칼�
         BP = PASSES
     print(f"  돌린 패스 {BP}번 (정방향 {PASSES}번), 끌기 {BACK_VEL:g}mm/s, 깊이 " + ", ".join(f"{zt - cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR):.2f}" for k in range(1, BP + 1)) + "mm (윗면에서)")
     for k in range(1, BP + 1):
+        _wait_pause(f"돌린 패스 {k}/{BP}")
         if result != "ok":
             break
         result, dz = cut_pass.run(jig, PASSES + k, PASSES + BP, cut_pass.depth(zc, k, BP, THICK, MAT_CLEAR), zt, (PBx, PBy, CX, CY), ori2,
