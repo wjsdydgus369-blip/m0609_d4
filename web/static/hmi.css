@@ -650,3 +650,6 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .ctl-btn.resume { background: var(--blue); color: #fff; }
 .ctl-btn:disabled { background: var(--panel-2); color: var(--muted); }
 .start.cancel:not(:disabled) { background: #d9363e; color: #fff; }
+/* 12-19 주문서 ③ 정지·재개·비상정지 */
+.run-foot .ctl-btn { min-height: 54px; padding: 0 18px; }
+.ctl-btn.order-estop { background: #d9363e; color: #fff; }
