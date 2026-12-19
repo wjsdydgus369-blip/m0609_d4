@@ -540,6 +540,43 @@ function showRunStage(text) {
   node.textContent = text || "";
 }
 
+// 12-19 정지·재개·비상정지 (작업 화면 hmi.js와 같음): 정지 = 긋는 중이면 그 자리, 아니면 패스·선 사이에서 멈춤 / 재개 = 이어 감 / 비상정지 = 멈추고 홈
+let shownPauseReason = null;
+function setRunPaused(result) {
+  if (!byId("run-pause")) return false;   // 옛 화면(버튼 없음)
+  const running = working && result && result.state === "running" && !result.home;
+  byId("run-pause").disabled = !working || !!(result && result.paused) || (result && result.home);
+  byId("run-resume").disabled = !(result && (result.paused || result.pause_pending));
+  byId("run-pause").textContent = result && (result.paused || result.pause_pending) ? "정지됨" : "정지";
+  if (result && result.paused && result.pause_reason && result.pause_reason !== shownPauseReason) { shownPauseReason = result.pause_reason; showMessage(`⚠ ${result.pause_reason}`, "warn"); }
+  if (result && !result.paused) shownPauseReason = null;
+  return running;
+}
+async function pauseRun() {
+  try {
+    await api("/api/robot/pause", { method: "POST" });
+    if (byId("run-pause")) { byId("run-pause").disabled = true; byId("run-resume").disabled = false; byId("run-pause").textContent = "정지됨"; }
+    showMessage("정지: 긋는 중이면 그 자리에서, 아니면 지금 패스·선을 마친 뒤 멈춰요. 재개를 누르면 이어 가요.", "warn");
+  } catch (error) { showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad"); }
+}
+async function resumeRun() {
+  try {
+    await api("/api/robot/resume", { method: "POST" });
+    if (byId("run-pause")) { byId("run-resume").disabled = true; byId("run-pause").textContent = "정지"; byId("run-pause").disabled = !working; }
+    showMessage("재개: 멈춘 자리부터 이어 가요.");
+  } catch (error) { showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad"); }
+}
+async function estopRun() {
+  try {
+    const r = await api("/api/estop", { method: "POST" });
+    showMessage(r && r.homing ? "비상정지: 멈췄어요. 칼을 곧게 들어 올린 뒤 홈으로 가요(다시 누르면 그 자리에 멈춤)." : "로봇에 정지 신호를 보냈어요.", "bad");
+  } catch (error) { showMessage(error.status ? error.message : "서버에 연결하지 못했어요. 물리 비상정지 버튼을 누르세요.", "bad"); }
+}
+async function waitWhilePaused(wait) {   // 선과 선 사이: 정지가 눌려 있으면 다음 선을 시작하지 않고 기다린다
+  let s = await api("/api/robot/follow-line");
+  while (s.pause_pending) { setRunPaused(s); showRunStage("정지됨 · 재개를 누르면 다음 선을 시작해요"); await wait(500); s = await api("/api/robot/follow-line"); }
+}
+
 // 작업 페이지(hmi.js startJobs)와 같은 길: 묶음 저장 → 선마다 follow-line → 1초마다 상태 확인
 async function startRun() {
   if (working || !order) return;
@@ -558,6 +595,7 @@ async function startRun() {
     const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
     await refreshRun();
     for (const [index, line] of batch.lines.entries()) {
+      await waitWhilePaused(wait);
       const started = await post("/api/robot/follow-line", { x1: line.x1, y1: line.y1, x2: line.x2, y2: line.y2, line_id: line.line_id });
       if (started && started.skipped) { showMessage(`선 ${index + 1}: ⚠ ${started.why}`, "warn"); continue; }   // 12-18 지그 옆 아주 짧은 선
       let result = { state: "running", lines: [] };
@@ -565,6 +603,7 @@ async function startRun() {
       while (result.state === "running") {
         await wait(1000);
         result = await api("/api/robot/follow-line");
+        setRunPaused(result);
         stage = result.stage ? result.stage.text : stage;
         showRunStage(`선 ${index + 1}/${batch.lines.length}${stage ? ` · ${stage}` : " · 시작 중"}`);
       }
@@ -574,6 +613,7 @@ async function startRun() {
     }
     showRunStage(null);
     working = false;
+    setRunPaused(null);
     await refreshRun();
     if (!currentTile()) showMessage(`주문 #${order.no}의 타일을 모두 끝냈어요.`);
     else { setStep(3); showMessage(`${tile.tile_no}번 타일 끝. 다음 타일을 지그에 올리고 "선만 재단"을 누르세요.`); }
@@ -582,6 +622,7 @@ async function startRun() {
   } catch (error) {
     showRunStage(null);
     working = false;
+    setRunPaused(null);
     await refreshRun();
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
   }
@@ -628,6 +669,7 @@ async function startAuto() {
     while (result.state === "running") {
       await wait(1000);
       result = await api("/api/robot/follow-line");
+      setRunPaused(result);
       stage = result.stage ? result.stage.text : stage;
       showRunStage(`자동 공정${stage ? ` · ${stage}` : " · 시작 중"}`);
     }
@@ -635,6 +677,7 @@ async function startAuto() {
     if (result.state !== "done") throw Object.assign(new Error(`자동 공정이 멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
     showRunStage(null);
     working = false;
+    setRunPaused(null);
     await wait(500);   // 서버가 선 결과를 남길 시간
     await refreshRun();
     if (!currentTile()) showMessage(`주문 #${order.no}의 타일을 모두 끝냈어요.`);
@@ -642,6 +685,7 @@ async function startAuto() {
   } catch (error) {
     showRunStage(null);
     working = false;
+    setRunPaused(null);
     await wait(500);
     await refreshRun();
     showMessage(error.status ? error.message : "서버에 연결하지 못했어요.", "bad");
@@ -681,6 +725,9 @@ async function start() {
   });
   byId("run-start").addEventListener("click", startRun);
   byId("run-auto").addEventListener("click", startAuto);
+  byId("run-pause")?.addEventListener("click", pauseRun);   // 서버를 다시 켜기 전(옛 화면)에는 버튼이 없을 수 있음
+  byId("run-resume")?.addEventListener("click", resumeRun);
+  byId("run-estop")?.addEventListener("click", estopRun);
   byId("result-form").addEventListener("submit", saveResult);
   byId("result-cancel").addEventListener("click", () => byId("result-dialog").close());
   for (const button of document.querySelectorAll(".order-tab")) {

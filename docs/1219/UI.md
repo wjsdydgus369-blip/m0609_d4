@@ -27,6 +27,12 @@
 | 비상정지 | move_stop → 스크립트 끝냄 → 1.5초 뒤 `home.py`(곧게 들고 홈). 홈 가는 중 다시 누르면 그 자리에 멈춤 |
 | 그리퍼 닫기·열기 | 실패하면 0.5초 뒤 한 번 더. 이유를 "드라이버 꺼짐 / 로봇 거절(티칭패드 제어권·알람) / 응답 늦음"으로 안내. `logs/gripper_button.log`에 기록 |
 
+## 주문서 ③ 재단하기 (12-19)
+
+"선만 재단"·"자동 공정" 옆에 **정지 · 재개 · 비상정지** 버튼이 있어요. 동작은 작업 화면과 같아요.
+- 선만 재단: 긋는 중·패스 사이에서 멈추고, 선과 선 사이에 정지가 눌려 있으면 다음 선을 시작하지 않고 기다려요.
+- 비상정지: 멈춘 뒤 칼을 곧게 들고 홈으로 가요.
+
 ## 화면 알림
 
 - 힘 한계로 멈춤: "⚠ 힘 한계(수평 xxN): 칼이 단단한 것에 걸림 → 칼을 들고 멈춤. 걸린 것을 치운 뒤 재개를 누르세요"
@@ -36,10 +42,10 @@
 
 | API | 설명 |
 |---|---|
-| `POST /api/robot/pause` | 자동 공정이 돌 때만. `logs/pause.flag` 만듦 |
+| `POST /api/robot/pause` | 작업(자동 공정·선 재단)이 돌 때만, 홈 이동 중은 안 받음. `logs/pause.flag` 만듦 |
 | `POST /api/robot/resume` | `pause.flag` 지움 |
 | `POST /api/estop` | 정지 + 스크립트 끝냄 + 홈(`?home=0`이면 홈 안 감). 응답 `homing` |
-| `GET /api/robot/follow-line` | 추가 필드: `paused`, `pause_reason`, `home`, `no_material` |
+| `GET /api/robot/follow-line` | 추가 필드: `paused`, `pause_pending`, `pause_reason`, `home`, `no_material` |
 
 ## 시공 계획 프리셋 (web/static/tilecut/rooms.json)
 

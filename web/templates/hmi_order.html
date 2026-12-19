@@ -104,6 +104,10 @@
             <span id="robot-link" class="link">로봇 확인 중</span>
             <button id="run-start" class="run-start" type="button">선만 재단</button>
             <button id="run-auto" class="run-start run-auto" type="button" title="공급소 자재 → 지그 정중앙 → 절단 → 조각 옮기기 (12-17 로컬 환경)">자동 공정 (놓기~옮기기)</button>
+            <!-- 12-19 사용자 "주문서에서 작업할때도 정지되지?": 작업 화면과 같은 정지·재개·비상정지 -->
+            <button id="run-pause" class="ctl-btn pause" type="button" disabled>정지</button>
+            <button id="run-resume" class="ctl-btn resume" type="button" disabled>재개</button>
+            <button id="run-estop" class="ctl-btn order-estop" type="button" title="그 자리에서 멈추고 칼을 곧게 들어 홈으로 가요">비상정지</button>
           </div>
         </section>
         <aside class="order-box run-side">

@@ -559,8 +559,8 @@ HOME_SCRIPT = LOGIC_DIR / "home.py"
 @bp.post("/api/robot/pause")
 def pause_task():
     """정지(12-19 사용자): 자동 공정이 지금 단계(선 하나 재단 등)를 마치면 공중으로 올리고 기다린다. 끌기 도중엔 그 선을 끝까지 자른 뒤 멈춤."""
-    if not (is_running() and run.get("task") and not run.get("home")):
-        abort(409, description="정지할 자동 공정이 돌고 있지 않아요.")
+    if not (is_running() and not run.get("home")):   # 12-19: 자동 공정뿐 아니라 주문서 "선만 재단"(line_cut 직접)도 받는다
+        abort(409, description="정지할 작업이 돌고 있지 않아요.")
     PAUSE_FLAG.write_text(json.dumps({"at": __import__("time").strftime("%Y-%m-%d %H:%M:%S")}))
     return {"paused": True}
 
@@ -593,7 +593,7 @@ def start_home_after_stop():
 @bp.get("/api/robot/follow-line")
 def follow_line_status():
     if run["process"] is None:
-        return {"state": "idle", "line": None, "lines": []}
+        return {"state": "idle", "line": None, "lines": [], "pause_pending": PAUSE_FLAG.exists()}
     code = run["process"].poll()
     lines = read_log(run["log"])
     state = "running" if code is None else ("stopped" if run["stopped"] else ("done" if code == 0 else "failed"))
@@ -601,6 +601,7 @@ def follow_line_status():
             "pick": run.get("pick", False), "task": run.get("task", False), "skipped": run.get("skipped") or [],
             "stage": current_stage(lines), "exit_code": code,
             "paused": PAUSE_FLAG.exists() and code is None, "home": run.get("home", False),
+            "pause_pending": PAUSE_FLAG.exists(),
             "pause_reason": next((l[len("PAUSE_REASON "):] for l in reversed(lines) if l.startswith("PAUSE_REASON ")), None)
             if PAUSE_FLAG.exists() and code is None else None,
             "no_material": any(l.startswith(("NO_MATERIAL", "ANOMALY stop no_material: 투입 소재 없음")) for l in lines)}
