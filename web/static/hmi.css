@@ -649,3 +649,4 @@ a.order-btn { display: grid; place-items: center; text-decoration: none; }
 .ctl-btn.pause { background: #f2c230; color: #1d1600; }
 .ctl-btn.resume { background: var(--blue); color: #fff; }
 .ctl-btn:disabled { background: var(--panel-2); color: var(--muted); }
+.start.cancel:not(:disabled) { background: #d9363e; color: #fff; }
