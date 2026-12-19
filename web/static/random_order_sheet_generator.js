@@ -670,7 +670,8 @@ async function startAuto() {
       setStep(1);
       const batch = await post(`/api/orders/${order.no}/tiles/${tile.tile_no}/start`, {});
       await refreshRun();
-      const started = await post("/api/robot/task", { lines: batch.lines.map(({ x1, y1, x2, y2, line_id }) => ({ x1, y1, x2, y2, line_id })), confirm: true });
+      const started = await post("/api/robot/task", { lines: batch.lines.map(({ x1, y1, x2, y2, line_id }) => ({ x1, y1, x2, y2, line_id })), confirm: true,
+                                                       keep: tile.keep || undefined });   // 12-19 쓸 부분 영역 → 쓸·버릴 부분을 다른 자리에
       // 12-18: 지그 바로 옆의 아주 짧은 선은 서버가 건너뛴다(완료·건너뜀으로 기록) → 남은 부분은 손으로 떼라고 알려 준다
       if (started && started.skipped && started.skipped.length) notes.push(`${tile.tile_no}번: ${started.skipped.join(" / ")}`);
       let result = { state: "running", lines: [] };
