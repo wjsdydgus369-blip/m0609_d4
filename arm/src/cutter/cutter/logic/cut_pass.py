@@ -14,6 +14,8 @@ import record
 import safety
 
 
+import os
+PAUSE_FLAG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "logs", "pause.flag")   # 12-19 웹 정지 버튼(재개 = 파일 지움)
 LAST = []   # 마지막 패스의 (끈 거리 mm, 진행 방향 힘 N) — line_cut이 RLS 계산에 쓴다 (2026-12-17)
 
 
@@ -52,6 +54,7 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
     result = "ok"
     tp, fap, fsp, smax, seen = None, 0.0, 0.0, 0.0, False   # 킥백 감지용: 앞 줄 시각·진행 힘·옆 힘, 가장 멀리 간 거리 mm, 이번 패스에서 알렸는지
     resumed = 0
+    paused = False   # 12-19 사용자 "선 긋는 도중 바로 정지": 끄는 중 정지를 누르면 그 자리에서 세우고(칼은 자국 안, 같은 깊이) 재개하면 그 자리에서 이어 끈다
     while True:   # 12-18 "무조건 움직이게": 감시 읽기 답이 끊겨 dsr_guard가 칼을 세웠으면 답이 돌아온 뒤 그 자리에서 연장 끝점까지 이어 끈다
       amovel(posx([bc[0], bc[1], bc[2]] + ori), vel=cut_vel, acc=cut_vel * 4, ref=DR_BASE)
       wait(0.05)
@@ -78,6 +81,11 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
           elif abs(fo[2]) >= Z_LIMIT:   # 12-18: 방금 읽은 힘으로 판정(전 check_force_condition 요청 하나 더 → 감시 한 바퀴 요청 4→3개, 드라이버 부하 25% 줄임)
               result = "z_force_limit"
           tp, fap, fsp, smax = tn, fa, fs, max(smax, s)
+          if result == "ok" and os.path.exists(PAUSE_FLAG):
+              if not safety.quick_stop():
+                  return "stop_failed", None
+              paused = True
+              break
           if result != "ok":
               if not safety.quick_stop():
                   return "stop_failed", None   # 정지 실패: 기다리지 않고 바로 끝낸다
@@ -86,6 +94,21 @@ def run(jig, k, passes, zk, zt, path, ori, cut_vel, target_len, w, t0, here=Fals
           wait(0.01)
       p, _ = get_current_posx(DR_BASE)
       q = frame.base_to_mat(jig, p)
+      if paused:
+          paused = False
+          print(f"STAGE 일시정지: 패스 {k} 끄는 중 자재 {[round(v, 2) for v in q[:2]]}에서 멈춤(칼은 자국 안) → 재개를 기다림", flush=True)
+          _t = time.monotonic()
+          while os.path.exists(PAUSE_FLAG):
+              time.sleep(0.3)
+          st = get_robot_state()
+          if st != 1:
+              print(f"  재개 못 함: 로봇 상태 {st} (대기 상태 아님)", flush=True)
+              result = "stopped_early"
+              break
+          print(f"STAGE 재개: 패스 {k} 그 자리에서 연장 끝점까지 이어 끎 ({time.monotonic() - _t:.0f}초 멈춤)", flush=True)
+          tp = None   # 멈춘 동안의 시간 차로 킥백 변화율을 계산하지 않게
+          change_operation_speed(CUT_OP_SPEED)
+          continue
       if result == "ok" and math.hypot(q[0] - xe, q[1] - ye) > END_TOL and dsr_guard.take_interrupted() \
               and resumed < GUARD_PASS_RESUME and get_robot_state() == 1:
           resumed += 1
