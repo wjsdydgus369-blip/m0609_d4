@@ -159,10 +159,12 @@ function renderStage() {
 
 function renderSide() {
   const pl = P.plan;
-  const lines = pl ? pl.pieces.reduce((s, p) => s + cutsOf(p).length, 0) : 0;
+  const cutP = pl ? pl.pieces.filter((p) => !p.fromOffcut) : [];
+  const lines = cutP.reduce((s, p) => s + cutsOf(p).length, 0);
+  const shared = pl ? pl.pieces.length - cutP.length : 0;
   // 주문 타일 = 재단 조각 수, 절단 길이 = 150 판 기준(실제 길이 ÷ 4)
   const kpi = [["바닥 면적", pl ? `${num(pl.areaM2, 1)} m²` : "–"], ["온장 (안 자름)", pl ? `${pl.full}장` : "–"],
-    ["주문 타일", pl ? `${pl.pieces.length}장` : "–"], ["자를 선", pl ? `${lines}개` : "–"],
+    ["주문 타일", pl ? `${cutP.length}장${shared ? ` (남은 쪽 ${shared})` : ""}` : "–"], ["자를 선", pl ? `${lines}개` : "–"],
     ["절단 길이", pl ? `${num(pl.len / S.scale / 1000, 2)} m` : "–"]];
   byId("plan-kpi").replaceChildren(...kpi.map(([k, v]) => { const d = el("div"); el("dt", {}, d, k); el("dd", {}, d, v); return d; }));
   byId("plan-count").textContent = pl ? `${pl.pieces.length}개` : "";
@@ -173,18 +175,20 @@ function renderSide() {
     const tr = el("tr", { "data-p": p.id, class: p.id === P.sel ? "on" : "" }, body);
     const box = el("input", { type: "checkbox", class: "plan-chk", "aria-label": `${p.id} 보내기` }, el("td", { class: "chk" }, tr));
     box.checked = P.chk.has(p.id);
-    box.disabled = !cutsOf(p).length;   // 선이 없는 조각은 원래 안 보냄
+    box.disabled = !cutsOf(p).length || !!p.fromOffcut;   // 선이 없는 조각, 다른 조각의 남은 쪽을 쓰는 조각은 안 보냄
     box.addEventListener("click", (e) => { e.stopPropagation(); box.checked ? P.chk.add(p.id) : P.chk.delete(p.id); renderSendState(); });
     el("td", { class: "id" }, tr, p.id);
     const type = el("td", {}, tr);
     el("i", { class: `sw ${p.type}` }, type);
     type.append(TYPE[p.type]);
     el("td", { class: "num" }, tr, `${num(toBoard(p.bw), 1)} × ${num(toBoard(p.bh), 1)}`);
-    el("td", { class: "num" }, tr, String(cutsOf(p).length));
+    el("td", { class: "num" }, tr, p.fromOffcut ? `${p.fromOffcut} 남은 쪽` : String(cutsOf(p).length));
   }
   const sel = pl && pl.pieces.find((p) => p.id === P.sel);
   drawPiece(sel);
-  byId("plan-tile-text").textContent = sel
+  byId("plan-tile-text").textContent = sel && sel.fromOffcut
+    ? `${sel.id} · ${sel.fromOffcut}를 자르고 남은 쪽을 그대로 써요 (따로 자르지 않음, 판 1장 절약)`
+    : sel
     ? `${sel.id} · ${TYPE[sel.type]} · 선 ${cutsOf(sel).length}개 (빨간 선이 자르는 곳, 밝은 곳이 남는 조각)`
     : "조각을 누르면 150 × 150 판에서 자를 선이 보여요.";
   // 12-18 사용자 "주황색 선택한 거 한 개만 보내기": 눌러서 고른(주황) 조각 하나만 체크와 상관없이 바로 보낸다
@@ -194,15 +198,15 @@ function renderSide() {
     one.addEventListener("click", () => { const p = P.plan && P.plan.pieces.find((q) => q.id === P.sel); if (p) send([p]); });
   }
   one.hidden = !sel;
-  one.disabled = !sel || !cutsOf(sel).length;
+  one.disabled = !sel || !cutsOf(sel).length || !!sel.fromOffcut;
   one.textContent = sel ? (cutsOf(sel).length ? `${sel.id}만 주문서로 보내기` : `${sel.id}는 자를 선이 없어요`) : "";
   renderSendState();
 }
 
 // 보낼 조각 수 → 버튼 글자·전체 체크 상태
-const sendable = () => (P.plan ? P.plan.pieces.filter((p) => P.chk.has(p.id) && cutsOf(p).length) : []);
+const sendable = () => (P.plan ? P.plan.pieces.filter((p) => P.chk.has(p.id) && !p.fromOffcut && cutsOf(p).length) : []);
 function renderSendState() {
-  const pl = P.plan, n = sendable().length, all = pl ? pl.pieces.filter((p) => cutsOf(p).length).length : 0;
+  const pl = P.plan, n = sendable().length, all = pl ? pl.pieces.filter((p) => !p.fromOffcut && cutsOf(p).length).length : 0;
   const send = byId("plan-send");
   send.disabled = !n;
   send.textContent = pl && n < all ? `고른 ${n}개 주문서로 보내기` : "주문서로 보내기";
@@ -214,10 +218,37 @@ function renderSendState() {
 
 function renderAll() { renderRooms(); renderOptions(); renderStage(); renderSide(); }
 
+// 12-19 사용자 "가로로 긴 건 4장 쓰는 건 소재 낭비": 판을 곧은 선 하나로 둘로 나눠 한쪽만 쓰는 조각(A)의 남은 쪽이
+// 다른 조각(B, 곧은 선 하나로 끝나는 띠)과 폭이 같으면 B는 따로 자르지 않고 A의 남은 쪽을 쓴다(주문에서 빠짐, 판 1장 절약).
+const T = S.spec_a_w, TOL = 1.0;   // 실제 mm (판 0.25mm)
+function fullCut(p) {   // 판을 끝에서 끝까지 가르는 곧은 선 하나 → { axis, at } (조각이 그 선 한쪽에만 있을 때)
+  const full = p.segs.filter(([a, b]) => (Math.abs(a[0] - b[0]) < 0.01 && Math.abs(Math.abs(a[1] - b[1]) - T) < 0.5)
+    || (Math.abs(a[1] - b[1]) < 0.01 && Math.abs(Math.abs(a[0] - b[0]) - T) < 0.5));
+  if (full.length !== 1) return null;
+  const [a] = full[0], axis = Math.abs(a[0] - full[0][1][0]) < 0.01 ? 0 : 1, at = a[axis];
+  const [x0, y0, x1, y1] = Planner.bbox(p.lo), lo = axis ? y0 : x0, hi = axis ? y1 : x1;
+  if (Math.abs(lo) < 0.01 && Math.abs(hi - at) < 0.01) return { axis, at, spare: T - at };      // 조각이 0~at → 남은 쪽 at~T
+  if (Math.abs(lo - at) < 0.01 && Math.abs(hi - T) < 0.01) return { axis, at, spare: at };      // 조각이 at~T → 남은 쪽 0~at
+  return null;
+}
+function shareOffcuts(pl) {
+  const used = new Set();
+  for (const b of pl.pieces) {
+    const fb = b.segs.length === 1 ? fullCut(b) : null;
+    if (!fb || b.lh.length) continue;
+    const width = T - fb.spare;   // B가 쓰는 폭
+    const a = pl.pieces.find((q) => q !== b && !q.fromOffcut && !used.has(q.id) && !pl.pieces.some((r) => r.fromOffcut === q.id) && (() => { const f = fullCut(q); return f && Math.abs(f.spare - width) <= TOL; })());
+    if (!a) continue;
+    b.fromOffcut = a.id;
+    used.add(a.id);
+  }
+}
+
 function compute() {
   P.plan = Planner.compute(room(), opts(), S);
+  shareOffcuts(P.plan);
   P.sel = null;
-  P.chk = new Set(P.plan.pieces.map((p) => p.id));
+  P.chk = new Set(P.plan.pieces.filter((p) => !p.fromOffcut).map((p) => p.id));
   renderStage();
   renderSide();
 }
@@ -236,7 +267,7 @@ function save() { sessionStorage.setItem(KEY_PLAN, JSON.stringify({ room: P.room
 function send(only) {
   const pl = P.plan, r = room();
   if (!pl || !pl.pieces.length) return;
-  const pieces = (Array.isArray(only) ? only : sendable()).map((p) => ({ name: p.id, cuts: cutsOf(p) })).filter((p) => p.cuts.length);
+  const pieces = (Array.isArray(only) ? only : sendable()).filter((p) => !p.fromOffcut).map((p) => ({ name: p.id, cuts: cutsOf(p) })).filter((p) => p.cuts.length);
   if (!pieces.length) return;
   const note = `시공 계획 · ${r.name} (${r.size}) · 600×600 1:4 · ${P.pattern === "half" ? "반칸 엇갈림" : "정렬"} · ${P.origin === "center" ? "중앙" : "모서리"} 시작`;
   let draft = { plan: true, pieces, total: pieces.length, made_at: new Date().toISOString(), material: null, note };
