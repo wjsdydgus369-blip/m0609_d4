@@ -437,6 +437,7 @@ async function runJobs() {
       }
       const where = job.stage ? `${job.stage} 단계에서 ` : "";
       if (result.state === "stopped") throw Object.assign(new Error(cancelling ? "작업을 취소했어요(홈으로 돌아감). 다시 하려면 작업 시작을 누르세요." : `${where}비상정지로 작업을 멈췄어요.`), { status: 500 });
+      if (result.no_material) throw Object.assign(new Error("⚠ 투입 소재 없음: 지그에 자재가 없어요(공급소가 비었거나 집기 실패). 공구를 정리하고 홈으로 갔어요. 자재를 채운 뒤 다시 작업 시작을 누르세요."), { status: 500 });
       if (result.state !== "done") throw Object.assign(new Error(`${where}멈췄어요: ${result.lines.slice(-1)[0] || "로봇 동작이 중단됐어요."}`), { status: 500 });
       for (const member of unit.members) { member.status = "done"; member.stage = null; }
       render();

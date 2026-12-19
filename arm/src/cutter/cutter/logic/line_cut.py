@@ -496,6 +496,33 @@ elif MAT_HINT is None:
         if _r != 0:
             result = f"plunge_probe_move_{_r}"
         zc -= THICK
+    elif result == "ok" and params.SUPPLY_CHECK and INNER is None and L > 4.0:
+        # 12-19 사용자 "소재 공급할때 소재 없다는것도 알려야함": 묶음 첫 선은 판 밖 매트 높이를 잰 뒤, 선 위 판 안쪽 한 점에서 윗면을 한 번 더 찾는다.
+        #   윗면이 매트 + 두께 절반보다 낮으면 판이 지그에 없음(공급소에 자재 없음·집기 실패) → 자르지 않고 끝냄(종료 2, 자동 공정은 중단·공구 정리·홈).
+        #   점은 자를 선 위라 자국이 남지 않는다. 칼을 곧게 들어 옮기고, 끝나면 판 밖 시작점 위로 돌아와 1패스가 예전처럼 수직으로 내린다
+        from DSR_ROBOT2 import DR_MV_MOD_REL
+        _ux, _uy = (X2 - X1) / L, (Y2 - Y1) / L
+        _cd = min(params.SUPPLY_CHECK_IN, L / 2.0)
+        _cx, _cy = X1 + SX + _cd * _ux, Y1 + SY + _cd * _uy
+        _h = max(contact.APPROACH_H, zc + THICK + LIFT)
+        _q = frame.base_to_mat(jig, get_current_posx(DR_BASE)[0])
+        _r = movel(posx([0, 0, _h - _q[2], 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)   # 곧게 위로(판 모서리에 안 걸리게)
+        _res, _zt = contact.find_mat(jig, _cx, _cy, ori, w, T0) if _r == 0 else (f"supply_lift_{_r}", None)
+        if _res == "ok" and _zt is not None:
+            print(f"  자재 확인: 선 위 판 안쪽 {_cd:g}mm ({_cx:.2f},{_cy:.2f})에서 윗면 지그 z {_zt:.2f} (매트 {zc:.2f} + 두께 {THICK:g} 예상 {zc + THICK:.2f})")
+        if _res == "ok" and _zt is not None and _zt - zc < THICK * 0.5:
+            print(f"ANOMALY stop no_material: 투입 소재 없음 — 판 윗면이 매트와 같은 높이({_zt - zc:+.2f}mm) → 지그에 자재가 없음. 자르지 않고 끝냄", flush=True)
+            result = "no_material_supply"
+        elif _res not in ("ok", "no_contact"):
+            result = f"supply_check_{_res}"
+        if result == "ok":
+            _q = frame.base_to_mat(jig, get_current_posx(DR_BASE)[0])
+            _r = movel(posx([0, 0, _h - _q[2], 0, 0, 0]), vel=MOVE_VEL, acc=MOVE_ACC, ref=DR_BASE, mod=DR_MV_MOD_REL)
+            if _r == 0:
+                _r = contact.move_above(jig, XS, YS, _h, ori)   # 판 밖 시작점 위 → 1패스가 여기서 이번 깊이로 곧게 내림
+            if _r != 0:
+                result = f"supply_back_{_r}"
+        print(f"MAT_Z {zc:.2f}")   # 웹이 마지막 MAT_Z 줄을 매트 높이로 읽으므로 윗면 확인(find_mat이 찍은 줄) 뒤에 매트 높이를 다시 알린다
 elif START_DOWN:   # 시작점이 자재 위(--plunge·안쪽 끝 양쪽) + 매트 높이를 앎 → reuse_mat(힘을 보며 내림)은 자재에 닿아 멈추므로 쓰지 않는다
     zc, result = MAT_HINT, "ok"
     print(f"MAT_Z {zc:.2f} reused")

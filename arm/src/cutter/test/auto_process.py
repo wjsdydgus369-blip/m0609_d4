@@ -437,6 +437,8 @@ while i < len(STEPS):
                         print(out, end="", flush=True)
                         if out.startswith(("STAGE 패스", "KICKBACK")) and any(f": {d}" in out for d in DANGER):
                             DANGER_HIT = next(d for d in DANGER if f": {d}" in out)
+                        if out.startswith("ANOMALY stop no_material: 투입 소재 없음"):   # 12-19 지그에 판이 없음 → 다시 하지 않고 작업 중단(공구 정리·홈)
+                            DANGER_HIT = "no_material"
                     rc = child.wait()
                 print(f"LINE_RESULT {lid} {rc} {child.pid} {lpath}", flush=True)   # 웹 기록용: 선 번호, 종료 코드, line_cut PID(CSV 찾기), 선 로그
                 if rc == 0 or attempt >= LINE_RETRY or DANGER_HIT or rc not in (2, 3, 6) or os.path.exists(KICK_LOCK):
@@ -682,7 +684,9 @@ while i < len(STEPS):
     if os.path.exists(KICK_LOCK):
         print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 킥백 잠금 → 칼·자재 확인 뒤 ./safe_arm.sh kick-ack", flush=True)
         break
-    if FAIL_POLICY == "abort" and (STEPS[i][0] == "cut" or STEPS[i][1].startswith("자재 ")):
+    if (FAIL_POLICY == "abort" or result.endswith("_no_material")) and (STEPS[i][0] == "cut" or STEPS[i][1].startswith("자재 ")):
+        if result.endswith("_no_material"):
+            print(f"NO_MATERIAL 투입 소재 없음: 지그에 자재가 없어요(공급소가 비었거나 집기 실패). 자재를 채운 뒤 다시 시작하세요", flush=True)
         if os.path.exists(KICK_LOCK):
             print(f"  이어갈 수 없음: {STEPS[i][1]} {result}, 킥백 잠금 → 칼·자재 확인 뒤 ./safe_arm.sh kick-ack", flush=True)
             break
